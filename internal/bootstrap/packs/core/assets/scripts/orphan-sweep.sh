@@ -816,9 +816,9 @@ UNRECOGNIZED_ROWS=""
 if [ -n "$CLAIM_ROWS" ]; then
     UNRECOGNIZED_ROWS=$(while IFS=$'\t' read -r _bead _scope _assignee; do
         if [ "$_scope" != untrusted ]; then
-            case "$_assignee" in
-                *[!A-Za-z0-9_./-]*) _scope=operator ;;
-            esac
+            if [[ "$_assignee" == *[!A-Za-z0-9_./-]* ]]; then
+                _scope=operator
+            fi
         fi
         if [ "$_scope" = untrusted ] || [ "$_scope" = operator ] || ! is_known_agent "$_assignee"; then
             printf '%s\t%s\t%s\n' "$_bead" "$_scope" "$_assignee"
