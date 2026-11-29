@@ -1011,6 +1011,7 @@ jobs:
             ${{ runner.temp }}/host-parentage/test.xml
             ${{ runner.temp }}/host-parentage/inventory.txt
             ${{ runner.temp }}/host-parentage/strategy.txt
+            ${{ runner.temp }}/host-parentage/sandbox-support.log
             ${{ runner.temp }}/host-parentage/*.exit
           if-no-files-found: error
           retention-days: 7

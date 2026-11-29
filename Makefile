@@ -161,6 +161,38 @@ $(BAZEL_TEST) $(BAZEL_PARENTAGE_TARGET) --strategy="$$parentage_strategy" \
 	--experimental_build_event_upload_strategy=local || parentage_rc=$$?; \
 printf 'parentage: bazel=%s wall=%ss\n' "$$parentage_rc" "$$(( $$(date +%s) - parentage_start ))"; \
 printf '%s\n' "$$parentage_rc" > "$$parentage_dir/bazel.exit"; \
+if [ "$$parentage_rc" -ne 0 ]; then \
+	( \
+		install_base_rc=0; \
+		install_base=$$($(BAZEL) info install_base) || install_base_rc=$$?; \
+		sandbox="$$install_base/linux-sandbox"; \
+		printf 'parentage Bazel exit: %s\nBazel install_base exit: %s\n' "$$parentage_rc" "$$install_base_rc"; \
+		if [ "$$install_base_rc" -ne 0 ]; then \
+			printf 'embedded linux-sandbox: install base unavailable\n'; \
+		elif [ -z "$$install_base" ]; then \
+			printf 'embedded linux-sandbox: empty install base\n'; \
+		elif [ ! -f "$$sandbox" ]; then \
+			printf 'embedded linux-sandbox: not a regular file\n'; \
+		elif [ ! -x "$$sandbox" ]; then \
+			printf 'embedded linux-sandbox: not executable\n'; \
+		else \
+			printf 'embedded linux-sandbox: executable\n'; \
+			sandbox_rc=0; \
+			sandbox_stderr=$$( \
+				probe_rc=0; \
+				env -i "$$sandbox" -- /bin/true 2>&1 >/dev/null || probe_rc=$$?; \
+				printf .; exit "$$probe_rc"; \
+			) || sandbox_rc=$$?; \
+			sandbox_stderr=$${sandbox_stderr%.}; \
+			LC_ALL=C; \
+			sandbox_bytes=$${#sandbox_stderr}; \
+			sandbox_truncated=no; \
+			if [ "$$sandbox_bytes" -gt 2048 ]; then sandbox_truncated=yes; fi; \
+			printf 'linux-sandbox probe exit: %s\nstderr bytes: %s; truncated: %s\nlinux-sandbox stderr: %.2048s\n' \
+				"$$sandbox_rc" "$$sandbox_bytes" "$$sandbox_truncated" "$$sandbox_stderr"; \
+		fi; \
+	) > "$$parentage_dir/sandbox-support.log" || printf 'parentage: cannot write sandbox support diagnostic\n' >&2; \
+fi; \
 receipt_rc=0; \
 for name in test.xml test.log; do \
 	cp "bazel-testlogs/internal/workspacesvc/workspacesvc_test/$$name" "$$parentage_dir/$$name" || receipt_rc=$$?; \
