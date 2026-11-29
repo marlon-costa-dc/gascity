@@ -3,6 +3,7 @@ package scripts_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -385,8 +386,13 @@ func TestForkPairRequiresPublishedMatchingRelease(t *testing.T) {
   {"tagName":"v1.3.4-dc.1","isDraft":false,"publishedAt":"2026-11-10T00:00:00Z"},
   {"tagName":"v1.3.4-dc.3","isDraft":false,"publishedAt":null}
 ]`
+	pagedReleases := make([]string, 0, 101)
+	for i := 1; i <= 100; i++ {
+		pagedReleases = append(pagedReleases, fmt.Sprintf(`{"tagName":"v1.3.4-fd.%d","isDraft":false,"publishedAt":"2026-11-01T00:00:00Z"}`, i))
+	}
+	pagedReleases = append(pagedReleases, `{"tagName":"v1.3.4-dc.1","isDraft":false,"publishedAt":"2026-11-29T00:00:00Z"}`)
 	for _, tc := range []struct {
-		name, tag, list, required, wantTag, wantError string
+		name, tag, list, required, wantTag, wantError, failCommand string
 	}{
 		{name: "discovers_latest_publication_across_labels", wantTag: "v1.3.4-dc.2"},
 		{name: "explicit_dc_release", tag: "v1.3.4-dc.1", wantTag: "v1.3.4-dc.1"},
@@ -402,6 +408,10 @@ func TestForkPairRequiresPublishedMatchingRelease(t *testing.T) {
 		{name: "tag_without_release", tag: "v1.3.4-dc.4", wantError: "must be a published release"},
 		{name: "no_matching_release", list: `[{"tagName":"v1.3.5-dc.1","isDraft":false,"publishedAt":"2026-11-27T00:00:00Z"}]`, wantError: "bd fork tag must be"},
 		{name: "unreleased_sdk", required: "v1.3.4-0.20261128000000-abcdef012345", tag: "v1.3.4-dc.1", wantError: "linked beads version must be a release"},
+		{name: "discovers_latest_publication_after_first_page", list: "[" + strings.Join(pagedReleases, ",") + "]", wantTag: "v1.3.4-dc.1"},
+		{name: "pagination_failure", failCommand: "releases", wantError: "could not list published releases"},
+		{name: "dependency_write_failure", tag: "v1.3.4-dc.1", wantTag: "v1.3.4-dc.1", failCommand: "sed", wantError: "injected sed failure"},
+		{name: "dependency_rename_failure", tag: "v1.3.4-dc.1", wantTag: "v1.3.4-dc.1", failCommand: "mv", wantError: "injected mv failure"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -429,6 +439,15 @@ func TestForkPairRequiresPublishedMatchingRelease(t *testing.T) {
 			if err := os.Chmod(filepath.Join(dir, "deps.env"), 0o640); err != nil {
 				t.Fatal(err)
 			}
+			initialDeps, err := os.Open(filepath.Join(dir, "deps.env"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := initialDeps.Close(); err != nil {
+					t.Error(err)
+				}
+			})
 			writeExecutable(t, filepath.Join(bin, "git"), `#!/usr/bin/env bash
 set -eu
 case "$*" in
@@ -443,20 +462,14 @@ case "$1 $2" in
   'repo view') echo '{"nameWithOwner":"example/gascity","parent":{"owner":{"login":"gastownhall"},"name":"gascity"},"defaultBranchRef":{"name":"dc-use"}}' ;;
   'api repos/steveyegge/beads') echo gastownhall/beads ;;
   'api repos/gastownhall/beads/forks') echo example/beads ;;
-  'release list')
-    shift 2
-    query='.'
-    exclude_drafts=false
-    while (($#)); do
-      case "$1" in
-        -R) [[ "$2" == example/beads ]]; shift 2 ;;
-        --limit|--json) shift 2 ;;
-        --jq) query="$2"; shift 2 ;;
-        --exclude-drafts) exclude_drafts=true; shift ;;
-        *) echo "unexpected gh release list: $*" >&2; exit 89 ;;
-      esac
-    done
-    jq --argjson exclude "$exclude_drafts" '[.[] | select($exclude == false or .isDraft == false)]' releases.json | jq -r "$query"
+  'api repos/example/beads/releases')
+    [[ $# -eq 4 && "$3" == --paginate && "$4" == --slurp ]]
+    if [[ -f pagination-failure ]]; then
+      printf '%s\n' '[[]]'
+      printf '%s\n' 'injected release pagination failure' >&2
+      exit 74
+    fi
+    jq 'map({tag_name: .tagName, draft: .isDraft, published_at: .publishedAt}) | [.[0:100], .[100:]]' releases.json
     ;;
   'release view')
     [[ "$4" == -R && "$5" == example/beads ]]
@@ -479,6 +492,15 @@ case "$*" in
   *) echo "unexpected go: $*" >&2; exit 89 ;;
 esac
 `)
+			if tc.failCommand == "releases" {
+				writeTestFile(t, filepath.Join(dir, "pagination-failure"), "")
+			} else if tc.failCommand != "" {
+				writeExecutable(t, filepath.Join(bin, tc.failCommand), fmt.Sprintf(`#!/usr/bin/env bash
+printf 'partial dependency pins\n'
+printf 'injected %s failure\n' >&2
+exit 73
+`, tc.failCommand))
+			}
 			args := []string{script, "pair"}
 			if tc.tag != "" {
 				args = append(args, tc.tag)
@@ -487,6 +509,13 @@ esac
 			cmd.Dir = dir
 			cmd.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + dir}
 			out, err := cmd.CombinedOutput()
+			originalDeps, readErr := io.ReadAll(initialDeps)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if string(originalDeps) != deps {
+				t.Fatalf("pairing changed the pins visible to an existing reader: %q", originalDeps)
+			}
 			gotDeps, readErr := os.ReadFile(filepath.Join(dir, "deps.env"))
 			if readErr != nil {
 				t.Fatal(readErr)
@@ -506,26 +535,39 @@ esac
 				if err == nil || !strings.Contains(string(out), tc.wantError) {
 					t.Fatalf("fork pair = %v\n%s; want error %q", err, out, tc.wantError)
 				}
-				if string(gotDeps) != deps || string(gotMod) != gomod {
-					t.Fatalf("rejected release changed dependency pins:\n%s\n%s", gotDeps, gotMod)
+				if string(gotDeps) != deps {
+					t.Fatalf("failed pairing changed dependency pins:\n%s", gotDeps)
 				}
-				if _, err := os.Stat(filepath.Join(dir, "mutations")); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("rejected release ran a Go mutation: %v", err)
+				if tc.failCommand != "sed" && tc.failCommand != "mv" {
+					if string(gotMod) != gomod {
+						t.Fatalf("rejected release changed go.mod:\n%s", gotMod)
+					}
+					if _, err := os.Stat(filepath.Join(dir, "mutations")); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("rejected release ran a Go mutation: %v", err)
+					}
+					return
 				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("fork pair: %v\n%s", err, out)
-			}
-			wantDeps := "BD_VERSION=v1.3.4\n\nDOLT_VERSION=v1.79.4\n# Preserve other pins and trailing blank lines.\n\nBD_FORK_MODULE=github.com/example/beads\nBD_FORK_VERSION=" + tc.wantTag + "\n"
-			if string(gotDeps) != wantDeps {
-				t.Errorf("deps.env = %q, want %q", gotDeps, wantDeps)
+				var exitError *exec.ExitError
+				if !errors.As(err, &exitError) || exitError.ExitCode() != 73 {
+					t.Fatalf("dependency update did not preserve its failure exit: %v\n%s", err, out)
+				}
+				if strings.Contains(string(out), "check-gomod-replace: OK") {
+					t.Fatalf("failed dependency update continued to the replacement guard:\n%s", out)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("fork pair: %v\n%s", err, out)
+				}
+				wantDeps := "BD_VERSION=v1.3.4\n\nDOLT_VERSION=v1.79.4\n# Preserve other pins and trailing blank lines.\n\nBD_FORK_MODULE=github.com/example/beads\nBD_FORK_VERSION=" + tc.wantTag + "\n"
+				if string(gotDeps) != wantDeps {
+					t.Errorf("deps.env = %q, want %q", gotDeps, wantDeps)
+				}
 			}
 			if !strings.Contains(string(gotMod), "require github.com/steveyegge/beads "+required+"\n") ||
 				!strings.Contains(string(gotMod), "replace github.com/steveyegge/beads => github.com/example/beads "+tc.wantTag+"\n") {
 				t.Errorf("go.mod did not preserve the SDK requirement and pair the release:\n%s", gotMod)
 			}
-			if !strings.Contains(string(out), "check-gomod-replace: OK") {
+			if tc.wantError == "" && !strings.Contains(string(out), "check-gomod-replace: OK") {
 				t.Errorf("pairing did not run the real replacement guard:\n%s", out)
 			}
 			mutations, err := os.ReadFile(filepath.Join(dir, "mutations"))

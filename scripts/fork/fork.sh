@@ -169,8 +169,8 @@ cmd_pair() {
 	tag="${1:-}"
 	if [[ -z "$tag" ]]; then
 		local releases candidate
-		releases=$(gh release list -R "$fork_repo" --exclude-drafts --limit 100 --json tagName,publishedAt \
-			--jq 'sort_by(.publishedAt) | reverse | .[] | select((.publishedAt // "") != "") | .tagName') ||
+		releases=$(gh api "repos/${fork_repo}/releases" --paginate --slurp |
+			jq -r 'add | sort_by(.published_at) | reverse | .[] | select(.draft == false and ((.published_at // "") != "")) | .tag_name') ||
 			die "could not list published releases of $fork_repo"
 		while IFS= read -r candidate; do
 			if [[ "$candidate" == "$required"-* && "${candidate#"$required"-}" =~ ^(dc|f[a-z])\.[0-9]+$ ]]; then
@@ -191,10 +191,10 @@ cmd_pair() {
 	local deps_tmp
 	deps_tmp=$(mktemp "${repo_root}/.deps.env.XXXXXX")
 	trap 'rm -f "$deps_tmp"' EXIT
+	cp -p deps.env "$deps_tmp"
 	sed '/^BD_FORK_MODULE=/d; /^BD_FORK_VERSION=/d' deps.env >"$deps_tmp"
 	printf 'BD_FORK_MODULE=github.com/%s\nBD_FORK_VERSION=%s\n' "$fork_repo" "$tag" >>"$deps_tmp"
-	cat "$deps_tmp" >deps.env
-	rm -f "$deps_tmp"
+	mv -f "$deps_tmp" deps.env
 	trap - EXIT
 	go list -m "$module"
 	make check-gomod-replace

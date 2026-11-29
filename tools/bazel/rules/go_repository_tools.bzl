@@ -74,10 +74,6 @@ filegroup(
 exports_files(["ROOT"])
 """
 
-# Never fetched: a repository cache miss must fall through to the source
-# build, not to the network.
-_NO_URL = "file:///nonexistent/go_repository_tools"
-
 def _host(rctx):
     os = rctx.os.name.lower()
     if os.startswith("linux"):
@@ -181,7 +177,7 @@ def _go_repository_tools_impl(rctx):
     # The repository cache, by pinned digest.
     if all([
         rctx.download(
-            url = _NO_URL,
+            url = [],
             output = "bin/" + names[tool],
             sha256 = pins[tool],
             executable = True,
