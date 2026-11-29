@@ -134,6 +134,43 @@ BAZEL ?= bazel
 # neither. Better: put `build --config=...` in the gitignored .bazelrc.local.
 BAZEL_FLAGS ?=
 BAZEL_TEST = $(BAZEL) test $(BAZEL_FLAGS) --keep_going
+BAZEL_PARENTAGE_TARGET := //internal/workspacesvc:workspacesvc_test
+
+# One Bazel invocation owns the complete parentage-sensitive suite. The
+# caller keeps its status while running the complementary inventory too.
+define BAZEL_WORKSPACESVC
+parentage_dir="$$receipts/host-parentage"; \
+mkdir -p "$$parentage_dir"; \
+inventory_rc=0; parentage_exclusion=; \
+$(BAZEL) query 'attr(tags, requires-host-parentage, tests(//...))' --output=label > "$$parentage_dir/inventory.txt" || inventory_rc=$$?; \
+if [ "$$inventory_rc" -eq 0 ] && [ "$$(cat "$$parentage_dir/inventory.txt")" = '$(BAZEL_PARENTAGE_TARGET)' ]; then \
+	parentage_exclusion=-$(BAZEL_PARENTAGE_TARGET); \
+else \
+	echo 'ERROR: parentage inventory differs from the mandatory workspacesvc suite' >&2; \
+	inventory_rc=1; \
+fi; \
+printf '%s\n' "$$inventory_rc" > "$$parentage_dir/inventory.exit"; \
+parentage_rc=0; \
+parentage_start=$$(date +%s); \
+parentage_strategy=TestRunner=linux-sandbox; \
+printf 'requested Bazel strategy: %s\n' "$$parentage_strategy" > "$$parentage_dir/strategy.txt"; \
+cat "$$parentage_dir/strategy.txt"; \
+$(BAZEL_TEST) $(BAZEL_PARENTAGE_TARGET) --strategy="$$parentage_strategy" \
+	--profile="$$parentage_dir/profile.json" --build_event_json_file="$$parentage_dir/bep.json" \
+	--execution_log_compact_file="$$parentage_dir/exec.log.zst" \
+	--experimental_build_event_upload_strategy=local || parentage_rc=$$?; \
+printf 'parentage: bazel=%s wall=%ss\n' "$$parentage_rc" "$$(( $$(date +%s) - parentage_start ))"; \
+printf '%s\n' "$$parentage_rc" > "$$parentage_dir/bazel.exit"; \
+receipt_rc=0; \
+for name in test.xml test.log; do \
+	cp "bazel-testlogs/internal/workspacesvc/workspacesvc_test/$$name" "$$parentage_dir/$$name" || receipt_rc=$$?; \
+done; \
+python3 tools/bazel/host_parentage_receipt.py "$$parentage_dir" "$(BAZEL_PARENTAGE_TARGET)" || receipt_rc=$$?; \
+printf '%s\n' "$$receipt_rc" > "$$parentage_dir/receipt.exit"; \
+printf 'parentage: bazel=%s inventory=%s receipt=%s; receipts=%s\n' "$$parentage_rc" "$$inventory_rc" "$$receipt_rc" "$$parentage_dir"; \
+if [ "$$parentage_rc" -eq 0 ]; then parentage_rc=$$inventory_rc; fi; \
+if [ "$$parentage_rc" -eq 0 ]; then parentage_rc=$$receipt_rc; fi
+endef
 
 # .bazelrc roots every locally run test's tmpdir at /tmp/bt (short unix-socket
 # paths); nothing else creates it.
@@ -565,7 +602,26 @@ test-ci-policy:
 
 ## test: bazel test //..., bazel.yml's unit lane: every untagged go_test plus nogo, format, generated-artifact and policy targets
 test: bazel-tmpdir
-	$(BAZEL_TEST) //...
+	@mkdir -p reports/bazel
+	@receipts="$${BAZEL_RECEIPTS:-$$(mktemp -d reports/bazel/run.XXXXXXXX)}"; \
+	parentage_rc=0; parentage_exclusion=; \
+	$(if $(filter Linux,$(shell uname)),$(BAZEL_WORKSPACESVC);) \
+	unit_rc=0; \
+	$(BAZEL_TEST) //... \
+		--profile="$$receipts/profile.json" --build_event_json_file="$$receipts/bep.json" \
+		--execution_log_compact_file="$$receipts/exec.log.zst" \
+		--experimental_build_event_upload_strategy=local -- $$parentage_exclusion || unit_rc=$$?; \
+	receipt_rc=0; \
+	find -L bazel-testlogs -type f \( -name test.xml -o -name test.log \) -print0 > "$$receipts/unit-testlogs.paths" || receipt_rc=$$?; \
+	tar -czf "$$receipts/unit-testlogs.tar.gz" --null -T "$$receipts/unit-testlogs.paths" || receipt_rc=$$?; \
+	printf '%s\n' "$$unit_rc" > "$$receipts/unit.exit"; \
+	printf '%s\n' "$$receipt_rc" > "$$receipts/receipt.exit"; \
+	printf 'unit: bazel=%s parentage=%s; receipts=%s\n' "$$unit_rc" "$$parentage_rc" "$$receipts"; \
+	result=$$parentage_rc; \
+	if [ "$$result" -eq 0 ]; then result=$$unit_rc; fi; \
+	if [ "$$result" -eq 0 ]; then result=$$receipt_rc; fi; \
+	printf '%s\n' "$$result" > "$$receipts/result.exit"; \
+	exit "$$result"
 
 ## test-go: fast unit tests with plain go test (skip integration-tagged and GC_FAST_UNIT-gated process tests)
 ## The skipped cmd/gc process-backed scenarios remain covered by
@@ -1430,8 +1486,15 @@ test-bazel: test
 
 .PHONY: test-workspacesvc
 ## test-workspacesvc: execute the complete service suite with native host parentage
-test-workspacesvc:
-	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-workspacesvc -- -count=1 -timeout 5m ./internal/workspacesvc
+test-workspacesvc: bazel-tmpdir
+ifeq ($(shell uname),Linux)
+	@mkdir -p reports/bazel
+	@receipts="$${BAZEL_RECEIPTS:-$$(mktemp -d reports/bazel/run.XXXXXXXX)}"; \
+	$(BAZEL_WORKSPACESVC); \
+	exit "$$parentage_rc"
+else
+	$(BAZEL_TEST) $(BAZEL_PARENTAGE_TARGET)
+endif
 
 .PHONY: test-herdr-contract
 ## test-herdr-contract: execute the complete herdr provider contract suite

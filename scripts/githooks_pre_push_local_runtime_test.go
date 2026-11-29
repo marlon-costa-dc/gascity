@@ -67,12 +67,16 @@ func TestPrePushSuiteLocalRuntimeSelection(t *testing.T) {
 			if code != tc.wantCode {
 				t.Errorf("exit = %d, want %d\n%s", code, tc.wantCode, out)
 			}
-			if got := strings.TrimSpace(f.read(t, f.makeRuns)); got != tc.wantMake {
-				t.Errorf("make = %q, want %q\n%s", got, tc.wantMake, out)
+			wantMake := tc.wantMake
+			if tc.wantBazel != "" {
+				wantMake = tc.wantBazel
+			}
+			if got := strings.TrimSpace(f.read(t, f.makeRuns)); got != wantMake {
+				t.Errorf("make = %q, want %q\n%s", got, wantMake, out)
 			}
 			if runs != "" {
-				if got := strings.TrimSpace(f.read(t, runs)); got != tc.wantBazel {
-					t.Errorf("bazel test = %q, want %q\n%s", got, tc.wantBazel, out)
+				if got := strings.TrimSpace(f.read(t, runs)); got != "" {
+					t.Errorf("hook ran bazel directly instead of the Make owner: %q\n%s", got, out)
 				}
 			}
 			wantCalls := ""

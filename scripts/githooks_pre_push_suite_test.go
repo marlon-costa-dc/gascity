@@ -28,8 +28,8 @@ import (
 // unknown mode fails the push rather than silently running something else.
 
 const (
-	prePushBazelCacheArgs = "test //... --config=fork-cache --keep_going"
-	prePushBazelRBEArgs   = "test //... --config=remote-exec --keep_going"
+	prePushBazelCacheArgs = "test BAZEL_FLAGS=--config=fork-cache"
+	prePushBazelRBEArgs   = "test BAZEL_FLAGS=--config=remote-exec"
 	prePushMakeArgs       = "test-fast-parallel"
 	// The one probe push-suite.sh runs before choosing a bazel mode.
 	prePushBazelProbeArgs = "info --announce_rc --config=remote-exec release"
@@ -60,9 +60,8 @@ const (
 
 // withFakeBazel puts a `bazel` on the fixture's PATH. `bazel info` (the mode
 // probe) prints BAZEL_ANNOUNCE to stderr, exits BAZEL_INFO_EXIT (default 0)
-// and is recorded in the returned probe record; anything else is recorded
-// in the returned run record and exits BAZEL_EXIT (default 0; "sigpipe"
-// kills it with SIGPIPE).
+// and is recorded in the returned probe record. Any direct test invocation
+// is recorded and fails: the hook must delegate the suite to Make.
 func (f *prePushFixture) withFakeBazel(t *testing.T, announce string) (runs, probes string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -75,8 +74,7 @@ if [ "$1" = info ]; then
   exit "${BAZEL_INFO_EXIT:-0}"
 fi
 printf '%s\n' "$*" >> "$BAZEL_RECORD"
-[ "${BAZEL_EXIT:-}" = sigpipe ] && kill -PIPE $$
-exit "${BAZEL_EXIT:-0}"
+exit 1
 `)
 	f.env = append(f.env, "BAZEL_RECORD="+runs, "BAZEL_PROBE_RECORD="+probes, "BAZEL_ANNOUNCE="+announce)
 	// A remote run first checks the checkout's worker-env pin against
@@ -140,15 +138,19 @@ func TestPrePushSuiteModeSelection(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("pre-push exit = %d, want 0\n%s", code, out)
 			}
-			if got := strings.TrimSpace(f.read(t, f.makeRuns)); got != tc.wantMake {
-				t.Errorf("make ran %q, want %q\n%s", got, tc.wantMake, out)
+			wantMake := tc.wantMake
+			if tc.wantBazel != "" {
+				wantMake = tc.wantBazel
+			}
+			if got := strings.TrimSpace(f.read(t, f.makeRuns)); got != wantMake {
+				t.Errorf("make ran %q, want %q\n%s", got, wantMake, out)
 			}
 			assertGoFallbackAnnounced(t, out, tc.wantMake != "", tc.wantWhy)
 			if !tc.bazel {
 				return
 			}
-			if got := strings.TrimSpace(f.read(t, runs)); got != tc.wantBazel {
-				t.Errorf("bazel ran %q, want %q\n%s", got, tc.wantBazel, out)
+			if got := strings.TrimSpace(f.read(t, runs)); got != "" {
+				t.Errorf("hook ran bazel directly instead of the Make owner: %q\n%s", got, out)
 			}
 			wantProbe := ""
 			if tc.wantProbe {
@@ -211,19 +213,23 @@ func TestPrePushSuiteRejectsUnusableModes(t *testing.T) {
 	}
 }
 
-// TestPrePushSuitePropagatesBazelFailure: a failing bazel suite blocks the
-// push with bazel's exit code, and never retries under go test.
-func TestPrePushSuitePropagatesBazelFailure(t *testing.T) {
+// TestPrePushSuitePropagatesMakeFailure: the canonical Bazel Make entry
+// blocks the push when it fails, without switching to the Go-only suite.
+func TestPrePushSuitePropagatesMakeFailure(t *testing.T) {
 	f := newPrePushFixture(t)
 	f.withFakeBazel(t, announceHome)
-	f.env = append(f.env, "GC_PREPUSH_SUITE=", "BAZEL_EXIT=3")
+	writeExecutable(t, filepath.Join(f.binDir, "make"), `#!/usr/bin/env sh
+printf '%s\n' "$*" >> "$MAKE_RECORD"
+exit 2
+`)
+	f.env = append(f.env, "GC_PREPUSH_SUITE=")
 
 	code, out := f.run(t, f.pushRefLine())
-	if code != 3 {
-		t.Fatalf("pre-push exit = %d, want bazel's 3\n%s", code, out)
+	if code != 2 {
+		t.Fatalf("pre-push exit = %d, want Make's 2\n%s", code, out)
 	}
-	if got := f.read(t, f.makeRuns); got != "" {
-		t.Errorf("make ran after a bazel failure: %q", got)
+	if got := strings.TrimSpace(f.read(t, f.makeRuns)); got != prePushBazelRBEArgs {
+		t.Errorf("make ran %q, want only %q", got, prePushBazelRBEArgs)
 	}
 }
 
@@ -250,8 +256,7 @@ kill -PIPE $$
 			mode: "",
 			setup: func(t *testing.T, f *prePushFixture) {
 				f.withFakeBazel(t, announceHome)
-				// A real SIGPIPE death, not a plain `exit 141`.
-				f.env = append(f.env, "BAZEL_EXIT=sigpipe")
+				sigpipeMake(t, f)
 			},
 		},
 		{name: "go", mode: "go", setup: sigpipeMake},
@@ -324,11 +329,15 @@ func TestPrePushSuiteAutoNeedsGoOnPinnedPath(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("pre-push exit = %d, want 0\n%s", code, out)
 			}
-			if got := strings.TrimSpace(f.read(t, f.makeRuns)); got != tc.wantMake {
-				t.Errorf("make ran %q, want %q\n%s", got, tc.wantMake, out)
+			wantMake := tc.wantMake
+			if tc.wantBazel != "" {
+				wantMake = tc.wantBazel
 			}
-			if got := strings.TrimSpace(f.read(t, bazelRecord)); got != tc.wantBazel {
-				t.Errorf("bazel ran %q, want %q\n%s", got, tc.wantBazel, out)
+			if got := strings.TrimSpace(f.read(t, f.makeRuns)); got != wantMake {
+				t.Errorf("make ran %q, want %q\n%s", got, wantMake, out)
+			}
+			if got := strings.TrimSpace(f.read(t, bazelRecord)); got != "" {
+				t.Errorf("hook ran bazel directly instead of the Make owner: %q\n%s", got, out)
 			}
 			if tc.wantMake != "" && !strings.Contains(out, pinned) {
 				t.Errorf("fallback does not name the pinned PATH %s:\n%s", pinned, out)

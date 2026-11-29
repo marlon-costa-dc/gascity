@@ -15,11 +15,17 @@ SCRIPT = Path(__file__).with_name("critpath.py")
 
 class CritpathTest(unittest.TestCase):
     def run_report(self, events, *args):
+        return self.run_reports([events], *args)
+
+    def run_reports(self, profiles, *args):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "profile.json"
-            path.write_text(json.dumps({"traceEvents": events}), encoding="utf-8")
+            paths = []
+            for i, events in enumerate(profiles):
+                path = Path(tmp) / f"profile-{i}.json"
+                path.write_text(json.dumps({"traceEvents": events}), encoding="utf-8")
+                paths.append(str(path))
             return subprocess.run(
-                [sys.executable, str(SCRIPT), str(path), "--tier", "T2", *args],
+                [sys.executable, str(SCRIPT), *paths, "--tier", "T2", *args],
                 capture_output=True, text=True, check=False,
             )
 
@@ -73,6 +79,28 @@ class CritpathTest(unittest.TestCase):
                 result = self.run_report(events, "--budget", budget)
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertIn("BUDGET: FAIL" if code else "BUDGET: pass", result.stdout)
+
+    def test_sequential_phases_sum_each_gate_once(self):
+        profiles = [
+            [
+                {"name": "buildTargets", "ts": 1000000, "dur": 6000000},
+                {"cat": "critical path component", "name": "compile", "ts": 1000000, "dur": 2000000},
+                {"name": "Finishing", "ts": 3000000},
+            ],
+            [
+                {"name": "buildTargets", "ts": 1000000, "dur": 2000000},
+                {"cat": "critical path component", "name": "test", "ts": 1000000, "dur": 1000000},
+                {"name": "Finishing", "ts": 6000000},
+            ],
+        ]
+        for budget, code in (("10", 1), ("11", 0)):
+            with self.subTest(budget=budget):
+                result = self.run_reports(profiles, "--budget", budget)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assert_metric(result.stdout, "elapsed", 8.0)
+                self.assert_metric(result.stdout, "wall clock", 7.0)
+                self.assert_metric(result.stdout, "critical path", 3.0)
+                self.assertIn("11.0s", result.stdout)
 
 
 if __name__ == "__main__":

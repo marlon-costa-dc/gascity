@@ -304,4 +304,4 @@ fi
 # .bazelrc roots every test's tmpdir at /tmp/bt and nothing else creates it.
 mkdir -p /tmp/bt
 echo "pre-push: bazel test //... --config=$config${executor:+ on $executor} (GC_PREPUSH_SUITE=go runs plain go test instead)" >&2
-run_suite bazel test //... "--config=$config" --keep_going
+run_suite make test "BAZEL_FLAGS=--config=$config"

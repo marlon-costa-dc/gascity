@@ -90,6 +90,20 @@ py_test(
     main = "tools/bazel/ci_analytics_extract_test.py",
 )
 
+# The XML receipt complements the shared BEP reader with six named cases.
+py_test(
+    name = "host_parentage_receipt_test",
+    size = "small",
+    srcs = [
+        "tools/bazel/ci_analytics_extract.py",
+        "tools/bazel/host_parentage_receipt.py",
+        "tools/bazel/host_parentage_receipt_test.py",
+    ],
+    data = glob(["tools/bazel/testdata/ci_analytics/real/**"]),
+    imports = ["tools/bazel"],
+    main = "tools/bazel/host_parentage_receipt_test.py",
+)
+
 # CLI contracts for the critical-path report and its existing budget gate.
 py_test(
     name = "critpath_test",

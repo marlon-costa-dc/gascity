@@ -711,14 +711,30 @@ jobs:
         run: |
           set -o pipefail
           read -r -a args <<<"$CMD"
+          parentage_rc=0
+          parentage_exclusion=()
+          if [ "$LANE" = unit ]; then
+            parentage_args=()
+            for arg in "${args[@]:1}"; do
+              case "$arg" in //...|--keep_going) ;; *) parentage_args+=("$arg") ;; esac
+            done
+            BAZEL_RECEIPTS="$RUNNER_TEMP" make test-workspacesvc "BAZEL_FLAGS=${parentage_args[*]}" || parentage_rc=$?
+            if [ -f "$RUNNER_TEMP/host-parentage/inventory.exit" ] && [ "$(cat "$RUNNER_TEMP/host-parentage/inventory.exit")" = 0 ]; then
+              parentage_exclusion=("-$(cat "$RUNNER_TEMP/host-parentage/inventory.txt")")
+            fi
+          fi
           rc=0
           start=$(date +%s)
           bazel "${args[@]}" \
             --profile="$RUNNER_TEMP/bazel-profile.json" \
             --build_event_json_file="$RUNNER_TEMP/bazel-bep.json" \
             --execution_log_compact_file="$RUNNER_TEMP/bazel-exec.log.zst" \
-            --experimental_build_event_upload_strategy=local || rc=$?
+            --experimental_build_event_upload_strategy=local -- "${parentage_exclusion[@]}" || rc=$?
           echo "bazel / $LANE: exit $rc, $(( $(date +%s) - start ))s wall, mode $MODE" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$parentage_rc" -ne 0 ]; then
+            echo "::error title=parentage phase failed::parentage exit $parentage_rc; complementary $LANE exit $rc"
+            exit "$parentage_rc"
+          fi
           if [ "$rc" -ne 0 ] && [ "$EVIDENCE_ONLY" = true ]; then
             echo "::warning title=$LANE is evidence-only::bazel exited $rc; not gating (integration until G3)"
             exit 0
@@ -841,8 +857,12 @@ jobs:
       - name: Critical-path report
         if: always() && steps.test.outcome != 'skipped' && hashFiles('tools/bazel/critpath.py') != ''
         run: |
-          [ -f "$RUNNER_TEMP/bazel-profile.json" ] || exit 0
-          python3 tools/bazel/critpath.py "$RUNNER_TEMP/bazel-profile.json" --tier T2 --budget 150 || true
+          profiles=()
+          for profile in "$RUNNER_TEMP/host-parentage/profile.json" "$RUNNER_TEMP/bazel-profile.json"; do
+            if [ -f "$profile" ]; then profiles+=("$profile"); fi
+          done
+          [ "${#profiles[@]}" -gt 0 ] || exit 0
+          python3 tools/bazel/critpath.py "${profiles[@]}" --tier T2 --budget 150 || true
 
       # Flame graphs (bes-observability-design.md §7, TESTING.md "Flame graphs"):
       # this lane's JSON trace profile, gzipped, as a 7-day artifact. Open it in
@@ -863,21 +883,27 @@ jobs:
         env:
           LANE: ${{ matrix.lane }}
         run: |
-          src="$RUNNER_TEMP/bazel-profile.json"
-          [ -s "$src" ] || exit 0
-          rc=0
-          grep -q -i -E '://[^/" ]+@|-----BEGIN|(TOKEN|SECRET|PASSWORD|API_KEY)=|(ghs|ghp|gho|ghu|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abp]-|eyJ[A-Za-z0-9_-]{8,}\.eyJ|\.ops\.gascity\.com' "$src" || rc=$?
-          if [ "$rc" -ne 1 ]; then
-            echo "::warning title=bazel profile not uploaded::secret-shaped content in the profile, or the scan failed (grep exit $rc)"
-            exit 0
-          fi
-          dst="$RUNNER_TEMP/profile-upload/bazel-profile-$LANE.json.gz"
-          mkdir -p "${dst%/*}"
-          gzip -c "$src" > "$dst"
-          if [ "$(stat -c %s "$dst")" -gt 20971520 ]; then
-            echo "::warning title=bazel profile not uploaded::$(stat -c %s "$dst") bytes gzipped, over the 20 MB cap"
-            rm -f "$dst"
-          fi
+          for phase in test host-parentage; do
+            src="$RUNNER_TEMP/bazel-profile.json"
+            dst="$RUNNER_TEMP/profile-upload/bazel-profile-$LANE.json.gz"
+            if [ "$phase" = host-parentage ]; then
+              src="$RUNNER_TEMP/host-parentage/profile.json"
+              dst="$RUNNER_TEMP/profile-upload/bazel-profile-$LANE-host-parentage.json.gz"
+            fi
+            [ -s "$src" ] || continue
+            rc=0
+            grep -q -i -E '://[^/" ]+@|-----BEGIN|(TOKEN|SECRET|PASSWORD|API_KEY)=|(ghs|ghp|gho|ghu|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abp]-|eyJ[A-Za-z0-9_-]{8,}\.eyJ|\.ops\.gascity\.com' "$src" || rc=$?
+            if [ "$rc" -ne 1 ]; then
+              echo "::warning title=bazel profile not uploaded::secret-shaped content in $phase, or the scan failed (grep exit $rc)"
+              continue
+            fi
+            mkdir -p "${dst%/*}"
+            gzip -c "$src" > "$dst"
+            if [ "$(stat -c %s "$dst")" -gt 20971520 ]; then
+              echo "::warning title=bazel profile not uploaded::$(stat -c %s "$dst") bytes gzipped, over the 20 MB cap"
+              rm -f "$dst"
+            fi
+          done
       - name: Upload Bazel profile
         if: "!cancelled() && steps.profile-artifact.outcome == 'success'"
         continue-on-error: true
@@ -906,11 +932,18 @@ jobs:
           CHECK_RUN_ID: ${{ job.check_run_id }}
           PR_HINT: ${{ github.event.pull_request.number || 0 }}
         run: |
-          [ -f "$RUNNER_TEMP/bazel-bep.json" ] || exit 0
+          invocations=()
+          if [ -f "$RUNNER_TEMP/host-parentage/bep.json" ]; then
+            invocations+=(--invocation host-parentage "$RUNNER_TEMP/host-parentage/bep.json" "$RUNNER_TEMP/host-parentage/exec.log.zst" "$RUNNER_TEMP/host-parentage/profile.json")
+          fi
+          if [ -f "$RUNNER_TEMP/bazel-bep.json" ]; then
+            invocations+=(--invocation test "$RUNNER_TEMP/bazel-bep.json" "$RUNNER_TEMP/bazel-exec.log.zst" "$RUNNER_TEMP/bazel-profile.json")
+          fi
+          [ "${#invocations[@]}" -gt 0 ] || exit 0
           zstd --version || echo "::warning::zstd missing: no per-mnemonic data in this lane's summary"
           python3 tools/bazel/ci_analytics_extract.py \
             --lane "$LANE" --mode "$MODE" --check-run-id "$CHECK_RUN_ID" --pr-hint "$PR_HINT" \
-            --invocation test "$RUNNER_TEMP/bazel-bep.json" "$RUNNER_TEMP/bazel-exec.log.zst" "$RUNNER_TEMP/bazel-profile.json" \
+            "${invocations[@]}" \
             --out "$RUNNER_TEMP/ci-analytics/ci-analytics.json"
       - name: Upload CI analytics summary
         if: "!cancelled() && steps.ci-analytics.outcome == 'success'"
@@ -933,11 +966,18 @@ jobs:
         if: always() && steps.test.outcome != 'skipped'
         continue-on-error: true
         run: |
-          [ -f "$RUNNER_TEMP/bazel-bep.json" ] || exit 0
-          out="$RUNNER_TEMP/bep-upload/bazel-bep.json"
-          mkdir -p "${out%/*}"
-          jq -R -c -f internal/testpolicy/bepsummary/redact.jq "$RUNNER_TEMP/bazel-bep.json" > "$out.tmp"
-          mv -f "$out.tmp" "$out"
+          if [ -f "$RUNNER_TEMP/bazel-bep.json" ]; then
+            out="$RUNNER_TEMP/bep-upload/bazel-bep.json"
+            mkdir -p "${out%/*}"
+            jq -R -c -f internal/testpolicy/bepsummary/redact.jq "$RUNNER_TEMP/bazel-bep.json" > "$out.tmp"
+            mv -f "$out.tmp" "$out"
+          fi
+          if [ -f "$RUNNER_TEMP/host-parentage/bep.json" ]; then
+            out="$RUNNER_TEMP/bep-upload/host-parentage/bazel-bep.json"
+            mkdir -p "${out%/*}"
+            jq -R -c -f internal/testpolicy/bepsummary/redact.jq "$RUNNER_TEMP/host-parentage/bep.json" > "$out.tmp"
+            mv -f "$out.tmp" "$out"
+          fi
 
       - name: Upload BEP file
         if: always() && steps.test.outcome != 'skipped'
@@ -945,13 +985,13 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: bazel-bep-${{ matrix.lane }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/bep-upload/bazel-bep.json
+          path: ${{ runner.temp }}/bep-upload/**/bazel-bep.json
           retention-days: 1
           if-no-files-found: ignore
 
       # The split-strict lane uploads its logs on every run (above).
       - name: Upload test logs
-        if: failure() && steps.test.outcome == 'failure' && matrix.lane != 'split-strict'
+        if: "!cancelled() && steps.test.outcome != 'skipped' && (matrix.lane == 'unit' || (failure() && steps.test.outcome == 'failure' && matrix.lane != 'split-strict'))"
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: bazel-${{ matrix.lane }}-testlogs
@@ -959,6 +999,20 @@ jobs:
             bazel-testlogs/**/test.log
             bazel-testlogs/**/test.xml
           if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload parentage test logs
+        if: "!cancelled() && matrix.lane == 'unit' && steps.test.outcome != 'skipped'"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-unit-parentage-testlogs
+          path: |
+            ${{ runner.temp }}/host-parentage/test.log
+            ${{ runner.temp }}/host-parentage/test.xml
+            ${{ runner.temp }}/host-parentage/inventory.txt
+            ${{ runner.temp }}/host-parentage/strategy.txt
+            ${{ runner.temp }}/host-parentage/*.exit
+          if-no-files-found: error
           retention-days: 7
 
       # //cmd/genschema:genschema_in_sync_test leaves the exact regeneration
@@ -1287,6 +1341,7 @@ jobs:
           go run ./scripts/bazel-bep-summary.go --context "$context/$MODE" --allow-missing \
             --json-out "$dir/summary.json" \
             unit="$dir/bazel-bep-unit-$ATTEMPT/bazel-bep.json" \
+            unit-host-parentage="$dir/bazel-bep-unit-$ATTEMPT/host-parentage/bazel-bep.json" \
             acceptance="$dir/bazel-bep-acceptance-$ATTEMPT/bazel-bep.json" \
             integration-packages="$dir/bazel-bep-integration-packages-$ATTEMPT/bazel-bep.json" \
             integration-smoke="$dir/bazel-bep-integration-smoke-$ATTEMPT/bazel-bep.json" \
@@ -1304,6 +1359,7 @@ jobs:
           dir="$RUNNER_TEMP/bazel-bep"
           go run ./scripts/shard-budget.go \
             "$dir/bazel-bep-unit-${{ github.run_attempt }}/bazel-bep.json" \
+            "$dir/bazel-bep-unit-${{ github.run_attempt }}/host-parentage/bazel-bep.json" \
             "$dir/bazel-bep-acceptance-${{ github.run_attempt }}/bazel-bep.json" \
             "$dir/bazel-bep-integration-packages-${{ github.run_attempt }}/bazel-bep.json" \
             "$dir/bazel-bep-integration-smoke-${{ github.run_attempt }}/bazel-bep.json" \
