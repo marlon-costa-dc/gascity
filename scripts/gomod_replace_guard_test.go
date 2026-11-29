@@ -529,7 +529,7 @@ exit 73
 				t.Fatalf("deps.env permissions changed: %v, %v", info, statErr)
 			}
 			if leftovers, err := filepath.Glob(filepath.Join(dir, ".deps.env.*")); err != nil || len(leftovers) != 0 {
-				t.Fatalf("pairing left temporary files: %v, %v", leftovers, err)
+				t.Fatalf("pairing left temporary files: %v, %v\n%s", leftovers, err, out)
 			}
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(string(out), tc.wantError) {

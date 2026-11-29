@@ -45,9 +45,9 @@ def main():
     prof = json.load(open(args.profile))
     ev = prof.get("traceEvents", [])
     elapsed = max((e.get("dur", 0) for e in ev if e.get("name") == "buildTargets"), default=0) / 1e6
-    cps = sorted((e for e in ev if e.get("cat") == "critical path component" and e.get("dur", 0) > 1e6),
+    cps = sorted((e for e in ev if e.get("cat") == "critical path component" and e.get("dur", 0) > 0),
                  key=lambda e: e["dur"], reverse=True)
-    cp = cps[0]["dur"] / 1e6 if cps else 0.0
+    cp = sum(e["dur"] for e in cps) / 1e6
     gap = elapsed - cp
     pct = (gap / elapsed * 100) if elapsed else 0.0
 

@@ -90,6 +90,17 @@ py_test(
     main = "tools/bazel/ci_analytics_extract_test.py",
 )
 
+# CLI contracts for the critical-path report and its existing budget gate.
+py_test(
+    name = "critpath_test",
+    size = "small",
+    srcs = [
+        "tools/bazel/critpath.py",
+        "tools/bazel/critpath_test.py",
+    ],
+    main = "tools/bazel/critpath_test.py",
+)
+
 # tools/bazel/rrc_verify.py: bazel-rrc-verify.yml's nightly check of the
 # remote repo contents cache against a cold fetch (ga-vnycm2.26). Its golden
 # keys come from Bazel 9.3.0's own writes; .bazelversion must name a release

@@ -458,6 +458,12 @@ func TestFindRuntimesBySessionIDTracksPerSessionAcrossSessions(t *testing.T) {
 				continue
 			}
 			t.Logf("fixture pid=%d executable=%q state=%s ppid=%s", pid, strings.TrimSpace(string(comm)), fields[0], fields[1])
+			if pid == deadTool {
+				parentDir := filepath.Join("/proc", fields[1])
+				parentStat, parentStatErr := os.ReadFile(filepath.Join(parentDir, "stat"))
+				parentComm, parentCommErr := os.ReadFile(filepath.Join(parentDir, "comm"))
+				t.Logf("fixture dead tool parent pid=%s stat=%q stat_error=%v comm=%q comm_error=%v", fields[1], strings.TrimSpace(string(parentStat)), parentStatErr, strings.TrimSpace(string(parentComm)), parentCommErr)
+			}
 		}
 		t.Fatalf("found = %+v, want the dead session's tool root alone", found)
 	}
