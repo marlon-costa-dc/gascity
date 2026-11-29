@@ -50,8 +50,9 @@ internal/api/dashboardspa/web/frontend/.playwright/
 /.claude/*
 !/.claude/skills/
 
-# sync-project-agents writes local migration backups here; don't commit them.
+# Retired agent-projection backups are not source artifacts.
 .agents/migration/
+*.aihub-prior-*
 .gc/
 
 # Seat home (IDENTITY, diary, laurels) — agent-local runtime memory, never committed.
