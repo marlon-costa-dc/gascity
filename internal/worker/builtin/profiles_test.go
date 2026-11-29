@@ -162,17 +162,33 @@ func TestLookupReturnsClonedData(t *testing.T) {
 		t.Fatal("Lookup(kimi) missing")
 	}
 	b, _ := Lookup("kimi")
-	arg, process, flag := b.Args[0], b.ProcessNames[0], b.OptionsSchema[0].Choices[0].FlagArgs[0]
+	arg, process := b.Args[0], b.ProcessNames[0]
 	if a.AcceptStartupDialogs == nil || b.AcceptStartupDialogs == nil {
 		t.Fatal("Lookup(kimi) missing explicit startup dialog policy")
 	}
 	dialogs := *b.AcceptStartupDialogs
 	a.Args[0] = "mutated"
 	a.ProcessNames[0] = "mutated"
-	a.OptionsSchema[0].Choices[0].FlagArgs[0] = "mutated"
 	*a.AcceptStartupDialogs = !dialogs
-	if b.Args[0] != arg || b.ProcessNames[0] != process || b.OptionsSchema[0].Choices[0].FlagArgs[0] != flag || *b.AcceptStartupDialogs != dialogs {
-		t.Fatal("Lookup should isolate slices, nested choices and startup dialog policy")
+	if b.Args[0] != arg || b.ProcessNames[0] != process || *b.AcceptStartupDialogs != dialogs {
+		t.Fatal("Lookup should isolate slices and startup dialog policy")
+	}
+	mutatedFlags := false
+	for optionIndex, option := range b.OptionsSchema {
+		for choiceIndex, choice := range option.Choices {
+			if len(choice.FlagArgs) == 0 {
+				continue
+			}
+			flag := choice.FlagArgs[0]
+			a.OptionsSchema[optionIndex].Choices[choiceIndex].FlagArgs[0] = "mutated"
+			if b.OptionsSchema[optionIndex].Choices[choiceIndex].FlagArgs[0] != flag {
+				t.Fatalf("Lookup should isolate flags for %s/%s", option.Key, choice.Value)
+			}
+			mutatedFlags = true
+		}
+	}
+	if !mutatedFlags {
+		t.Fatal("Lookup(kimi) missing nonempty option flags")
 	}
 	a, ok = Lookup("pi")
 	if !ok {
