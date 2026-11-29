@@ -16,6 +16,7 @@ import (
 
 	"github.com/gastownhall/gascity/internal/runtime"
 	"github.com/gastownhall/gascity/internal/runtime/proctable"
+	"github.com/gastownhall/gascity/internal/runtime/runtimetest"
 )
 
 // snapshotProcRoot copies the scanner-visible /proc files (environ, stat,
@@ -437,10 +438,14 @@ func TestFindRuntimesBySessionIDTracksPerSessionAcrossSessions(t *testing.T) {
 	}
 
 	// The empty-id scan is the orphan sweep's: only reparented roots
-	// (proctable.OrphanCandidate, mc-ygved), so the live agent, still this
-	// test's child, is not in it, and the dead session's escaped tool is.
+	// (proctable.OrphanCandidate, mc-ygved). Model the dead session's escaped
+	// tool under init independently of the test runner's reaper, preserving
+	// the live session's parent edges so its processes remain excluded.
 	var found []runtime.LiveRuntime
-	root := scanSnapshot(t, func() { found = findOnly(t, p, "") }, liveAgent, liveTool, deadAgent, deadTool)
+	root := snapshotProcRoot(t, liveAgent, liveTool, deadAgent, deadTool)
+	runtimetest.SetSnapshotParent(t, root, deadTool, 1)
+	proctable.SetScanRootForTesting(t, root)
+	found = findOnly(t, p, "")
 	byPID := make(map[int]runtime.LiveRuntime, len(found))
 	for _, r := range found {
 		byPID[r.PID] = r
@@ -462,7 +467,7 @@ func TestFindRuntimesBySessionIDTracksPerSessionAcrossSessions(t *testing.T) {
 				parentDir := filepath.Join("/proc", fields[1])
 				parentStat, parentStatErr := os.ReadFile(filepath.Join(parentDir, "stat"))
 				parentComm, parentCommErr := os.ReadFile(filepath.Join(parentDir, "comm"))
-				t.Logf("fixture dead tool parent pid=%s stat=%q stat_error=%v comm=%q comm_error=%v", fields[1], strings.TrimSpace(string(parentStat)), parentStatErr, strings.TrimSpace(string(parentComm)), parentCommErr)
+				t.Logf("fixture modeled parent pid=%s host_stat=%q stat_error=%v host_comm=%q comm_error=%v", fields[1], strings.TrimSpace(string(parentStat)), parentStatErr, strings.TrimSpace(string(parentComm)), parentCommErr)
 			}
 		}
 		t.Fatalf("found = %+v, want the dead session's tool root alone", found)
