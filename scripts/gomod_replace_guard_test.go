@@ -367,3 +367,175 @@ func TestNativeDependencyGuardCountsPairedBeadsModule(t *testing.T) {
 		})
 	}
 }
+
+func TestForkPairRequiresPublishedMatchingRelease(t *testing.T) {
+	root := repoRoot(t)
+	script := filepath.Join(root, "scripts", "fork", "fork.sh")
+	guard, err := os.ReadFile(filepath.Join(root, "scripts", "check-gomod-replace.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const releases = `[
+  {"tagName":"v1.3.4-fd.20","isDraft":false,"publishedAt":"2026-11-01T00:00:00Z"},
+  {"tagName":"v1.3.4-dc.2","isDraft":false,"publishedAt":"2026-11-20T00:00:00Z"},
+  {"tagName":"v1.3.4-dc.10","isDraft":true,"publishedAt":"2026-11-28T00:00:00Z"},
+  {"tagName":"v1.3.5-dc.1","isDraft":false,"publishedAt":"2026-11-27T00:00:00Z"},
+  {"tagName":"v1x3x4-dc.9","isDraft":false,"publishedAt":"2026-11-26T00:00:00Z"},
+  {"tagName":"dc.9","isDraft":false,"publishedAt":"2026-11-26T00:00:00Z"},
+  {"tagName":"v1.3.4-dc.1","isDraft":false,"publishedAt":"2026-11-10T00:00:00Z"},
+  {"tagName":"v1.3.4-dc.3","isDraft":false,"publishedAt":null}
+]`
+	for _, tc := range []struct {
+		name, tag, list, required, wantTag, wantError string
+	}{
+		{name: "discovers_latest_publication_across_labels", wantTag: "v1.3.4-dc.2"},
+		{name: "explicit_dc_release", tag: "v1.3.4-dc.1", wantTag: "v1.3.4-dc.1"},
+		{name: "explicit_historical_release", tag: "v1.3.4-fd.20", wantTag: "v1.3.4-fd.20"},
+		{name: "discovers_historical_release", list: `[{"tagName":"v1.3.4-fa.7","isDraft":false,"publishedAt":"2026-11-01T00:00:00Z"}]`, wantTag: "v1.3.4-fa.7"},
+		{name: "wrong_base", tag: "v1.3.5-dc.1", wantError: "bd fork tag must be"},
+		{name: "base_is_literal", tag: "v1x3x4-fd.20", wantError: "bd fork tag must be"},
+		{name: "pseudo_version", tag: "v1.3.4-0.20261128000000-abcdef012345", wantError: "bd fork tag must be"},
+		{name: "local_path", tag: "../beads", wantError: "bd fork tag must be"},
+		{name: "other_label", tag: "v1.3.4-rc.1", wantError: "bd fork tag must be"},
+		{name: "draft_release", tag: "v1.3.4-dc.10", wantError: "must be a published release"},
+		{name: "missing_publication", tag: "v1.3.4-dc.3", wantError: "must be a published release"},
+		{name: "tag_without_release", tag: "v1.3.4-dc.4", wantError: "must be a published release"},
+		{name: "no_matching_release", list: `[{"tagName":"v1.3.5-dc.1","isDraft":false,"publishedAt":"2026-11-27T00:00:00Z"}]`, wantError: "bd fork tag must be"},
+		{name: "unreleased_sdk", required: "v1.3.4-0.20261128000000-abcdef012345", tag: "v1.3.4-dc.1", wantError: "linked beads version must be a release"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "bin")
+			if err := os.Mkdir(bin, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			list := tc.list
+			if list == "" {
+				list = releases
+			}
+			required := tc.required
+			if required == "" {
+				required = "v1.3.4"
+			}
+			gomod := "module example.com/gascity\n\ngo 1.22\n\nrequire github.com/steveyegge/beads " + required + "\n"
+			const deps = "BD_VERSION=v1.3.4\n\nBD_FORK_MODULE=github.com/example/beads\nDOLT_VERSION=v1.79.4\nBD_FORK_VERSION=v1.3.0-fd.6\n# Preserve other pins and trailing blank lines.\n\n"
+			for name, content := range map[string]string{
+				"go.mod": gomod, "deps.env": deps, "sdk-version": required,
+				"releases.json": list, "check-gomod-replace.sh": string(guard),
+				"Makefile": ".PHONY: check-gomod-replace\ncheck-gomod-replace:\n\t@bash check-gomod-replace.sh\n",
+			} {
+				writeTestFile(t, filepath.Join(dir, name), content)
+			}
+			if err := os.Chmod(filepath.Join(dir, "deps.env"), 0o640); err != nil {
+				t.Fatal(err)
+			}
+			writeExecutable(t, filepath.Join(bin, "git"), `#!/usr/bin/env bash
+set -eu
+case "$*" in
+  'rev-parse --show-toplevel') pwd ;;
+  'remote get-url origin') echo https://github.com/example/gascity.git ;;
+  *) echo "unexpected git: $*" >&2; exit 89 ;;
+esac
+`)
+			writeExecutable(t, filepath.Join(bin, "gh"), `#!/usr/bin/env bash
+set -euo pipefail
+case "$1 $2" in
+  'repo view') echo '{"nameWithOwner":"example/gascity","parent":{"owner":{"login":"gastownhall"},"name":"gascity"},"defaultBranchRef":{"name":"dc-use"}}' ;;
+  'api repos/steveyegge/beads') echo gastownhall/beads ;;
+  'api repos/gastownhall/beads/forks') echo example/beads ;;
+  'release list')
+    shift 2
+    query='.'
+    exclude_drafts=false
+    while (($#)); do
+      case "$1" in
+        -R) [[ "$2" == example/beads ]]; shift 2 ;;
+        --limit|--json) shift 2 ;;
+        --jq) query="$2"; shift 2 ;;
+        --exclude-drafts) exclude_drafts=true; shift ;;
+        *) echo "unexpected gh release list: $*" >&2; exit 89 ;;
+      esac
+    done
+    jq --argjson exclude "$exclude_drafts" '[.[] | select($exclude == false or .isDraft == false)]' releases.json | jq -r "$query"
+    ;;
+  'release view')
+    [[ "$4" == -R && "$5" == example/beads ]]
+    jq -e --arg tag "$3" '.[] | select(.tagName == $tag)' releases.json
+    ;;
+  *) echo "unexpected gh: $*" >&2; exit 89 ;;
+esac
+`)
+			writeExecutable(t, filepath.Join(bin, "go"), `#!/usr/bin/env bash
+set -eu
+case "$*" in
+  'list -m -f {{.Version}} github.com/steveyegge/beads') cat sdk-version ;;
+  'mod edit -replace '*)
+    printf '%s\n' "$*" >> mutations
+    [[ "$4" == github.com/steveyegge/beads=github.com/example/beads@* ]]
+    printf '\nreplace github.com/steveyegge/beads => github.com/example/beads %s\n' "${4##*@}" >> go.mod
+    ;;
+  'mod tidy') printf '%s\n' "$*" >> mutations ;;
+  'list -m github.com/steveyegge/beads') cat go.mod ;;
+  *) echo "unexpected go: $*" >&2; exit 89 ;;
+esac
+`)
+			args := []string{script, "pair"}
+			if tc.tag != "" {
+				args = append(args, tc.tag)
+			}
+			cmd := exec.Command("bash", args...)
+			cmd.Dir = dir
+			cmd.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + dir}
+			out, err := cmd.CombinedOutput()
+			gotDeps, readErr := os.ReadFile(filepath.Join(dir, "deps.env"))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			gotMod, readErr := os.ReadFile(filepath.Join(dir, "go.mod"))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			info, statErr := os.Stat(filepath.Join(dir, "deps.env"))
+			if statErr != nil || info.Mode().Perm() != 0o640 {
+				t.Fatalf("deps.env permissions changed: %v, %v", info, statErr)
+			}
+			if leftovers, err := filepath.Glob(filepath.Join(dir, ".deps.env.*")); err != nil || len(leftovers) != 0 {
+				t.Fatalf("pairing left temporary files: %v, %v", leftovers, err)
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(string(out), tc.wantError) {
+					t.Fatalf("fork pair = %v\n%s; want error %q", err, out, tc.wantError)
+				}
+				if string(gotDeps) != deps || string(gotMod) != gomod {
+					t.Fatalf("rejected release changed dependency pins:\n%s\n%s", gotDeps, gotMod)
+				}
+				if _, err := os.Stat(filepath.Join(dir, "mutations")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("rejected release ran a Go mutation: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("fork pair: %v\n%s", err, out)
+			}
+			wantDeps := "BD_VERSION=v1.3.4\n\nDOLT_VERSION=v1.79.4\n# Preserve other pins and trailing blank lines.\n\nBD_FORK_MODULE=github.com/example/beads\nBD_FORK_VERSION=" + tc.wantTag + "\n"
+			if string(gotDeps) != wantDeps {
+				t.Errorf("deps.env = %q, want %q", gotDeps, wantDeps)
+			}
+			if !strings.Contains(string(gotMod), "require github.com/steveyegge/beads "+required+"\n") ||
+				!strings.Contains(string(gotMod), "replace github.com/steveyegge/beads => github.com/example/beads "+tc.wantTag+"\n") {
+				t.Errorf("go.mod did not preserve the SDK requirement and pair the release:\n%s", gotMod)
+			}
+			if !strings.Contains(string(out), "check-gomod-replace: OK") {
+				t.Errorf("pairing did not run the real replacement guard:\n%s", out)
+			}
+			mutations, err := os.ReadFile(filepath.Join(dir, "mutations"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantMutations := "mod edit -replace github.com/steveyegge/beads=github.com/example/beads@" + tc.wantTag + "\nmod tidy\n"
+			if string(mutations) != wantMutations {
+				t.Errorf("Go mutations = %q, want %q", mutations, wantMutations)
+			}
+		})
+	}
+}

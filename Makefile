@@ -1454,7 +1454,7 @@ test-scripts-go:
 test-gastown:
 	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" GC_FAST_UNIT=1 scripts/go-test-observable test-gastown -- -count=1 -timeout 15m ./examples/gastown
 
-.PHONY: test-config test-sessionlog update-workquery-goldens
+.PHONY: test-config test-sessionlog test-beads-schema update-workquery-goldens
 ## test-config: verify configuration and generated work-query contracts
 test-config:
 	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-config -- -count=1 -timeout 5m ./internal/config
@@ -1462,6 +1462,11 @@ test-config:
 ## test-sessionlog: verify provider transcript discovery and parsing
 test-sessionlog:
 	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-sessionlog -- -count=1 -timeout 5m ./internal/sessionlog
+
+## test-beads-schema: verify schema admission, observations and the pinned SDK contract
+test-beads-schema:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-beads-schema-probes -- -run '^(TestProbeSessionReadsTheIgnoredLanesCursorReality|TestReadPostOpenObservesTheStateAfterTheOpen|TestProbeSessionReadsHeadOnItsFirstStatement)$$' -count=1 -timeout 5m ./internal/beads/proxyendpoint
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-beads-schema -- -run '^(TestSchemaCursorsMatchPinnedBeads|TestIgnoredSentinelsMatchPinnedBeads|TestSentinelDriftPinSeesEveryDirection|TestCursorRealityFloorDigestSeesAClampArm)$$' -count=1 -timeout 5m ./internal/beads
 
 ## update-workquery-goldens: regenerate exact shell fixtures using their owning test
 update-workquery-goldens:
