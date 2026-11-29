@@ -1028,20 +1028,41 @@ func TestBazelLaneWorkerEnvStepStaleBase(t *testing.T) {
 				t.Fatalf("lane selection %q: %v", raw, err)
 			}
 			writeExecutable(t, filepath.Join(e.dir, "bin", "bazel"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$BAZEL_LOG\"\nexit \"$BAZEL_RC\"\n")
+			writeExecutable(t, filepath.Join(e.dir, "bin", "make"), `#!/bin/sh
+printf '%s\n' "$BAZEL_RECEIPTS" "$@" >>"$MAKE_LOG" || exit "$?"
+exit "$MAKE_RC"
+`)
+			type phaseExit struct{ parentage, complementary, want int }
 			for _, entry := range entries {
-				for _, code := range []int{0, 7} {
-					log := filepath.Join(stepEnv["RUNNER_TEMP"], "bazel-"+entry.Lane+"-"+strconv.Itoa(code)+".log")
+				exits := []phaseExit{{0, 0, 0}, {0, 7, 7}}
+				if entry.Lane == "unit" {
+					exits = append(exits, phaseExit{9, 0, 9})
+				}
+				for _, status := range exits {
+					prefix := filepath.Join(stepEnv["RUNNER_TEMP"], entry.Lane+"-"+strconv.Itoa(status.parentage)+"-"+strconv.Itoa(status.complementary))
+					bazelLog, makeLog := prefix+"-bazel.log", prefix+"-make.log"
 					out, err := runWorkflowStepScript(t, dir, testStep.Run, map[string]string{
 						"PATH": stepEnv["PATH"], "RUNNER_TEMP": stepEnv["RUNNER_TEMP"], "GITHUB_STEP_SUMMARY": stepEnv["GITHUB_STEP_SUMMARY"],
 						"CMD": entry.Cmd, "MODE": tc.mode, "LANE": entry.Lane, "EVIDENCE_ONLY": "false",
-						"BAZEL_LOG": log, "BAZEL_RC": strconv.Itoa(code),
+						"BAZEL_LOG": bazelLog, "BAZEL_RC": strconv.Itoa(status.complementary),
+						"MAKE_LOG": makeLog, "MAKE_RC": strconv.Itoa(status.parentage),
 					})
-					if (err == nil) != (code == 0) {
-						t.Errorf("%s lane %s exit %d: error %v\n%s", tc.mode, entry.Lane, code, err, out)
+					if got := exitCode(err); got != status.want {
+						t.Errorf("%s lane %s: parentage %d, complementary %d: exit %d, want %d (error %v)\n%s",
+							tc.mode, entry.Lane, status.parentage, status.complementary, got, status.want, err, out)
 					}
-					got, err := os.ReadFile(log)
+					got, err := os.ReadFile(bazelLog)
 					if err != nil || !strings.HasPrefix(string(got), strings.Join(strings.Fields(entry.Cmd), "\n")+"\n") {
 						t.Errorf("%s lane %s did not execute its selected test command %q: %q, error %v", tc.mode, entry.Lane, entry.Cmd, got, err)
+					}
+					if entry.Lane == "unit" {
+						want := stepEnv["RUNNER_TEMP"] + "\ntest-workspacesvc\nBAZEL_FLAGS=--config=ci\n"
+						got, err := os.ReadFile(makeLog)
+						if err != nil || string(got) != want {
+							t.Errorf("%s unit lane parentage call = %q, want %q (error %v)", tc.mode, got, want, err)
+						}
+					} else if _, err := os.Stat(makeLog); !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("%s lane %s unexpectedly called make (log stat error %v)", tc.mode, entry.Lane, err)
 					}
 				}
 			}
