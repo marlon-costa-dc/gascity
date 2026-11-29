@@ -59,10 +59,12 @@ func snapshotProcRoot(t *testing.T, pids ...int) string {
 
 // scanSnapshot points the proctable scanner at a snapshot of pids for the
 // duration of fn.
-func scanSnapshot(t *testing.T, fn func(), pids ...int) {
+func scanSnapshot(t *testing.T, fn func(), pids ...int) string {
 	t.Helper()
-	proctable.SetScanRootForTesting(t, snapshotProcRoot(t, pids...))
+	root := snapshotProcRoot(t, pids...)
+	proctable.SetScanRootForTesting(t, root)
 	fn()
+	return root
 }
 
 // orphaningACPCommand wraps the fake ACP agent so that, before it execs, it
@@ -438,12 +440,25 @@ func TestFindRuntimesBySessionIDTracksPerSessionAcrossSessions(t *testing.T) {
 	// (proctable.OrphanCandidate, mc-ygved), so the live agent, still this
 	// test's child, is not in it, and the dead session's escaped tool is.
 	var found []runtime.LiveRuntime
-	scanSnapshot(t, func() { found = findOnly(t, p, "") }, liveAgent, liveTool, deadAgent, deadTool)
+	root := scanSnapshot(t, func() { found = findOnly(t, p, "") }, liveAgent, liveTool, deadAgent, deadTool)
 	byPID := make(map[int]runtime.LiveRuntime, len(found))
 	for _, r := range found {
 		byPID[r.PID] = r
 	}
 	if len(found) != 1 {
+		t.Logf("fixture scanner pid=%d parent=%d", os.Getpid(), os.Getppid())
+		for _, pid := range []int{liveAgent, liveTool, deadAgent, deadTool} {
+			dir := filepath.Join(root, strconv.Itoa(pid))
+			stat, statErr := os.ReadFile(filepath.Join(dir, "stat"))
+			comm, commErr := os.ReadFile(filepath.Join(dir, "comm"))
+			end := strings.LastIndexByte(string(stat), ')')
+			fields := strings.Fields(string(stat)[end+1:])
+			if statErr != nil || commErr != nil || end < 0 || len(fields) < 2 {
+				t.Logf("fixture pid=%d stat_error=%v comm_error=%v stat_fields=%d", pid, statErr, commErr, len(fields))
+				continue
+			}
+			t.Logf("fixture pid=%d executable=%q state=%s ppid=%s", pid, strings.TrimSpace(string(comm)), fields[0], fields[1])
+		}
 		t.Fatalf("found = %+v, want the dead session's tool root alone", found)
 	}
 	if r, ok := byPID[deadTool]; !ok || r.IsTracked || r.ProviderName != "" {
