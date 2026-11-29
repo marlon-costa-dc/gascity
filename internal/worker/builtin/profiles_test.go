@@ -156,6 +156,40 @@ func TestBuiltinProvidersReturnClonedData(t *testing.T) {
 	}
 }
 
+func TestLookupReturnsClonedData(t *testing.T) {
+	a, ok := Lookup("kimi")
+	if !ok {
+		t.Fatal("Lookup(kimi) missing")
+	}
+	b, _ := Lookup("kimi")
+	arg, process, flag := b.Args[0], b.ProcessNames[0], b.OptionsSchema[0].Choices[0].FlagArgs[0]
+	if a.AcceptStartupDialogs == nil || b.AcceptStartupDialogs == nil {
+		t.Fatal("Lookup(kimi) missing explicit startup dialog policy")
+	}
+	dialogs := *b.AcceptStartupDialogs
+	a.Args[0] = "mutated"
+	a.ProcessNames[0] = "mutated"
+	a.OptionsSchema[0].Choices[0].FlagArgs[0] = "mutated"
+	*a.AcceptStartupDialogs = !dialogs
+	if b.Args[0] != arg || b.ProcessNames[0] != process || b.OptionsSchema[0].Choices[0].FlagArgs[0] != flag || *b.AcceptStartupDialogs != dialogs {
+		t.Fatal("Lookup should isolate slices, nested choices and startup dialog policy")
+	}
+	a, ok = Lookup("pi")
+	if !ok {
+		t.Fatal("Lookup(pi) missing")
+	}
+	b, _ = Lookup("pi")
+	if len(b.ProgramStatusEnv) == 0 {
+		t.Fatal("Lookup(pi) missing program status environment")
+	}
+	for key, value := range b.ProgramStatusEnv {
+		a.ProgramStatusEnv[key] = "mutated"
+		if b.ProgramStatusEnv[key] != value {
+			t.Fatal("Lookup should isolate program status environment")
+		}
+	}
+}
+
 func TestBuiltinCodexModelChoicesUseAvailable53CodexAlias(t *testing.T) {
 	unavailable53CodexAlias := "gpt-5.3-" + "codex-spark"
 	codex, ok := BuiltinProviders()["codex"]

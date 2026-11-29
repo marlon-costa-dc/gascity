@@ -500,6 +500,14 @@ func BuiltinProviders() map[string]ProviderSpec {
 	return out
 }
 
+func builtinProvider(name string) (ProviderSpec, bool) {
+	spec, ok := workerbuiltin.Lookup(name)
+	if !ok {
+		return ProviderSpec{}, false
+	}
+	return providerSpecFromWorker(spec), true
+}
+
 // BuiltinProviderAlias returns the thin explicit catalog entry used to expose
 // a built-in provider under its canonical key.
 func BuiltinProviderAlias(name string) ProviderSpec {
