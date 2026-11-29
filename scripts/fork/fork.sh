@@ -188,9 +188,10 @@ cmd_pair() {
 		die "$fork_repo $tag must be a published release"
 	go mod edit -replace "${module}=github.com/${fork_repo}@${tag}"
 	go mod tidy
-	local deps_tmp
+	local deps_tmp cleanup
 	deps_tmp=$(mktemp "${repo_root}/.deps.env.XXXXXX")
-	trap 'rm -f "$deps_tmp"' EXIT
+	printf -v cleanup 'rm -f -- %q' "$deps_tmp"
+	trap "$cleanup" EXIT
 	cp -p deps.env "$deps_tmp"
 	sed '/^BD_FORK_MODULE=/d; /^BD_FORK_VERSION=/d' deps.env >"$deps_tmp"
 	printf 'BD_FORK_MODULE=github.com/%s\nBD_FORK_VERSION=%s\n' "$fork_repo" "$tag" >>"$deps_tmp"
