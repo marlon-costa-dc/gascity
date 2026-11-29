@@ -60,12 +60,11 @@ func snapshotProcRoot(t *testing.T, pids ...int) string {
 
 // scanSnapshot points the proctable scanner at a snapshot of pids for the
 // duration of fn.
-func scanSnapshot(t *testing.T, fn func(), pids ...int) string {
+func scanSnapshot(t *testing.T, fn func(), pids ...int) {
 	t.Helper()
 	root := snapshotProcRoot(t, pids...)
 	proctable.SetScanRootForTesting(t, root)
 	fn()
-	return root
 }
 
 // orphaningACPCommand wraps the fake ACP agent so that, before it execs, it
