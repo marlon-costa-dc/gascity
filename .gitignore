@@ -82,6 +82,7 @@ tmp_*.patch
 issues.jsonl
 
 # Python bytecode from script tests
+/.venv/
 __pycache__/
 
 # Beads / Dolt files (added by bd init)
