@@ -362,7 +362,7 @@ const (
 	// entry or permission (permissions stay contents: read), and the
 	// selectors, -count=1, filters and timeouts are unchanged.
 	// Fork integration also retains its GitHub-hosted runner-policy bootstrap.
-	expectedCIExecutionHash     = "417130401aea97981e2676f51e74186454a6fd4110a1adc94e8ecf96bc7b1795"
+	expectedCIExecutionHash     = "0082cbb21e216f8486ec944786537905f84f1f0222da874fc55875385d37d51b"
 	expectedNightlyTriggersHash = "0a4400a09ac567e90adf8be1232eef1f14e36efd8dba3e143aa6e36f5b7a36f5"
 	// Nightly: reviewed delta Beads v1.3.0-rc.2 -> v1.3.0, then (round3 review,
 	// completeness) one new job, beads-proxied-perf: ubuntu-latest,

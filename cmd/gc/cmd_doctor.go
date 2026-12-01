@@ -733,8 +733,6 @@ func gatherSupervisorUnitOwnership(pid int) doctor.SupervisorUnitOwnership {
 		Error:      raw.Error,
 		Remedy:     raw.Remedy,
 		ProbeErr:   raw.ProbeErr,
-		Error:      raw.Error,
-		Remedy:     raw.Remedy,
 	}
 }
 
