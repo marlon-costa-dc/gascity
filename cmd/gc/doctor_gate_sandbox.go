@@ -60,8 +60,11 @@ const doctorGateSandboxReadTimeout = 5 * time.Second
 // `gc init --beads-transport direct` writes) has no canonical target, so
 // applyGateSandboxLegacyCityManagedEnv projects the managed layout for it
 // instead. The result is sorted so the probe env has a stable order.
-func gateSandboxEnv(cityPath, controllerPATH string) []string {
-	gateEnv := convergence.ConditionEnv{CityPath: cityPath, StorePath: cityPath}.Environ()
+func gateSandboxEnv(cityPath, controllerPATH string) ([]string, error) {
+	gateEnv, err := convergence.ConditionEnv{CityPath: cityPath, StorePath: cityPath}.Environ()
+	if err != nil {
+		return nil, fmt.Errorf("build gate environment: %w", err)
+	}
 	env := make(map[string]string, len(gateEnv)+1)
 	for _, entry := range gateEnv {
 		if name, value, ok := strings.Cut(entry, "="); ok {
@@ -80,7 +83,7 @@ func gateSandboxEnv(cityPath, controllerPATH string) []string {
 		result = append(result, name+"="+value)
 	}
 	slices.Sort(result)
-	return result
+	return result, nil
 }
 
 // applyGateSandboxLegacyCityManagedEnv pins the managed Dolt layout for a city
@@ -261,7 +264,12 @@ func (c *gateSandboxReadCheck) Run(_ *doctor.CheckContext) *doctor.CheckResult {
 			pathSource = fmt.Sprintf("gate PATH from: this gc process's PATH (supervisor PATH unreadable: %v)", err)
 		}
 	}
-	env := gateSandboxEnv(c.cityPath, controllerPATH)
+	env, err := gateSandboxEnv(c.cityPath, controllerPATH)
+	if err != nil {
+		res.Status = doctor.StatusError
+		res.Message = fmt.Sprintf("cannot build the gate sandbox environment: %v", err)
+		return res
+	}
 	if err := c.probe(c.cityPath, env); err != nil {
 		res.Status = doctor.StatusError
 		res.Message = fmt.Sprintf("bead read failed inside the gate sandbox (the same read succeeded for the controller): %v", err)
