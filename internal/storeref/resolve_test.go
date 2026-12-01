@@ -910,7 +910,7 @@ func TestLiteralByIDPreservesReadErrorsAndRejectsDifferentRows(t *testing.T) {
 			s := &literalIDStore{namedStore: f.legStore(ClassRef(infraClasses)), rows: map[string]beads.Bead{id: {ID: tc.row}}, err: tc.err}
 			f.topo.Bindings[0].Leg.Store = s
 			_, ok, err := ResolveBindingOwner(mustPlan(t, ByID{ID: id, LiteralID: true}, f.topo), id)
-			if ok || (err != nil) != tc.wantError || (tc.err == fault && !errors.Is(err, fault)) {
+			if ok || (err != nil) != tc.wantError || (errors.Is(tc.err, fault) && !errors.Is(err, fault)) {
 				t.Fatalf("found=%t error=%v, want error=%t and original read fault", ok, err, tc.wantError)
 			}
 			if tc.row != "" && errors.Is(err, beads.ErrNotFound) {

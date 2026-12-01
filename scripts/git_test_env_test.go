@@ -2,6 +2,7 @@ package scripts_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -266,8 +267,11 @@ func TestHostPathPreservesComponentsAndMiseFailures(t *testing.T) {
 						if err != nil {
 							t.Fatalf("helper: %v; stderr=%s", err, stderr.String())
 						}
-					} else if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != tc.wantExit {
-						t.Fatalf("helper error = %v, want exit %d; stderr=%s", err, tc.wantExit, stderr.String())
+					} else {
+						var exit *exec.ExitError
+						if !errors.As(err, &exit) || exit.ExitCode() != tc.wantExit {
+							t.Fatalf("helper error = %v, want exit %d; stderr=%s", err, tc.wantExit, stderr.String())
+						}
 					}
 					if string(out) != tc.want || stderr.String() != tc.wantStderr {
 						t.Fatalf("helper stdout=%q stderr=%q, want stdout=%q stderr=%q", out, stderr.String(), tc.want, tc.wantStderr)
