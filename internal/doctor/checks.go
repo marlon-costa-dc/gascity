@@ -503,13 +503,14 @@ type AgentSessionsCheck struct {
 	sessionTemplate string
 	sp              runtime.Provider
 	registry        SessionRegistry
+	citySuspended   bool
 }
 
 // NewAgentSessionsCheck creates a check for agent session liveness. An agent
 // has a session when a registry session mapped to it is running, or when its
 // agent.SessionNameFor name is.
-func NewAgentSessionsCheck(cfg *config.City, cityName, sessionTemplate string, sp runtime.Provider, registry SessionRegistry) *AgentSessionsCheck {
-	return &AgentSessionsCheck{cfg: cfg, cityName: cityName, sessionTemplate: sessionTemplate, sp: sp, registry: registry}
+func NewAgentSessionsCheck(cfg *config.City, cityName, sessionTemplate string, sp runtime.Provider, registry SessionRegistry, citySuspended bool) *AgentSessionsCheck {
+	return &AgentSessionsCheck{cfg: cfg, cityName: cityName, sessionTemplate: sessionTemplate, sp: sp, registry: registry, citySuspended: citySuspended}
 }
 
 // Name returns the check identifier.
@@ -546,9 +547,14 @@ func (c *AgentSessionsCheck) Run(_ *CheckContext) *CheckResult {
 		r.Message = "all agent sessions running"
 		return r
 	}
+	r.Details = missing
+	if c.citySuspended {
+		r.Status = StatusOK
+		r.Message = fmt.Sprintf("%s; sessions paused (%d agent(s) without sessions)", CitySuspendedByOperator, len(missing))
+		return r
+	}
 	r.Status = StatusWarning
 	r.Message = fmt.Sprintf("%d agent(s) without sessions", len(missing))
-	r.Details = missing
 	r.FixHint = "run gc start to reconcile sessions"
 	return r
 }

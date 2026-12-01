@@ -460,7 +460,7 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 				sessionSPErr = err
 			} else {
 				registry := doctorSessionRegistry(cityPath, cfg)
-				register(doctor.NewAgentSessionsCheck(cfg, cityName, st, sp, registry))
+				register(doctor.NewAgentSessionsCheck(cfg, cityName, st, sp, registry, citySuspended))
 				register(doctor.NewZombieSessionsCheck(cfg, cityName, st, sp))
 				register(doctor.NewOrphanSessionsCheck(cfg, cityName, st, sp, registry))
 				sessionSP = sp

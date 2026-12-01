@@ -863,7 +863,7 @@ func TestAgentSessionsCheck_AllRunning(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewAgentSessionsCheck(cfg, "test", "", sp, nil)
+	c := NewAgentSessionsCheck(cfg, "test", "", sp, nil, false)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusOK {
 		t.Errorf("status = %d, want OK; msg = %s", r.Status, r.Message)
@@ -877,7 +877,7 @@ func TestAgentSessionsCheck_Missing(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewAgentSessionsCheck(cfg, "test", "", sp, nil)
+	c := NewAgentSessionsCheck(cfg, "test", "", sp, nil, false)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusWarning {
 		t.Errorf("status = %d, want Warning; msg = %s", r.Status, r.Message)
@@ -891,7 +891,7 @@ func TestAgentSessionsCheck_SkipsSuspended(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "worker", Suspended: true}},
 	}
-	c := NewAgentSessionsCheck(cfg, "test", "", sp, nil)
+	c := NewAgentSessionsCheck(cfg, "test", "", sp, nil, false)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusOK {
 		t.Errorf("status = %d, want OK (suspended skipped); msg = %s", r.Status, r.Message)
@@ -911,7 +911,7 @@ func TestAgentSessionsCheck_RegisteredSessionCounts(t *testing.T) {
 	registry := func() (map[string]string, error) {
 		return map[string]string{"worker-gcg-7": "worker", "s-gcg-9": "probe"}, nil
 	}
-	r := NewAgentSessionsCheck(cfg, "test", "", sp, registry).Run(&CheckContext{})
+	r := NewAgentSessionsCheck(cfg, "test", "", sp, registry, false).Run(&CheckContext{})
 	if r.Status != StatusWarning {
 		t.Fatalf("status = %d, want Warning; msg = %s", r.Status, r.Message)
 	}
@@ -926,7 +926,7 @@ func TestAgentSessionsCheck_UnreadableRegistryWarns(t *testing.T) {
 	sp := runtime.NewFake()
 	cfg := &config.City{Agents: []config.Agent{{Name: "worker"}}}
 	registry := func() (map[string]string, error) { return nil, errors.New("session store unavailable") }
-	r := NewAgentSessionsCheck(cfg, "test", "", sp, registry).Run(&CheckContext{})
+	r := NewAgentSessionsCheck(cfg, "test", "", sp, registry, false).Run(&CheckContext{})
 	if r.Status != StatusWarning {
 		t.Fatalf("status = %d, want Warning; msg = %s", r.Status, r.Message)
 	}
@@ -954,7 +954,7 @@ func TestAgentSessionsCheck_AttestedListingSkipsUnlistedProbes(t *testing.T) {
 			"s-gcg-3": "probe", "s-gcg-4": "probe",
 		}, nil
 	}
-	r := NewAgentSessionsCheck(cfg, "test", "", sp, registry).Run(&CheckContext{})
+	r := NewAgentSessionsCheck(cfg, "test", "", sp, registry, false).Run(&CheckContext{})
 	if want := []string{"probe"}; r.Status != StatusWarning || !reflect.DeepEqual(r.Details, want) {
 		t.Fatalf("result = %d %q %v, want Warning naming %v", r.Status, r.Message, r.Details, want)
 	}
@@ -996,7 +996,7 @@ func TestAgentSessionsCheck_UnattestedOrFailedListingProbesEachName(t *testing.T
 			registry := func() (map[string]string, error) {
 				return map[string]string{"worker-gcg-9": "worker", "s-gcg-3": "probe"}, nil
 			}
-			r := NewAgentSessionsCheck(cfg, "test", "", sp, registry).Run(&CheckContext{})
+			r := NewAgentSessionsCheck(cfg, "test", "", sp, registry, false).Run(&CheckContext{})
 			if want := []string{"probe"}; r.Status != StatusWarning || !reflect.DeepEqual(r.Details, want) {
 				t.Fatalf("result = %d %q %v, want Warning naming %v", r.Status, r.Message, r.Details, want)
 			}
