@@ -36,6 +36,8 @@ if ! [[ "$backoff" =~ ^[0-9]+$ ]]; then
   echo "go-mod-download-retry: GO_MOD_DOWNLOAD_BACKOFF_SECONDS must be a non-negative integer, got \"$backoff\"" >&2
   exit 2
 fi
+# Force base 10: a leading zero ("08") is octal in $((...)) and would abort.
+backoff=$((10#$backoff))
 
 configured_goproxy="$(go env GOPROXY)"
 if [[ "$configured_goproxy" == "$default_goproxy" ]]; then
