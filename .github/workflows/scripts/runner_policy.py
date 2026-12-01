@@ -43,12 +43,16 @@ def load_allowlist(path: Path = ALLOWLIST_PATH) -> set[str]:
     return allowlist
 
 
+UPSTREAM_OWNER_ID = "255961667"
+
+
 def select_runners(
     event_name: str,
     author: str,
     allowlist: set[str],
     *,
     force_blacksmith: bool = False,
+    repository_owner_id: str = "",
 ) -> tuple[bool, str, dict[str, str]]:
     """Return whether to use Blacksmith, the reason, and runner labels.
 
@@ -57,8 +61,13 @@ def select_runners(
     concurrent-job cap (fork and push jobs waited p90 4-9 minutes on
     2026-10-02/03, Blacksmith jobs 7-9 seconds). The arguments stay for the
     callers and tests; the allowlist no longer selects runners.
+
+    A fork has no donated Blacksmith runners, so a Blacksmith label would
+    queue forever there; every fork job uses GitHub-hosted runners instead.
     """
     del event_name, author, allowlist, force_blacksmith
+    if repository_owner_id != UPSTREAM_OWNER_ID:
+        return False, "Fork repository uses GitHub-hosted runners", GITHUB_RUNNERS
     return True, "Blacksmith for every event (OSS repository)", BLACKSMITH_RUNNERS
 
 
@@ -96,6 +105,7 @@ def main() -> None:
         author,
         load_allowlist(),
         force_blacksmith=force_blacksmith,
+        repository_owner_id=os.environ.get("GITHUB_REPOSITORY_OWNER_ID", ""),
     )
     append_outputs(use_blacksmith, reason, runners)
     append_summary(use_blacksmith, reason, event_name, author)

@@ -382,6 +382,16 @@ func runStartDriftCheck(cityPath string, stdout, stderr io.Writer) (int, bool) {
 		t0 := time.Now()
 		var restartErr error
 		if delegated {
+			// The delegated path never reaches restartSupervisor, so apply the
+			// same pre-restart tmux-socket guard here: a replacement must not
+			// move away from the active supervisor's sockets.
+			if h := restartHelpersHook(); h.KeepTmuxSockets != nil {
+				if err := h.KeepTmuxSockets(spec); err != nil {
+					fmt.Fprintln(stdout)                    //nolint:errcheck // best-effort stdout
+					fmt.Fprintf(stderr, "error: %v\n", err) //nolint:errcheck // best-effort stderr
+					return 1, false
+				}
+			}
 			// try-restart: restart only if the unit is running. The drift
 			// path only fires when a supervisor is alive, and a stopped
 			// delegated unit must stay stopped — its operator owns starts.
