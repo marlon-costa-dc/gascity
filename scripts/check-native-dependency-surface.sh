@@ -82,11 +82,33 @@ if [ "$total_modules" -gt "$max_modules" ]; then
 	exit 1
 fi
 
-counts="$(printf '%s\n' "$modules" | awk '
+beads_module="github.com/steveyegge/beads"
+if [ -f deps.env ]; then
+	fork_module="$(sed -n 's/^BD_FORK_MODULE=//p' deps.env)"
+	fork_version="$(sed -n 's/^BD_FORK_VERSION=//p' deps.env)"
+	if [ -n "$fork_module" ] || [ -n "$fork_version" ]; then
+		if [ -z "$fork_module" ] || [ -z "$fork_version" ]; then
+			echo "native dependency guard: BD_FORK_MODULE and BD_FORK_VERSION must be paired" >&2
+			exit 1
+		fi
+		# A replaced module is recorded under its replacement path in go.sum.
+		# Keep the same one-Beads-module limit for the declared fork release.
+		beads_module="$fork_module"
+		if ! awk -v module="$fork_module" -v version="$fork_version" '
+			$1 == module && ($2 == version || $2 == version "/go.mod") {found = 1}
+			END {exit !found}
+		' go.sum; then
+			echo "native dependency guard: go.sum is missing paired module $fork_module $fork_version" >&2
+			exit 1
+		fi
+	fi
+fi
+
+counts="$(printf '%s\n' "$modules" | awk -v beads_module="$beads_module" '
 	/^github.com\/aws\/aws-sdk-go-v2( |\/)/ {aws++}
 	/^github.com\/Azure\/azure-sdk-for-go( |\/)/ {azure++}
 	/^github.com\/dolthub\// {dolthub++}
-	/^github.com\/steveyegge\/beads / {beads++}
+	$1 == "github.com/steveyegge/beads" || $1 == beads_module {beads++}
 	/^google\.golang\.org\/api / {googleapi++}
 	END {
 		printf "aws=%d azure=%d dolthub=%d beads=%d googleapi=%d\n",
@@ -96,7 +118,7 @@ counts="$(printf '%s\n' "$modules" | awk '
 eval "$counts"
 
 if [ "${beads:-0}" -ne 1 ]; then
-	echo "native dependency guard: expected exactly one github.com/steveyegge/beads module, got ${beads:-0}" >&2
+	echo "native dependency guard: expected exactly one beads module ($beads_module), got ${beads:-0}" >&2
 	exit 1
 fi
 if [ "${aws:-0}" -gt "$max_aws_modules" ]; then

@@ -1,11 +1,15 @@
 package scripts_test
 
-import "strings"
+import (
+	"os/exec"
+	"strings"
+	"testing"
+)
 
 // Helpers and timing-artifact types shared by the observable-test-runner tests
 // (go_test_observable_test.go, unix only) and by portable scripts tests, so
-// they live in a file every platform builds. The helpers that start a process
-// stay in the unix-only file.
+// they live in a file every platform builds. Helpers that require Unix stay
+// in the unix-only file.
 
 type observableTimingArtifact struct {
 	Schema     int                    `json:"schema"`
@@ -47,4 +51,13 @@ func replaceScriptEnv(env []string, key, value string) []string {
 		}
 	}
 	return append(result, key+"="+value)
+}
+
+func goEnvValue(t *testing.T, key string) string {
+	t.Helper()
+	out, err := exec.Command("go", "env", key).Output()
+	if err != nil {
+		t.Fatalf("go env %s: %v", key, err)
+	}
+	return strings.TrimSpace(string(out))
 }

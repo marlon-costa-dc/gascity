@@ -134,6 +134,75 @@ BAZEL ?= bazel
 # neither. Better: put `build --config=...` in the gitignored .bazelrc.local.
 BAZEL_FLAGS ?=
 BAZEL_TEST = $(BAZEL) test $(BAZEL_FLAGS) --keep_going
+BAZEL_PARENTAGE_TARGET := //internal/workspacesvc:workspacesvc_test
+
+# One Bazel invocation owns the complete parentage-sensitive suite. The
+# caller keeps its status while running the complementary inventory too.
+define BAZEL_WORKSPACESVC
+parentage_dir="$$receipts/host-parentage"; \
+mkdir -p "$$parentage_dir"; \
+inventory_rc=0; parentage_exclusion=; \
+$(BAZEL) query 'attr(tags, requires-host-parentage, tests(//...))' --output=label > "$$parentage_dir/inventory.txt" || inventory_rc=$$?; \
+if [ "$$inventory_rc" -eq 0 ] && [ "$$(cat "$$parentage_dir/inventory.txt")" = '$(BAZEL_PARENTAGE_TARGET)' ]; then \
+	parentage_exclusion=-$(BAZEL_PARENTAGE_TARGET); \
+else \
+	echo 'ERROR: parentage inventory differs from the mandatory workspacesvc suite' >&2; \
+	inventory_rc=1; \
+fi; \
+printf '%s\n' "$$inventory_rc" > "$$parentage_dir/inventory.exit"; \
+parentage_rc=0; \
+parentage_start=$$(date +%s); \
+parentage_strategy=TestRunner=sandboxed; \
+printf 'requested Bazel strategy: %s\n' "$$parentage_strategy" > "$$parentage_dir/strategy.txt"; \
+cat "$$parentage_dir/strategy.txt"; \
+$(BAZEL_TEST) $(BAZEL_PARENTAGE_TARGET) --strategy="$$parentage_strategy" \
+	--profile="$$parentage_dir/profile.json" --build_event_json_file="$$parentage_dir/bep.json" \
+	--execution_log_compact_file="$$parentage_dir/exec.log.zst" \
+	--experimental_build_event_upload_strategy=local || parentage_rc=$$?; \
+printf 'parentage: bazel=%s wall=%ss\n' "$$parentage_rc" "$$(( $$(date +%s) - parentage_start ))"; \
+printf '%s\n' "$$parentage_rc" > "$$parentage_dir/bazel.exit"; \
+if [ "$$parentage_rc" -ne 0 ]; then \
+	( \
+		install_base_rc=0; \
+		install_base=$$($(BAZEL) info install_base) || install_base_rc=$$?; \
+		sandbox="$$install_base/linux-sandbox"; \
+		printf 'parentage Bazel exit: %s\nBazel install_base exit: %s\n' "$$parentage_rc" "$$install_base_rc"; \
+		if [ "$$install_base_rc" -ne 0 ]; then \
+			printf 'embedded linux-sandbox: install base unavailable\n'; \
+		elif [ -z "$$install_base" ]; then \
+			printf 'embedded linux-sandbox: empty install base\n'; \
+		elif [ ! -f "$$sandbox" ]; then \
+			printf 'embedded linux-sandbox: not a regular file\n'; \
+		elif [ ! -x "$$sandbox" ]; then \
+			printf 'embedded linux-sandbox: not executable\n'; \
+		else \
+			printf 'embedded linux-sandbox: executable\n'; \
+			sandbox_rc=0; \
+			sandbox_stderr=$$( \
+				probe_rc=0; \
+				env -i "$$sandbox" -- /bin/true 2>&1 >/dev/null || probe_rc=$$?; \
+				printf .; exit "$$probe_rc"; \
+			) || sandbox_rc=$$?; \
+			sandbox_stderr=$${sandbox_stderr%.}; \
+			LC_ALL=C; \
+			sandbox_bytes=$${#sandbox_stderr}; \
+			sandbox_truncated=no; \
+			if [ "$$sandbox_bytes" -gt 2048 ]; then sandbox_truncated=yes; fi; \
+			printf 'linux-sandbox probe exit: %s\nstderr bytes: %s; truncated: %s\nlinux-sandbox stderr: %.2048s\n' \
+				"$$sandbox_rc" "$$sandbox_bytes" "$$sandbox_truncated" "$$sandbox_stderr"; \
+		fi; \
+	) > "$$parentage_dir/sandbox-support.log" || printf 'parentage: cannot write sandbox support diagnostic\n' >&2; \
+fi; \
+receipt_rc=0; \
+for name in test.xml test.log; do \
+	cp "bazel-testlogs/internal/workspacesvc/workspacesvc_test/$$name" "$$parentage_dir/$$name" || receipt_rc=$$?; \
+done; \
+python3 tools/bazel/host_parentage_receipt.py "$$parentage_dir" "$(BAZEL_PARENTAGE_TARGET)" || receipt_rc=$$?; \
+printf '%s\n' "$$receipt_rc" > "$$parentage_dir/receipt.exit"; \
+printf 'parentage: bazel=%s inventory=%s receipt=%s; receipts=%s\n' "$$parentage_rc" "$$inventory_rc" "$$receipt_rc" "$$parentage_dir"; \
+if [ "$$parentage_rc" -eq 0 ]; then parentage_rc=$$inventory_rc; fi; \
+if [ "$$parentage_rc" -eq 0 ]; then parentage_rc=$$receipt_rc; fi
+endef
 
 # .bazelrc roots every locally run test's tmpdir at /tmp/bt (short unix-socket
 # paths); nothing else creates it.
@@ -383,7 +452,7 @@ fmt fmt-check fmt-check-changed fmt-staged lint-golangci vet-go: export GOTOOLCH
 # linters .golangci.yml enables, validated beside every Go compile, so
 # `bazel build`/`bazel test` (local or on rbe-west) fail on findings. Only the
 # nogo output group is requested: analysis without linking any binary.
-NOGO_BAZEL ?= bazel
+NOGO_BAZEL ?= $(BAZEL)
 NOGO_BUILD_FLAGS ?= --keep_going --output_groups=nogo_fix
 
 ## lint: run the nogo analyzers (go vet + golangci-lint's linters) over every Go package with Bazel
@@ -498,8 +567,8 @@ GOCACHE_VAL   := $(shell go env GOCACHE)
 GOROOT_VAL    := $(shell go env GOROOT)
 GOMODCACHE_VAL := $(shell go env GOMODCACHE)
 GOTMPDIR_VAL  := $(shell go env GOTMPDIR)
-TEST_ENV = env -i \
-	PATH="$$PATH" \
+TEST_ENV = gc_test_host_path="$$(scripts/test-host-path)" && env -i \
+	PATH="$$gc_test_host_path" \
 	HOME="$$HOME" \
 	USER="$$USER" \
 	LOGNAME="$$LOGNAME" \
@@ -512,11 +581,15 @@ TEST_ENV = env -i \
 	OBSERVABLE_FAILURE_LINES="$${OBSERVABLE_FAILURE_LINES-}" \
 	GC_TEST_NO_SLICE="$${GC_TEST_NO_SLICE-}" \
 	XDG_RUNTIME_DIR="$$XDG_RUNTIME_DIR" \
+	MISE_CONFIG_DIR="$${MISE_CONFIG_DIR:-$${XDG_CONFIG_HOME:-$$HOME/.config}/mise}" \
+	MISE_DATA_DIR="$${MISE_DATA_DIR:-$${XDG_DATA_HOME:-$$HOME/.local/share}/mise}" \
+	MISE_STATE_DIR="$${MISE_STATE_DIR:-$${XDG_STATE_HOME:-$$HOME/.local/state}/mise}" \
 	GOPATH="$(GOPATH_VAL)" \
 	GOCACHE="$(GOCACHE_VAL)" \
 	GOMODCACHE="$(GOMODCACHE_VAL)" \
 	GOTMPDIR="$(GOTMPDIR_VAL)" \
-	GOROOT="$${GOROOT:-$(GOROOT_VAL)}" \
+	GOROOT="$${GOROOT-}" \
+	GOTOOLCHAIN="$(GOLANGCI_LINT_TOOLCHAIN)" \
 	GOENV="$${GOENV-}" \
 	GOFLAGS="$${GOFLAGS-}" \
 	GO111MODULE="$${GO111MODULE-}" \
@@ -557,11 +630,30 @@ test-ci-policy:
 	$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 ./scripts/cipolicy
 	$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 ./scripts/prwatchdog/...
 	$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 -run '^(TestLintAndVetRunAsNogoInBazel|TestLintChangedBuildsNogoForChangedBazelPackages|TestChangedFormattingScopesToTheDiff)$$' ./scripts
-	$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 -run '^(TestBDVersionPins|TestDoltVersionPins)$$' ./scripts
+	$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 -run '^(TestBDVersionPins|TestDoltVersionPins|TestNativeBazelSuitesUseThePairedBeadsFork)$$' ./scripts
 
 ## test: bazel test //..., bazel.yml's unit lane: every untagged go_test plus nogo, format, generated-artifact and policy targets
 test: bazel-tmpdir
-	$(BAZEL_TEST) //...
+	@mkdir -p reports/bazel
+	@receipts="$${BAZEL_RECEIPTS:-$$(mktemp -d reports/bazel/run.XXXXXXXX)}"; \
+	parentage_rc=0; parentage_exclusion=; \
+	$(if $(filter Linux,$(shell uname)),$(BAZEL_WORKSPACESVC);) \
+	unit_rc=0; \
+	$(BAZEL_TEST) //... \
+		--profile="$$receipts/profile.json" --build_event_json_file="$$receipts/bep.json" \
+		--execution_log_compact_file="$$receipts/exec.log.zst" \
+		--experimental_build_event_upload_strategy=local -- $$parentage_exclusion || unit_rc=$$?; \
+	receipt_rc=0; \
+	find -L bazel-testlogs -type f \( -name test.xml -o -name test.log \) -print0 > "$$receipts/unit-testlogs.paths" || receipt_rc=$$?; \
+	tar -czf "$$receipts/unit-testlogs.tar.gz" --null -T "$$receipts/unit-testlogs.paths" || receipt_rc=$$?; \
+	printf '%s\n' "$$unit_rc" > "$$receipts/unit.exit"; \
+	printf '%s\n' "$$receipt_rc" > "$$receipts/receipt.exit"; \
+	printf 'unit: bazel=%s parentage=%s; receipts=%s\n' "$$unit_rc" "$$parentage_rc" "$$receipts"; \
+	result=$$parentage_rc; \
+	if [ "$$result" -eq 0 ]; then result=$$unit_rc; fi; \
+	if [ "$$result" -eq 0 ]; then result=$$receipt_rc; fi; \
+	printf '%s\n' "$$result" > "$$receipts/result.exit"; \
+	exit "$$result"
 
 ## test-go: fast unit tests with plain go test (skip integration-tagged and GC_FAST_UNIT-gated process tests)
 ## The skipped cmd/gc process-backed scenarios remain covered by
@@ -573,6 +665,21 @@ test: bazel-tmpdir
 ## Wrapped in $(TEST_ENV) — see comment above for why.
 test-go: test-fsys-darwin-compile
 	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" GC_FAST_UNIT=1 scripts/go-test-observable test -- -p=4 -count=1 -timeout 15m ./...
+
+.PHONY: test-runtime-observation
+test-runtime-observation:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-runtime-resources -- -count=1 -timeout 5m ./internal/testpolicy/resourcecensus
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-runtime-manifest -- -run '^TestRuntimeTmuxManifest' -count=1 -timeout 5m ./scripts
+	$(TEST_ENV) GC_TMUX_INTEGRATION=1 GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-runtime-observation -- -tags=integration -run '^(TestProvider_(AbsentServerRemainsAnEmptyFleet|BlockedSocket)|TestTmuxFetcher_.*|TestStateCache_(EmptyServerPrimesCacheAndEndsRefreshStorm|RecoversAfterServerRefills))$$' -count=1 -timeout 5m ./internal/runtime/tmux
+
+.PHONY: test-resource-census update-test-resource-counts
+## test-resource-census: validate source inventory and the test-resource ledger
+test-resource-census:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-resource-census -- -count=1 -timeout 5m ./internal/testpolicy/resourcecensus
+
+## update-test-resource-counts: regenerate the source resource census using its owned generator
+update-test-resource-counts:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" GC_TEST_REPO_ROOT="$(CURDIR)" go test -count=1 ./internal/testpolicy/resourcecensus -run '^TestRepositoryLedgerMatchesCensusAndDocumentation$$' -update
 
 ## test-go-pkgs: test-go over only the packages in GO_TEST_PKGS (check-affected's go test step)
 test-go-pkgs: test-fsys-darwin-compile
@@ -611,9 +718,22 @@ MAC_UNIT_PKGS = $(or $(strip $(shell go list ./... | grep -v '/cmd/gc$$')),$(err
 test-mac-pkgs-guard:
 	@test -n "$(strip $(MAC_UNIT_PKGS))" || { echo "test-mac: go list found no packages; refusing to pass over an empty sweep" >&2; exit 1; }
 
-## test-mac: Mac unit sweep with cmd/gc excluded; cmd/gc covered by the Mac sharded job.
+# Match workladder_test in internal/workladder/BUILD.bazel; its guard pins
+# the native runner to the same test order and separates the long sims.
+MAC_WORKLADDER_SHARDS := 9
+
+## test-mac: Mac unit sweep with cmd/gc in its CI job and workladder in native shards.
 test-mac: test-mac-pkgs-guard test-fsys-darwin-compile
-	$(TEST_ENV) GC_FAST_UNIT=1 scripts/go-test-observable test-mac -- -p=4 -count=1 -timeout 15m $(MAC_UNIT_PKGS)
+	@status=0; \
+	$(TEST_ENV) GC_FAST_UNIT=1 scripts/go-test-observable test-mac -- -p=4 -count=1 -timeout 15m $(filter-out %/internal/workladder,$(MAC_UNIT_PKGS)) || status=$$?; \
+	shard=1; \
+	while [ "$$shard" -le "$(MAC_WORKLADDER_SHARDS)" ]; do \
+		rc=0; \
+		$(TEST_ENV) GC_FAST_UNIT=1 GO_TEST_COUNT=1 GO_TEST_TIMEOUT=15m ./scripts/test-go-test-shard ./internal/workladder "$$shard" $(MAC_WORKLADDER_SHARDS) || rc=$$?; \
+		if [ "$$status" -eq 0 ]; then status=$$rc; fi; \
+		shard=$$((shard + 1)); \
+	done; \
+	exit "$$status"
 
 ## test-coarse-clock: creation-order suites under a millisecond MemStore clock.
 ## The gc_coarse_clock tag reproduces on Linux the same-tick creates macOS's
@@ -1151,6 +1271,11 @@ install-buildx:
 	install -m 0755 "$$tmp" $(HOME)/.docker/cli-plugins/docker-buildx
 	@echo "Installed docker-buildx v$(BUILDX_VERSION)"
 
+.PHONY: test-beadmail
+## test-beadmail: verify bead-backed mail routing, delivery, and retention
+test-beadmail:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-beadmail -- -count=1 -timeout 5m ./internal/mail/beadmail
+
 ## test-mail-wisp-insert: run the beads version-skew regression tests for gc mail send (wisp_events INSERT path)
 ## Tripwire for the 2026-06-11 P0: covers both NativeDoltStore and BdStore → Dolt paths.
 test-mail-wisp-insert:
@@ -1391,7 +1516,74 @@ help:
 # BAZEL_SYNC_FLAGS: CI passes --config=remote-exec, so gazelle and its Go
 # stdlib come from rbe-west's cache instead of 64 local compiles.
 bazel-sync:
-	bazel run $(BAZEL_SYNC_FLAGS) //:gazelle
+	$(BAZEL) run $(BAZEL_SYNC_FLAGS) //:gazelle
 	python3 tools/bazel/repo_tree.py
 	python3 tools/bazel/hermetic_tags.py
 	python3 tools/bazel/integration_suite.py
+
+.PHONY: build-bazel test-bazel
+## build-bazel: compile the complete Bazel inventory
+build-bazel: bazel-tmpdir
+	$(BAZEL) build $(BAZEL_FLAGS) //...
+
+## test-bazel: run the canonical Bazel test inventory
+test-bazel: test
+
+.PHONY: test-workspacesvc
+## test-workspacesvc: execute the complete service suite with native host parentage
+test-workspacesvc: bazel-tmpdir
+ifeq ($(shell uname),Linux)
+	@mkdir -p reports/bazel
+	@receipts="$${BAZEL_RECEIPTS:-$$(mktemp -d reports/bazel/run.XXXXXXXX)}"; \
+	$(BAZEL_WORKSPACESVC); \
+	exit "$$parentage_rc"
+else
+	$(BAZEL_TEST) $(BAZEL_PARENTAGE_TARGET)
+endif
+
+.PHONY: test-herdr-contract
+## test-herdr-contract: execute the complete herdr provider contract suite
+test-herdr-contract:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-herdr-contract -- -count=1 -timeout 5m ./internal/runtime/herdr
+
+
+.PHONY: deps-tidy
+## deps-tidy: reconcile the Go module graph and checksums
+deps-tidy:
+	go mod tidy
+
+.PHONY: test-scripts-go
+## test-scripts-go: verify build scripts, hooks and workflow contracts
+test-scripts-go:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" GC_FAST_UNIT=1 scripts/go-test-observable test-scripts -- -count=1 -timeout 15m ./scripts
+
+.PHONY: test-gastown
+## test-gastown: verify the Gas Town pack and maintenance script contracts
+test-gastown:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" GC_FAST_UNIT=1 scripts/go-test-observable test-gastown -- -count=1 -timeout 15m ./examples/gastown
+
+.PHONY: test-config test-sessionlog test-beads-schema update-workquery-goldens
+## test-config: verify configuration and generated work-query contracts
+test-config:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-config -- -count=1 -timeout 5m ./internal/config
+
+## test-sessionlog: verify provider transcript discovery and parsing
+test-sessionlog:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-sessionlog -- -count=1 -timeout 5m ./internal/sessionlog
+
+## test-beads-schema: verify schema admission, observations and the pinned SDK contract
+test-beads-schema:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-beads-schema-probes -- -run '^(TestProbeSessionReadsTheIgnoredLanesCursorReality|TestReadPostOpenObservesTheStateAfterTheOpen|TestProbeSessionReadsHeadOnItsFirstStatement)$$' -count=1 -timeout 5m ./internal/beads/proxyendpoint
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-beads-schema -- -run '^(TestSchemaCursorsMatchPinnedBeads|TestIgnoredSentinelsMatchPinnedBeads|TestSentinelDriftPinSeesEveryDirection|TestCursorRealityFloorDigestSeesAClampArm)$$' -count=1 -timeout 5m ./internal/beads
+
+.PHONY: update-bd-inventory
+## update-bd-inventory: regenerate the pinned fork's command inventory from BD_FORK_CHECKOUT
+update-bd-inventory:
+	@test -n "$(strip $(BD_FORK_CHECKOUT))" || { echo "update-bd-inventory: set BD_FORK_CHECKOUT to the pinned Beads fork checkout" >&2; exit 2; }
+	@set -eu; . ./deps.env; \
+	test "$$(git -C "$(BD_FORK_CHECKOUT)" rev-parse "$${BD_FORK_VERSION}^{commit}")" = "$$(git -C "$(BD_FORK_CHECKOUT)" rev-parse HEAD)"; \
+	CGO_ENABLED=1 bash internal/bdflags/inventorygen/generate.sh "bd-$${BD_FORK_VERSION#v}=$(BD_FORK_CHECKOUT)@$$BD_FORK_VERSION#gms_pure_go"
+
+## update-workquery-goldens: regenerate exact shell fixtures using their owning test
+update-workquery-goldens:
+	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" go test -count=1 ./internal/config -run '^TestWorkQueryGolden$$' -update

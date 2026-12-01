@@ -1053,6 +1053,7 @@ func TestDoSlingFormulaInstantiationError(t *testing.T) {
 }
 
 func TestDoSlingNudgeFixedAgent(t *testing.T) {
+	t.Setenv("GC_BEADS", "file")
 	runner := newFakeRunner()
 	sp := runtime.NewFake()
 	_ = sp.Start(context.Background(), "mayor", runtime.Config{})
@@ -1088,6 +1089,7 @@ func TestDoSlingNudgeFixedAgent(t *testing.T) {
 }
 
 func TestDoSlingNudgeNoSession(t *testing.T) {
+	t.Setenv("GC_BEADS", "file")
 	runner := newFakeRunner()
 	sp := runtime.NewFake()
 	// Don't start the session — agent has no running session.
@@ -1136,6 +1138,7 @@ func TestDoSlingNudgeSuspended(t *testing.T) {
 }
 
 func TestDoSlingNudgePoolMember(t *testing.T) {
+	t.Setenv("GC_BEADS", "file")
 	runner := newFakeRunner()
 	sp := runtime.NewFake()
 	// Start pool instance 2 (instance 1 not running).
@@ -1168,6 +1171,7 @@ func TestDoSlingNudgePoolMember(t *testing.T) {
 }
 
 func TestDoSlingNudgePoolMemberUsesBeadDerivedSessionName(t *testing.T) {
+	t.Setenv("GC_BEADS", "file")
 	runner := newFakeRunner()
 	sp := runtime.NewFake()
 	const sessionName = "gm-glz06f"
@@ -1237,6 +1241,7 @@ func TestDoSlingNudgePoolMemberUsesBeadDerivedSessionName(t *testing.T) {
 }
 
 func TestDoSlingNudgePoolBeadDerivedSession(t *testing.T) {
+	t.Setenv("GC_BEADS", "file")
 	runner := newFakeRunner()
 	sp := runtime.NewFake()
 	sessionName := "workflows__ollama-claude-mc-session-test"
@@ -1295,6 +1300,7 @@ func TestDoSlingNudgePoolBeadDerivedSession(t *testing.T) {
 }
 
 func TestDoSlingNudgePoolUsesCityStoreForSessionBeads(t *testing.T) {
+	t.Setenv("GC_BEADS", "file")
 	runner := newFakeRunner()
 	sp := runtime.NewFake()
 	sessionName := "workflows__codex-max-mc-session-test"
@@ -1371,6 +1377,7 @@ func TestDoSlingNudgePoolUsesCityStoreForSessionBeads(t *testing.T) {
 // without delivering the nudge or poking the controller, leaving routed pool
 // work unclaimed.
 func TestDoSlingNudgePoolMemberBindingQualifiedCityScope(t *testing.T) {
+	t.Setenv("GC_BEADS", "file")
 	runner := newFakeRunner()
 	sp := runtime.NewFake()
 	sessionName := "testpack__worker-session-test"
@@ -4236,6 +4243,7 @@ func TestDoSlingBatchAllChildrenFail(t *testing.T) {
 }
 
 func TestDoSlingBatchNudgeOnceAfterAll(t *testing.T) {
+	t.Setenv("GC_BEADS", "file")
 	runner := newFakeRunner()
 	sp := runtime.NewFake()
 	_ = sp.Start(context.Background(), "mayor", runtime.Config{})
@@ -6345,6 +6353,7 @@ func TestBatchOnPartialCookFailure(t *testing.T) {
 }
 
 func TestBatchOnNudgeOnce(t *testing.T) {
+	t.Setenv("GC_BEADS", "file")
 	runner := newFakeRunner()
 	sp := runtime.NewFake()
 	_ = sp.Start(context.Background(), "mayor", runtime.Config{})

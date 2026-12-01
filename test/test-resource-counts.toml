@@ -21,7 +21,7 @@ calls = 1
 [[count]]
 path = "Makefile"
 resource = "test_target"
-calls = 38
+calls = 40
 
 [[count]]
 path = "cmd/gc-osc7501/e2e_test.go"
@@ -1753,7 +1753,7 @@ tagged = true
 [[count]]
 path = "examples/gastown/maintenance_scripts_test.go"
 resource = "subprocess"
-calls = 91
+calls = 90
 
 [[count]]
 path = "examples/gastown/tmux_theme_script_test.go"
@@ -3192,6 +3192,11 @@ resource = "subprocess"
 calls = 4
 
 [[count]]
+path = "internal/testpolicy/resourcecensus/census_test.go"
+resource = "subprocess"
+calls = 1
+
+[[count]]
 path = "internal/warmup/warmup_test.go"
 resource = "fixed_sleep"
 calls = 1
@@ -3346,14 +3351,19 @@ calls = 3
 medium = 3
 
 [[count]]
+path = "scripts/go_test_observable_helpers_test.go"
+resource = "subprocess"
+calls = 1
+
+[[count]]
 path = "scripts/go_test_observable_test.go"
 resource = "subprocess"
-calls = 2
+calls = 1
 
 [[count]]
 path = "scripts/gomod_replace_guard_test.go"
 resource = "subprocess"
-calls = 1
+calls = 2
 
 [[count]]
 path = "scripts/harness_reap_test.go"

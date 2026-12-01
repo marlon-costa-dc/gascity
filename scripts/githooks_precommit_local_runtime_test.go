@@ -1,6 +1,7 @@
 package scripts_test
 
 import (
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -116,6 +117,9 @@ exit "$DOCS_MAKE_EXIT"
 		"DOCS_BD_EXIT=" + strconv.Itoa(bdExit), "DOCS_MAKE_EXIT=" + strconv.Itoa(makeExit),
 	}
 	f.git(t, "init", "-q", "-b", "main")
+	if err := os.Mkdir(filepath.Join(repo, ".beads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	return f, filepath.Join(records, "runtime-probes")
 }
 

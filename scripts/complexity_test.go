@@ -8,11 +8,10 @@ import (
 	"testing"
 )
 
-// complexityFixtureRoot returns a one-commit git repository holding only
-// scripts/ci/complexity.sh. Every complexity test substitutes a fake gocyclo,
-// so none reads this repository's sources: driving the script from the real
-// root only made diff mode archive and extract the whole tree, and under Bazel
-// first snapshot it into a git stand-in, once per shard.
+// complexityFixtureRoot returns a one-commit git repository holding the script
+// and a minimal source in each production scope that diff mode archives.
+// Every complexity test substitutes a fake gocyclo, so none reads this
+// repository's sources or snapshots the whole tree into a git stand-in.
 func complexityFixtureRoot(t *testing.T) string {
 	t.Helper()
 	script, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "ci", "complexity.sh"))
@@ -24,6 +23,9 @@ func complexityFixtureRoot(t *testing.T) string {
 	writeTestFile(t, path, string(script))
 	if err := os.Chmod(path, 0o755); err != nil {
 		t.Fatalf("chmod complexity.sh: %v", err)
+	}
+	for _, scope := range []string{"cmd/gc", "internal", "pkg"} {
+		writeTestFile(t, filepath.Join(root, scope, "fixture.go"), "package fixture\n")
 	}
 	for _, args := range [][]string{
 		{"init", "-q"},
@@ -39,7 +41,7 @@ func complexityFixtureRoot(t *testing.T) string {
 	return root
 }
 
-func TestComplexityFixtureRootIsAOneCommitScriptOnlyRepo(t *testing.T) {
+func TestComplexityFixtureRootIsAOneCommitScopedRepo(t *testing.T) {
 	root := complexityFixtureRoot(t)
 	git := func(args ...string) string {
 		t.Helper()
@@ -51,8 +53,8 @@ func TestComplexityFixtureRootIsAOneCommitScriptOnlyRepo(t *testing.T) {
 		}
 		return strings.TrimSpace(string(output))
 	}
-	if got := git("ls-files"); got != "scripts/ci/complexity.sh" {
-		t.Fatalf("fixture tracks %q, want only scripts/ci/complexity.sh", got)
+	if got := git("ls-files"); got != "cmd/gc/fixture.go\ninternal/fixture.go\npkg/fixture.go\nscripts/ci/complexity.sh" {
+		t.Fatalf("fixture tracks %q, want the script and minimal production scopes", got)
 	}
 	if got := git("rev-list", "--count", "HEAD"); got != "1" {
 		t.Fatalf("fixture has %s commits, want 1", got)

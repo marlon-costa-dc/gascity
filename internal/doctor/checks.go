@@ -672,13 +672,14 @@ type OrphanSessionsCheck struct {
 	sessionTemplate string
 	sp              runtime.Provider
 	registry        SessionRegistry
+	citySuspended   bool
 }
 
 // NewOrphanSessionsCheck creates a check for orphaned sessions. A running
 // session is accounted for when it carries a configured agent's
 // agent.SessionNameFor name or an open registry row's session name.
-func NewOrphanSessionsCheck(cfg *config.City, cityName, sessionTemplate string, sp runtime.Provider, registry SessionRegistry) *OrphanSessionsCheck {
-	return &OrphanSessionsCheck{cfg: cfg, cityName: cityName, sessionTemplate: sessionTemplate, sp: sp, registry: registry}
+func NewOrphanSessionsCheck(cfg *config.City, cityName, sessionTemplate string, sp runtime.Provider, registry SessionRegistry, citySuspended bool) *OrphanSessionsCheck {
+	return &OrphanSessionsCheck{cfg: cfg, cityName: cityName, sessionTemplate: sessionTemplate, sp: sp, registry: registry, citySuspended: citySuspended}
 }
 
 // expectedSessions returns every session name the city accounts for: each
@@ -733,6 +734,11 @@ func (c *OrphanSessionsCheck) Run(_ *CheckContext) *CheckResult {
 	}
 
 	if len(orphans) == 0 {
+		if partialList && c.citySuspended && runtime.IsRuntimeServerAbsent(err) {
+			r.Status = StatusOK
+			r.Message = fmt.Sprintf("%s; sessions paused (no orphaned sessions; listing: %v)", CitySuspendedByOperator, err)
+			return r
+		}
 		if partialList {
 			r.Status = StatusWarning
 			r.Message = fmt.Sprintf("listing sessions partially failed: %v", err)
@@ -2762,7 +2768,11 @@ func (c *DoltNomsSizeCheck) Run(_ *CheckContext) *CheckResult {
 		measureDir = duDirBytes
 	}
 	for _, target := range targets {
-		total, exists, err := measureDir(target.ScanRoot)
+		// Size noms, the table-file store bloat recovery compacts. ScanRoot is
+		// the whole .dolt directory, which also holds git-remote-cache, Dolt's
+		// local copy of a git+ssh/git+https remote; folding that in reported a
+		// 842M noms as "noms directory ... is 3.36 GB".
+		total, exists, err := measureDir(filepath.Join(target.ScanRoot, "noms"))
 		if err != nil {
 			r.Status = StatusWarning
 			r.Message = fmt.Sprintf("scan dolt data dir: %v", err)

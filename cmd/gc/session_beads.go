@@ -1118,6 +1118,9 @@ func sessionAssignmentIdentifierRawInfo(info session.Info) []string {
 // resolved the alias is dropped, keeping the narrower pre-alias behavior.
 func stableAssignmentAliasForConfig(sessionBead beads.Bead, cfg *config.City) string {
 	alias := strings.TrimSpace(sessionBead.Metadata["alias"])
+	if cfgAgent := findAgentByTemplate(cfg, normalizedSessionTemplate(sessionBead, cfg)); isPoolManagedSessionBead(sessionBead) && cfgAgent != nil && alias == cfgAgent.QualifiedName() && !poolSlotAliasIsStable(cfgAgent) {
+		return ""
+	}
 	if alias == "" || !isPoolManagedSessionBead(sessionBead) || strings.TrimSpace(sessionBead.Metadata["pool_slot"]) == "" {
 		return alias
 	}
@@ -1131,6 +1134,9 @@ func stableAssignmentAliasForConfig(sessionBead beads.Bead, cfg *config.City) st
 // stableAssignmentAliasForConfig.
 func stableAssignmentAliasForConfigInfo(info session.Info, cfg *config.City) string {
 	alias := strings.TrimSpace(info.Alias)
+	if cfgAgent := findAgentByTemplate(cfg, normalizedSessionTemplateInfo(info, cfg)); isPoolManagedSessionInfo(info) && cfgAgent != nil && alias == cfgAgent.QualifiedName() && !poolSlotAliasIsStable(cfgAgent) {
+		return ""
+	}
 	if alias == "" || !isPoolManagedSessionInfo(info) || strings.TrimSpace(info.PoolSlot) == "" {
 		return alias
 	}

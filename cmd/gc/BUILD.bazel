@@ -2227,6 +2227,7 @@ go_test(
         "remote_gate_test.go",
         "remote_stage_test.go",
         "remote_target_test.go",
+        "repro_8567_stale_event_cursor_test.go",
         "repro_ga_rble9w_test.go",
         "repro_sling_diagnostic_swallowed_test.go",
         "requalify_stability_test.go",
@@ -2689,6 +2690,7 @@ go_test(
         "testdata/**",
         "*.go",
     ]) + [
+        "//:deps.env",
         "//:go.mod",
         "//:go_work_files",
         "//:repo_go_srcs",
@@ -2715,7 +2717,7 @@ go_test(
         "//:gotags_integration": [
             ":gc",
             "//cmd/gc-write-mint",
-            "@bd_bin_v1_3_4//:bd",
+            "@bd_bin_fork//:bd",
             "@dolt_bin_v2_6_0//:dolt-linux-amd64/bin/dolt",
         ],
         "//conditions:default": ["@dolt_bin_v2_6_0//:dolt-linux-amd64/bin/dolt"],
@@ -2729,8 +2731,8 @@ go_test(
     env = select({
         "//:gotags_integration": {
             "GC_TEST_GC_BIN": "$(rootpath :gc)",
-            "GC_TEST_PINNED_BD_BIN": "$(rootpath @bd_bin_v1_3_4//:bd)",
-            "GC_TEST_TOOL_PATHS": "$(rootpath @bd_bin_v1_3_4//:bd) $(rootpath @dolt_bin_v2_6_0//:dolt-linux-amd64/bin/dolt)",
+            "GC_TEST_PINNED_BD_BIN": "$(rootpath @bd_bin_fork//:bd)",
+            "GC_TEST_TOOL_PATHS": "$(rootpath @bd_bin_fork//:bd) $(rootpath @dolt_bin_v2_6_0//:dolt-linux-amd64/bin/dolt)",
             "GC_TEST_WRITE_MINT_BIN": "$(rootpath //cmd/gc-write-mint)",
         },
         # The unit build's tests that probe dolt by name (gc init's dependency
@@ -2746,6 +2748,14 @@ go_test(
     # integration build's shards ran 15-48 s at 20, above the slowest solo
     # test (~42 s); 24 brings them under it.
     shard_count = 24,
+    # These contracts spawn the installed bd binary (caching-store reads use a
+    # bd subprocess until the reconciler converges) and observe real process
+    # parentage, which the process-wrapper sandbox falsifies by adopting
+    # orphans outside the PID1/systemd-user reaping contract.
+    tags = [
+        "no-remote",
+        "no-sandbox",
+    ],
     deps = [
         "//:gascity",
         "//examples/bd",

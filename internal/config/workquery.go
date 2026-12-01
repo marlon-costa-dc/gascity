@@ -198,7 +198,7 @@ func excludeHoldLabelsJQClause() string {
 
 // mailMessageBeadType is the issue_type every mail bead carries
 // (internal/mail/beadmail). Mail is read, never claimed as work (#4419).
-const mailMessageBeadType = "message"
+const mailMessageBeadType = beadmeta.IssueTypeMessage
 
 // excludeMailMessagesJQClause returns a jq select(...) clause dropping mail
 // beads, for the jq filters over reads that can return them: the ephemeral

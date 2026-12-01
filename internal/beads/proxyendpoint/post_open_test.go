@@ -100,6 +100,14 @@ func TestReadPostOpenObservesTheStateAfterTheOpen(t *testing.T) {
 			},
 		},
 		{
+			name:  "lost retired-id tombstones are observed after the open",
+			after: proxyendpointtest.State{Head: "h", AbsentTables: map[string]bool{"wisp_id_tombstones": true}},
+			want: PostOpenReport{
+				Head: "h", IgnoredCursorTable: true,
+				Reality: CursorReality{Limited: true, Floor: 29, Missing: "wisp_id_tombstones"},
+			},
+		},
+		{
 			name: "the lowest floor of the absent floored tables and the column wins",
 			after: proxyendpointtest.State{
 				Head: "h", AbsentTables: map[string]bool{"events": true, "bd_events_seq": true},

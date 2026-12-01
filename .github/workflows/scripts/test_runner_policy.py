@@ -75,6 +75,23 @@ class RunnerPolicyTests(unittest.TestCase):
         self.assertEqual(runners["runner_macos"], "blacksmith-6vcpu-macos-15")
         self.assertEqual(runners["runner_windows"], "blacksmith-4vcpu-windows-2025")
 
+    def test_fork_runners_do_not_depend_on_upstream_allowlist_or_force(self) -> None:
+        for owner_id in ("128386606", "", "31337"):
+            for event in ("push", "pull_request", "schedule", "workflow_call"):
+                with self.subTest(owner_id=owner_id, event=event):
+                    use_blacksmith, reason, runners = runner_policy.select_runners(
+                        event,
+                        "julianknutsen",
+                        {"julianknutsen"},
+                        force_blacksmith=True,
+                        repository_owner_id=owner_id,
+                    )
+                    self.assertFalse(use_blacksmith)
+                    self.assertIn("Fork repository", reason)
+                    self.assertEqual(runners, runner_policy.GITHUB_RUNNERS)
+                    self.assertEqual(runners["runner_macos"], "macos-15")
+                    self.assertEqual(runners["runner_windows"], "windows-latest")
+
 
     def test_fork_repository_uses_github_hosted_runners(self) -> None:
         use_blacksmith, reason, runners = runner_policy.select_runners(

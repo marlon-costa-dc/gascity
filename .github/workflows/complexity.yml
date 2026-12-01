@@ -3,9 +3,9 @@ name: Cyclomatic complexity
 on:
   workflow_call:
   push:
-    branches: [main]
+    branches: [main, dc-use]
   pull_request:
-    branches: [main, 'hotfix/**', 'release/**']
+    branches: [main, dc-use, 'hotfix/**', 'release/**']
     types: [opened, reopened, synchronize, ready_for_review]
 
 permissions:

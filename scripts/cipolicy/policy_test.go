@@ -43,7 +43,7 @@ func TestMakeTestCIPolicyRunsStaticScopeContracts(t *testing.T) {
 // TestMakeTestCIPolicyRunsStaticScopeContracts pins.
 func TestMakeTestCIPolicyRunsVersionPinContracts(t *testing.T) {
 	assertTestCIPolicyRecipeLine(t, "the bd and Dolt version-pin contracts",
-		"\t$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 -run '^(TestBDVersionPins|TestDoltVersionPins)$$' ./scripts")
+		"\t$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 -run '^(TestBDVersionPins|TestDoltVersionPins|TestNativeBazelSuitesUseThePairedBeadsFork)$$' ./scripts")
 }
 
 // assertTestCIPolicyRecipeLine fails unless want appears exactly once in the

@@ -372,6 +372,7 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 		registerCityStoreCheck(doctor.NewOrderFiringCurrentCheck(cfg, cityPath,
 			doctor.WithOrderFiringCurrentLastRunFunc(
 				storeGate.OrderLastRun(cityPath, cfg, doctorOrderFiringCurrentLastRunFunc(cityPath, cfg, opts.Stderr))),
+			doctor.WithOrderFiringCurrentCitySuspended(citySuspended),
 			doctor.WithOrderFiringCurrentInapplicableFunc(func(a orders.Order) (string, bool) {
 				return orderInapplicableBackend(cityPath, cfg, a)
 			}),
@@ -462,7 +463,7 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 				registry := doctorSessionRegistry(cityPath, cfg)
 				register(doctor.NewAgentSessionsCheck(cfg, cityName, st, sp, registry, citySuspended))
 				register(doctor.NewZombieSessionsCheck(cfg, cityName, st, sp))
-				register(doctor.NewOrphanSessionsCheck(cfg, cityName, st, sp, registry))
+				register(doctor.NewOrphanSessionsCheck(cfg, cityName, st, sp, registry, citySuspended))
 				sessionSP = sp
 			}
 		}

@@ -1236,7 +1236,7 @@ func TestOrphanSessionsCheck_NoOrphans(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil, false)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusOK {
 		t.Errorf("status = %d, want OK; msg = %s", r.Status, r.Message)
@@ -1255,7 +1255,7 @@ func TestOrphanSessionsCheck_Found(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil, false)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusWarning {
 		t.Errorf("status = %d, want Warning; msg = %s", r.Status, r.Message)
@@ -1274,7 +1274,7 @@ func TestOrphanSessionsCheck_Fix(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil, false)
 	if err := c.Fix(&CheckContext{}); err != nil {
 		t.Fatalf("Fix() error: %v", err)
 	}
@@ -1308,7 +1308,7 @@ func TestOrphanSessionsCheck_FixTreatsDownedServerAsFixedButReportsStopFailures(
 			sp.StopErrors["stale-worker"] = tc.stopErr
 
 			cfg := &config.City{Agents: []config.Agent{{Name: "mayor"}}}
-			err := NewOrphanSessionsCheck(cfg, "test", "", sp, nil).Fix(&CheckContext{CityPath: t.TempDir()})
+			err := NewOrphanSessionsCheck(cfg, "test", "", sp, nil, false).Fix(&CheckContext{CityPath: t.TempDir()})
 			if tc.wantErr == nil {
 				if err != nil {
 					t.Fatalf("Fix() error = %v, want nil for an orphan already gone with its server", err)
@@ -1344,7 +1344,7 @@ func TestOrphanSessionsCheck_FixSkipsWhenControllerRunning(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil, false)
 	err := c.Fix(&CheckContext{CityPath: cityDir})
 	if err == nil {
 		t.Fatal("Fix() error = nil, want refusal while controller is running")
@@ -1370,13 +1370,40 @@ func TestOrphanSessionsCheck_PartialListWarns(t *testing.T) {
 	}
 
 	cfg := &config.City{}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil, false)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusWarning {
 		t.Fatalf("status = %d, want Warning; msg = %s", r.Status, r.Message)
 	}
 	if !strings.Contains(r.Message, "partially failed") {
 		t.Fatalf("message = %q, want partial failure warning", r.Message)
+	}
+}
+
+// With the city suspended, an unlistable backend and no visible orphan is
+// the declared pause; a visible orphan is a live session the pause does not
+// explain and still warns.
+func TestOrphanSessionsCheck_CitySuspended(t *testing.T) {
+	newProvider := func() *partialListDoctorProvider {
+		return &partialListDoctorProvider{
+			Fake:    runtime.NewFake(),
+			listErr: &runtime.PartialListError{Err: errors.New("tmux server unreachable: no tmux server running"), ServerAbsent: true},
+		}
+	}
+	cfg := &config.City{Agents: []config.Agent{{Name: "mayor"}}}
+
+	r := NewOrphanSessionsCheck(cfg, "test", "", newProvider(), nil, true).Run(&CheckContext{})
+	if r.Status != StatusOK || !strings.Contains(r.Message, CitySuspendedByOperator) || !strings.Contains(r.Message, "no tmux server running") {
+		t.Fatalf("result = %d %q, want OK naming the pause and the listing error", r.Status, r.Message)
+	}
+
+	sp := newProvider()
+	if err := sp.Start(context.Background(), "stale-worker", runtime.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	r = NewOrphanSessionsCheck(cfg, "test", "", sp, nil, true).Run(&CheckContext{})
+	if r.Status != StatusWarning {
+		t.Fatalf("status = %d, want Warning for a visible orphan on a suspended city; msg = %s", r.Status, r.Message)
 	}
 }
 
@@ -1390,7 +1417,7 @@ func TestOrphanSessionsCheck_FixFailsOnPartialList(t *testing.T) {
 	}
 
 	cfg := &config.City{}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil, false)
 	if err := c.Fix(&CheckContext{}); err == nil {
 		t.Fatal("Fix() error = nil, want partial list failure")
 	}
@@ -1410,7 +1437,7 @@ func TestOrphanSessionsCheck_RegisteredSessionsAreNotOrphans(t *testing.T) {
 	registry := func() (map[string]string, error) {
 		return map[string]string{"worker-gcg-7": "worker", "s-gcg-9": "worker"}, nil
 	}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, registry)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, registry, false)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusWarning {
 		t.Fatalf("status = %d, want Warning; msg = %s", r.Status, r.Message)
@@ -1441,7 +1468,7 @@ func TestOrphanSessionsCheck_UnreadableRegistryStopsNothing(t *testing.T) {
 	cfg := &config.City{Agents: []config.Agent{{Name: "worker"}}}
 	registryErr := errors.New("session store unavailable")
 	registry := func() (map[string]string, error) { return nil, registryErr }
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, registry)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, registry, false)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusWarning {
 		t.Fatalf("status = %d, want Warning; msg = %s", r.Status, r.Message)
@@ -1468,7 +1495,7 @@ func TestOrphanSessionsCheck_ReadsRegistryAfterListing(t *testing.T) {
 		listingsSeen += sp.CountCalls("ListRunning", "")
 		return map[string]string{}, nil
 	}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, registry)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, registry, false)
 	c.Run(&CheckContext{})
 	if err := c.Fix(&CheckContext{CityPath: t.TempDir()}); err != nil {
 		t.Fatalf("Fix() error: %v", err)
@@ -3502,6 +3529,18 @@ func TestDoltNomsSizeCheck_WarnAtThreshold(t *testing.T) {
 	}
 }
 
+// .dolt/git-remote-cache is Dolt's local copy of a git remote, not the noms
+// table store bloat recovery compacts; it must not count as noms.
+func TestDoltNomsSizeCheck_IgnoresGitRemoteCache(t *testing.T) {
+	dir := setupManagedDoltCity(t)
+	writeFakeFile(t, filepath.Join(dir, ".beads", "dolt", "hq", ".dolt", "noms", "file1"), 1024*1024)
+	writeFakeFile(t, filepath.Join(dir, ".beads", "dolt", "hq", ".dolt", "git-remote-cache", "pack"), 3*1024*1024*1024)
+	r := newTestDoltNomsSizeCheck(dir, false).Run(&CheckContext{})
+	if r.Status != StatusOK {
+		t.Fatalf("status = %d, want OK for a 1 MB noms beside a 3 GB git-remote-cache; msg = %s", r.Status, r.Message)
+	}
+}
+
 func TestDoltNomsSizeCheck_ErrorAtThreshold(t *testing.T) {
 	dir := setupManagedDoltCity(t)
 	// 21 GB — above error (20 GB).
@@ -4842,6 +4881,55 @@ func TestDoltServerCheck_UnreachableManagedDoltNamesItsInfraScope(t *testing.T) 
 			}
 			if tc.infraScope == "" && strings.Contains(r.FixHint, "journalctl") {
 				t.Fatalf("fix hint for an unscoped server mentions journalctl: %q", r.FixHint)
+			}
+		})
+	}
+}
+
+func TestAgentSessionsCheck_CitySuspendedReportsPause(t *testing.T) {
+	cfg := &config.City{Agents: []config.Agent{{Name: "mayor"}}}
+	r := NewAgentSessionsCheck(cfg, "test", "", runtime.NewFake(), nil, true).Run(&CheckContext{})
+	if r.Status != StatusOK {
+		t.Fatalf("status = %d, want OK; msg = %s", r.Status, r.Message)
+	}
+	if !strings.Contains(r.Message, CitySuspendedByOperator) || !strings.Contains(r.Message, "1 agent(s) without sessions") {
+		t.Fatalf("message = %q, want the declared pause and the missing count", r.Message)
+	}
+	if len(r.Details) != 1 || r.Details[0] != "mayor" {
+		t.Fatalf("details = %v, want the missing agent kept visible", r.Details)
+	}
+}
+
+func TestOrphanSessionsCheck_CitySuspendedOnlyExcusesAbsentServers(t *testing.T) {
+	cfg := &config.City{Agents: []config.Agent{{Name: "mayor"}}}
+	absent := &runtime.PartialListError{Err: errors.New("tmux server unreachable"), ServerAbsent: true}
+	denied := &runtime.PartialListError{Err: errors.New("permission denied on socket")}
+	_, absentWithHealthy := runtime.MergeBackendListResults(
+		runtime.BackendListResult{Label: "default", Err: absent},
+		runtime.BackendListResult{Label: "remote"},
+	)
+	_, absentWithFault := runtime.MergeBackendListResults(
+		runtime.BackendListResult{Label: "default", Err: absent},
+		runtime.BackendListResult{Label: "remote", Err: errors.New("permission denied")},
+	)
+	cases := []struct {
+		name string
+		err  error
+		want CheckStatus
+	}{
+		{"absent server", absent, StatusOK},
+		{"wrapped absent server", fmt.Errorf("default backend: %w", absent), StatusWarning},
+		{"absent and healthy empty backend", absentWithHealthy, StatusWarning},
+		{"absent and unrelated backend failure", absentWithFault, StatusWarning},
+		{"other fault", denied, StatusWarning},
+		{"absent joined with fault", &runtime.PartialListError{Err: errors.Join(absent, errors.New("acp: permission denied"))}, StatusWarning},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sp := &partialListDoctorProvider{Fake: runtime.NewFake(), listErr: tc.err}
+			r := NewOrphanSessionsCheck(cfg, "test", "", sp, nil, true).Run(&CheckContext{})
+			if r.Status != tc.want {
+				t.Fatalf("status = %d, want %d; msg = %s", r.Status, tc.want, r.Message)
 			}
 		})
 	}
