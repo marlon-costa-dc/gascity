@@ -4,7 +4,7 @@
 # Only one directory can own core.hooksPath. Beads' installer claims it for
 # .beads/hooks, and those hooks exec `bd hooks run <hook>` without chaining
 # onward — so while beads owned the path, every gate in .githooks (staged-Go
-# formatting, lint-changed, the three codegen+stage steps, make vet, the
+# formatting, lint-changed (nogo lint and vet), the three codegen+stage steps, the
 # push-time suite) was silently skipped, and spec-derived drift reached the
 # mainline. .githooks is the single owner instead, and calls beads from here so
 # both keep running.
@@ -17,10 +17,6 @@ set -eu
 
 hook_name="${1:?beads-chain: hook name required}"
 shift
-
-# Git runs these hooks from the checkout root. Tracker discovery must not
-# escape a checkout that has no configured Beads store.
-[ -d .beads ] || exit 0
 
 # Contributors without beads installed still get the repo's own gates.
 command -v bd >/dev/null 2>&1 || exit 0

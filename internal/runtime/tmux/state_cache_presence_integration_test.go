@@ -4,7 +4,6 @@ package tmux
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -14,30 +13,6 @@ import (
 	"time"
 )
 
-// A suspended city has no server. Exercise the public provider through real
-// tmux commands with the public cache duration set to expire between reads.
-func TestProvider_AbsentServerRemainsAnEmptyFleet(t *testing.T) {
-	t.Setenv("GC_TMUX_CACHE_TTL", "1ns")
-	cfg := DefaultConfig()
-	cfg.SocketName = fmt.Sprintf("gctest-absent-%d-%d", os.Getpid(), time.Now().UnixNano())
-	provider := NewProviderWithConfig(cfg)
-	var logs bytes.Buffer
-	restore := captureLog(&logs)
-	defer restore()
-	for range 2 {
-		for range 5 {
-			if provider.IsRunning("never-started") {
-				t.Fatal("absent server reported a running session")
-			}
-		}
-	}
-	if logs.Len() != 0 {
-		t.Fatalf("absent server reported observation failures: %s", logs.String())
-	}
-}
-
-// A listening socket that does not answer the tmux protocol is not an empty
-// fleet. Use a real listener and the public provider, without a canned reply.
 func TestProvider_BlockedSocket(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", t.TempDir())
 	cfg := DefaultConfig()

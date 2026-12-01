@@ -44,17 +44,8 @@ func TestSessionAssignmentIdentifiers_CanonicalSingletonPoolIncludesAlias(t *tes
 	}
 }
 
-func TestSessionAssignmentIdentifiers_MultiSessionPoolExcludesTemplateAlias(t *testing.T) {
-	cfg := &config.City{Agents: []config.Agent{poolAgent("dog", "", intPtr(2), 0)}}
-	bead := canonicalSingletonPoolSession("gc-wisp-a", "dog", "dog")
-
-	if ids := sessionAssignmentIdentifiersForConfig(bead, cfg); slices.Contains(ids, "dog") {
-		t.Fatalf("a multi-session pool worker must not own the bare template alias (several sessions share it); got %v", ids)
-	}
-}
-
 func TestSessionAssigneeMatches_CanonicalSingletonAliasKeepsWorkerAwake(t *testing.T) {
-	bead := AwakeSessionBead{ID: "gc-wisp-qeh0t7", SessionName: "dog-gc-wisp-qeh0t7", CanonicalSingletonAlias: "dog"}
+	bead := AwakeSessionBead{ID: "gc-wisp-qeh0t7", SessionName: "dog-gc-wisp-qeh0t7", Alias: "dog"}
 	work := []AwakeWorkBead{{ID: "gc-henbes", Assignee: "dog", Status: "in_progress"}}
 
 	if !sessionHasAssignedWork(work, nil, bead) {

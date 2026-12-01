@@ -32,15 +32,14 @@ go_test(
     srcs = [
         "manager_test.go",
         "orphan_reap_test.go",
+        "proxy_process_pdeathsig_linux_test.go",
+        "proxy_process_ready_test.go",
         "proxy_process_test.go",
         "publication_test.go",
         "testenv_import_test.go",
         "validate_test.go",
     ],
     embed = [":workspacesvc"],
-    # Bazel's process-wrapper adopts orphans even without sandboxing.
-    # make test-bazel runs this entire suite through make test-workspacesvc.
-    tags = ["requires-host-parentage"],  # keep
     deps = [
         "//internal/beads",
         "//internal/citylayout",
@@ -61,6 +60,25 @@ filegroup(
         ["**"],
         allow_empty = True,
         exclude = ["BUILD.bazel"],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "bazel_go_srcs",
+    srcs = glob(
+        ["**/*.go"],
+        allow_empty = True,
+        exclude = ["**/*_test.go"],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "bazel_go_test_srcs",
+    srcs = glob(
+        ["**/*_test.go"],
+        allow_empty = True,
     ),
     visibility = ["//visibility:public"],
 )

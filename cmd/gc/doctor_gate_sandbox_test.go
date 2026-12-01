@@ -11,6 +11,7 @@ import (
 
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/config"
+	"github.com/gastownhall/gascity/internal/convergence"
 	"github.com/gastownhall/gascity/internal/doctor"
 )
 
@@ -340,7 +341,15 @@ func TestGateSandboxEnvBuildsPATHFromTheControllerPATH(t *testing.T) {
 			gatePATH = value
 		}
 	}
-	if first := strings.SplitN(gatePATH, ":", 2)[0]; first != dir {
-		t.Fatalf("gate PATH = %q, want it to lead with the controller's bd directory %q", gatePATH, dir)
+	resolved, ok := convergence.LookPathIn(gatePATH, "bd")
+	if !ok {
+		t.Fatalf("gate PATH %q resolves no bd; want the controller's %s", gatePATH, filepath.Join(dir, "bd"))
+	}
+	resolvedTarget, err := filepath.EvalSymlinks(resolved)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%s): %v", resolved, err)
+	}
+	if want := filepath.Join(dir, "bd"); resolvedTarget != want {
+		t.Fatalf("gate PATH %q resolves bd to %s, want the controller's %s", gatePATH, resolvedTarget, want)
 	}
 }

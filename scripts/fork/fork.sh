@@ -72,48 +72,45 @@ fork_label() {
 
 cmd_sync() {
 	fetch_integration
-	local upstream_branch target base short
+	local upstream_branch target short main_root lane worktree
 	upstream_branch=$(gh repo view "$upstream" --json defaultBranchRef --jq .defaultBranchRef.name)
 	git fetch --no-tags "$upstream_url" "refs/heads/${upstream_branch}:refs/remotes/upstream-sync/${upstream_branch}"
 	target=$(git rev-parse "refs/remotes/upstream-sync/${upstream_branch}")
-	# The fork delta is everything since the upstream commit last merged in.
-	base=$(git merge-base "$target" "origin/${integration}")
-	if [[ "$target" == "$base" ]]; then
+	if git merge-base --is-ancestor "$target" "origin/${integration}"; then
 		echo "fork.sh: already at upstream ${upstream_branch} ${target}"
 		return 0
 	fi
 	short=$(git rev-parse --short=9 "$target")
-
-	local main_root lane worktree patch
 	main_root=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-	lane="lane/${integration}-${upstream_branch}-${short}"
-	worktree="$(dirname "$main_root")/worktrees/$(basename "$main_root")/lane-${integration}-${upstream_branch}-${short}"
-	patch=$(mktemp)
-	git diff --binary "$base" "origin/${integration}" >"$patch"
+	lane="sync/${integration}-${upstream_branch}-${short}"
+	worktree="$(dirname "$main_root")/worktrees/$(basename "$main_root")-sync-${short}"
 
-	git worktree add -b "$lane" "$worktree" "$target"
-	git -C "$worktree" merge --no-ff -s ours "origin/${integration}" \
-		-m "merge ${integration} history into upstream ${upstream_branch} ${short} (tree stays upstream)"
-	git -C "$worktree" apply --3way --index "$patch"
-	rm -f "$patch"
-	git -C "$worktree" commit -m "re-apply the fork delta onto upstream ${upstream_branch} ${short}"
+	# Lanes integrate by merge, never by replay: cut from the integration
+	# branch and merge upstream in with --no-ff. A conflict stops here for
+	# resolution at its cause in the worktree, followed by the gates.
+	git worktree add -b "$lane" "$worktree" "origin/${integration}"
+	git -C "$worktree" merge --no-ff "$target" \
+		-m "merge upstream ${upstream_branch} ${short} into ${integration}" ||
+		die "merge conflicts in ${worktree}: resolve them at their cause, commit, run the gates, then push ${lane}"
 	if grep -q '^BD_FORK_VERSION=' "$worktree/deps.env" 2>/dev/null; then
 		(cd "$worktree" && "$worktree/scripts/fork/fork.sh" pair)
 		git -C "$worktree" add go.mod go.sum deps.env
-		git -C "$worktree" commit -m "refresh the bd fork pairing on upstream ${upstream_branch} ${short}"
+		git -C "$worktree" diff --cached --quiet ||
+			git -C "$worktree" commit -m "refresh the bd fork pairing on upstream ${upstream_branch} ${short}"
 	fi
 	git -C "$worktree" push -u origin "$lane"
 	gh pr create -R "$self" --base "$integration" --head "$lane" --draft \
-		--title "Sync ${integration} with upstream ${upstream_branch} ${short}" \
-		--body "Upstream ${upstream_branch} ${target} with the fork delta re-applied (\`git diff ${base} origin/${integration}\`). Created by scripts/fork/fork.sh sync; see FORK.md."
+		--title "Merge upstream ${upstream_branch} ${short} into ${integration}" \
+		--body "Merges upstream ${upstream_branch} ${target} into ${integration} with --no-ff. Created by scripts/fork/fork.sh sync; see FORK.md."
 }
 
 require_integration_head() {
 	fetch_integration
 	[[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/${integration}")" ]] ||
 		die "checkout HEAD must equal origin/${integration}; integrate and validate before publishing"
-	git diff --quiet && git diff --cached --quiet ||
+	if ! git diff --quiet || ! git diff --cached --quiet; then
 		die "tracked changes must be committed and integrated before publishing"
+	fi
 }
 
 cmd_release() {
@@ -167,9 +164,15 @@ cmd_pair() {
 	[[ -n "$fork_repo" ]] || die "$owner has no fork of $module_repo"
 	tag="${1:-}"
 	if [[ -z "$tag" ]]; then
-		tag=$(gh release list -R "$fork_repo" --limit 100 --json tagName --jq '.[].tagName' | grep -E "^${required}-f[a-z]\.[0-9]+$" | sort -rV | head -n 1)
+		tag=$(gh release list -R "$fork_repo" --limit 100 --json tagName --jq '.[].tagName' | grep -E "^${required}-[a-z]{2,3}\.[0-9]+$" | sort -rV | head -n 1)
 	fi
-	[[ "$tag" =~ ^${required}-f[a-z]\.[0-9]+$ ]] || die "bd fork tag must be ${required}-f<letter>.N (the linked version), got: ${tag:-none}"
+	# The label is the fork's own, not this script's: gc pairs with whatever
+	# release the linked module's fork published (dc for beads, fc here). The
+	# check is that the tag names the required upstream version, carries a
+	# fork label, and exists as a published release on the fork repository.
+	[[ "$tag" =~ ^${required}-[a-z]{2,3}\.[0-9]+$ ]] || die "bd fork tag must be ${required}-<label>.N naming the linked version, got: ${tag:-none}"
+	gh release view "$tag" -R "$fork_repo" --json tagName >/dev/null 2>&1 ||
+		die "bd fork tag ${tag@Q} is not a published release on ${fork_repo}"
 	go mod edit -replace "${module}=github.com/${fork_repo}@${tag}"
 	go mod tidy
 	local key
