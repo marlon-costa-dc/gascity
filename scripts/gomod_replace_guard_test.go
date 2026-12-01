@@ -11,6 +11,13 @@ import (
 	"testing"
 )
 
+func runGomodFixtureScript(dir string, env []string, args ...string) ([]byte, error) {
+	cmd := exec.Command("bash", args...)
+	cmd.Dir = dir
+	cmd.Env = env
+	return cmd.CombinedOutput()
+}
+
 // TestCheckGomodReplaceGuard verifies the check-gomod-replace script:
 //   - FAILS on pseudo-version, local-path, and git-ref replace targets
 //   - PASSES when no replace directives are present
@@ -41,8 +48,7 @@ func TestCheckGomodReplaceGuard(t *testing.T) {
 				t.Fatalf("write deps.env: %v", err)
 			}
 		}
-		cmd := exec.Command("bash", script, gomod)
-		out, err := cmd.CombinedOutput()
+		out, err := runGomodFixtureScript("", nil, script, gomod)
 		if err != nil {
 			ex := &exec.ExitError{}
 			if errors.As(err, &ex) {
@@ -505,10 +511,8 @@ exit 73
 			if tc.tag != "" {
 				args = append(args, tc.tag)
 			}
-			cmd := exec.Command("bash", args...)
-			cmd.Dir = dir
-			cmd.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + dir}
-			out, err := cmd.CombinedOutput()
+			env := []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + dir}
+			out, err := runGomodFixtureScript(dir, env, args...)
 			originalDeps, readErr := io.ReadAll(initialDeps)
 			if readErr != nil {
 				t.Fatal(readErr)

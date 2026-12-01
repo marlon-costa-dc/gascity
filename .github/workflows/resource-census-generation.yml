@@ -23,6 +23,8 @@ jobs:
           cache: false
       - name: Run the native resource census generator
         run: make update-test-resource-counts
+      - name: Validate the native CI execution policy
+        run: make test-ci-policy
       - name: Record source and generated diff
         if: always()
         env:
