@@ -598,6 +598,7 @@ case "$1" in
   agent)
     if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       `+tt.listing+`
+      exit $?
     fi
     ;;
   config)
