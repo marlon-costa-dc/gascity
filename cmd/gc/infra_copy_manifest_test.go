@@ -2707,3 +2707,33 @@ func TestStorageStatusNamesTheDeclassifyRepairAndDegradedServing(t *testing.T) {
 		t.Errorf("status still counts %s after the key was removed:\n%s", work.ID, stdout.String())
 	}
 }
+
+func TestInfraCopyManifestPreservesLiteralRecordsBesideLegacyIDs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "infra.migrated.beads")
+	if err := os.WriteFile(path, []byte(" gc-one \n\tgc-two\t\n# retained annotation\n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, recorded, err := readInfraCopyManifestRecordAt(path, path+".marker")
+	if err != nil || !recorded {
+		t.Fatalf("manifest read: recorded=%v err=%v", recorded, err)
+	}
+	if len(manifest.IDs) != 2 || !manifest.IDs["gc-one"] || !manifest.IDs["gc-two"] {
+		t.Fatalf("legacy IDs changed: %v", manifest.IDs)
+	}
+	if len(manifest.LiteralIDs) != 2 || !manifest.LiteralIDs[" gc-one "] || !manifest.LiteralIDs["\tgc-two\t"] || manifest.LiteralIDs["gc-one"] {
+		t.Fatalf("literal records lost identity: %v", manifest.LiteralIDs)
+	}
+	if manifest.LiteralIDsError != nil {
+		t.Fatal(manifest.LiteralIDsError)
+	}
+	if err := os.WriteFile(path, []byte("gc-one\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, recorded, err = readInfraCopyManifestRecordAt(path, path+".marker")
+	if err != nil || !recorded || !manifest.IDs["gc-one"] {
+		t.Fatalf("legacy CRLF contract changed: recorded=%v IDs=%v err=%v", recorded, manifest.IDs, err)
+	}
+	if manifest.LiteralIDsError == nil {
+		t.Fatal("ambiguous CRLF record was treated as literal identity proof")
+	}
+}

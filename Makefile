@@ -1288,6 +1288,14 @@ test-mail-wisp-insert:
 test-mcp-mail:
 	$(TEST_ENV) GC_TEST_MCP_MAIL=1 go test ./internal/mail/exec/ -run TestMCPMailConformanceLive -v -count=1
 
+.PHONY: contrib-locks
+
+## contrib-locks: regenerate npm locks and the OpenClaw Bazel lock translation
+contrib-locks:
+	cd contrib/mayor-chat && npm install --ignore-scripts --no-audit --no-fund
+	cd contrib/openclaw-bridge && npm install --ignore-scripts --no-audit --no-fund
+	$(BAZEL) run $(BAZEL_FLAGS) -- @pnpm//:pnpm --dir "$(CURDIR)/contrib/openclaw-bridge" import
+
 ## test-openclaw-bridge: run the contrib/openclaw-bridge Node test suite (rules_js)
 test-openclaw-bridge:
 	$(BAZEL_TEST) //contrib/openclaw-bridge/...

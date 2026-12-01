@@ -198,12 +198,26 @@ var ErrBindingHasNoStore = errors.New("storeref: the binding has no store to rea
 // the error, and so does ErrBindingHasNoStore for a binding with no store; the
 // caller decides what a failure to decide means for it.
 func BindingHoldsID(b ClassBinding, id string) (held bool, err error) {
+	return bindingHoldsID(b, id, false)
+}
+
+// BindingHoldsLiteralID requires the point read to return the exact selector,
+// as a LiteralID owner plan does. A provider's normalized hit proves nothing
+// about a different literal id.
+func BindingHoldsLiteralID(b ClassBinding, id string) (held bool, err error) {
+	return bindingHoldsID(b, id, true)
+}
+
+func bindingHoldsID(b ClassBinding, id string, literal bool) (held bool, err error) {
 	if b.Leg.Store == nil {
 		return false, ErrBindingHasNoStore
 	}
-	_, err = b.Leg.Store.Get(id)
+	row, err := b.Leg.Store.Get(id)
 	switch {
 	case err == nil:
+		if literal && row.ID != id {
+			return false, fmt.Errorf("reading literal id %q from %s returned a different id %q", id, legName(b.Leg.Ref), row.ID)
+		}
 		return true, nil
 	case errors.Is(err, beads.ErrNotFound):
 		return false, nil
