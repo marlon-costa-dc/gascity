@@ -77,7 +77,7 @@ var bdSplitAllowlist = map[string]bdSplitCommand{
 	"query":          {why: "read (the relocated-class read guard runs first)"},
 	"count":          {exclude: []string{"--parent"}, why: "read"},
 	"children":       {why: "read"},
-	"blocked":        {exclude: []string{"--flags", "--raw"}, why: "read"},
+	"blocked":        {exclude: []string{"--flags", "--parent", "--raw"}, why: "read"},
 	"stale":          {why: "read"},
 	"status":         {why: "read"},
 	"statuses":       {why: "read"},

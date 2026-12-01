@@ -397,7 +397,7 @@ func TestBuildDoctorChecksResolvesTheReconcilerUnderTheProcessEnv(t *testing.T) 
 	reconcilerModeLookupEnv = envOf(map[string]string{"GC_BEADS_CONDITIONAL_WRITES": "off"})
 	cfg := v2DefaultCity(nil)
 	cfg.Workspace.Name = "demo"
-	checks := buildDoctorChecks(t.TempDir(), cfg, nil, buildDoctorChecksOpts{SkipCityDoltCheck: true, SkipManagedDoltCheck: true, SkipRigDoltChecks: true})
+	checks := buildDoctorChecks(t.TempDir(), cfg, nil, buildDoctorChecksOpts{SkipCityDoltCheck: true, SkipManagedDoltCheck: true, SkipRigDoltChecks: true, SkipStorePreflight: true})
 	var check *sessionReconcilerDoctorCheck
 	for _, c := range checks {
 		if rc, ok := c.(*sessionReconcilerDoctorCheck); ok {
