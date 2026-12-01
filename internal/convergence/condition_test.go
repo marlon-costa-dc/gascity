@@ -2,6 +2,7 @@ package convergence
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -111,23 +112,52 @@ func TestConditionEnvEnvironAbsolutizesRelativeGCHome(t *testing.T) {
 	testutil.AssertSamePath(t, lookup["GC_HOME"], want)
 }
 
-func TestConditionEnvEnvironReportsRelativeGCHomeResolutionError(t *testing.T) {
+func TestConditionEnvEnvironFromRemovedCWD(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("cannot remove the process working directory on Windows")
 	}
 	controllerDir := t.TempDir()
 	t.Chdir(controllerDir)
 	t.Setenv("GC_HOME", filepath.Join("relative", "gc-home"))
+	cityDir := t.TempDir()
+	marker := filepath.Join(cityDir, "script-ran")
+	script := filepath.Join(cityDir, "print-home.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf ran > script-ran\nprintf '%s\\n' \"$GC_HOME\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(controllerDir); err != nil {
 		t.Fatalf("remove controller directory: %v", err)
 	}
 
-	result := RunCondition(context.Background(), "/script-must-not-run", ConditionEnv{}, time.Second, 0)
-	if result.Outcome != GateError {
-		t.Fatalf("RunCondition() outcome = %q, want %q", result.Outcome, GateError)
+	cwd, cwdErr := os.Getwd()
+	result := RunCondition(context.Background(), script, ConditionEnv{CityPath: cityDir, WorkDir: cityDir}, time.Second, 0)
+	if cwdErr != nil {
+		if !errors.Is(cwdErr, os.ErrNotExist) {
+			t.Fatalf("Getwd(): %v, want a removed working directory", cwdErr)
+		}
+		if result.Outcome != GateError {
+			t.Fatalf("RunCondition() outcome = %q, want %q", result.Outcome, GateError)
+		}
+		if !strings.Contains(result.Stderr, "resolve GC_HOME") {
+			t.Fatalf("RunCondition() stderr = %q, want GC_HOME resolution context", result.Stderr)
+		}
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("gate script ran before GC_HOME resolution failed: stat marker: %v", err)
+		}
+		return
 	}
-	if !strings.Contains(result.Stderr, "resolve GC_HOME") {
-		t.Fatalf("RunCondition() stderr = %q, want GC_HOME resolution context", result.Stderr)
+	if !filepath.IsAbs(cwd) {
+		t.Fatalf("Getwd() = %q, want an absolute path", cwd)
+	}
+	if result.Outcome != GatePass {
+		t.Fatalf("RunCondition() outcome = %q, want %q (stderr %q)", result.Outcome, GatePass, result.Stderr)
+	}
+	want := filepath.Join(cwd, "relative", "gc-home")
+	if got := strings.TrimSuffix(result.Stdout, "\n"); got != want {
+		t.Fatalf("gate GC_HOME = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("gate script did not run with a resolved GC_HOME: %v", err)
 	}
 }
 
