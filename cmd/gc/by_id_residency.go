@@ -132,7 +132,11 @@ func cliByIDPlan(cityPath, id string, work beads.Store) (storeref.ResolvedPlan, 
 // byIDPlanForTopology is the ByID plan itself, the one line both the cityPath
 // and the captured-topology forms go through.
 func byIDPlanForTopology(topo storeref.Topology, id string) (storeref.ResolvedPlan, error) {
-	return storeref.Plan(storeref.ByID{ID: id}, topo)
+	return byIDIntentPlanForTopology(topo, storeref.ByID{ID: id})
+}
+
+func byIDIntentPlanForTopology(topo storeref.Topology, in storeref.ByID) (storeref.ResolvedPlan, error) {
+	return storeref.Plan(in, topo)
 }
 
 // byIDOwnerRowForTopology plans ByID, runs the owner-row executor and names the
@@ -192,7 +196,19 @@ func byIDBeadForTopology(topo storeref.Topology, id string) (beads.Bead, error) 
 // owns the id, with the row it already read; ok=false is "no binding answered,
 // run your own scan", and the caller then does exactly what it did before.
 func cliByIDBindingOwner(cityPath, id string) (storeref.Owner, bool, error) {
-	return byIDBindingOwnerForTopology(byIDResidencyTopology(cityPath, nil, newUnprobedWorkResidual(), nil, id), id)
+	return cliByIDBindingOwnerIntent(cityPath, storeref.ByID{ID: id})
+}
+
+func cliByIDBindingOwnerIntent(cityPath string, in storeref.ByID) (storeref.Owner, bool, error) {
+	topo, err := byIDResidencyTopologyForIntent(cityPath, nil, newUnprobedWorkResidual(), nil, in)
+	if err != nil {
+		return storeref.Owner{}, false, err
+	}
+	owner, owned, err := byIDBindingOwnerForIntent(topo, in)
+	if err == nil && !owned && in.LiteralID && len(topo.Bindings) > 0 {
+		err = literalManifestReadError(cityPath, in.ID)
+	}
+	return owner, owned, err
 }
 
 // byIDBindingOwnerForTopology is cliByIDBindingOwner over a topology the caller
@@ -205,11 +221,15 @@ func cliByIDBindingOwner(cityPath, id string) (storeref.Owner, bool, error) {
 // the work leg into a loud error here rather than a silent "the work ledger
 // owns it" on every convoy command of every relocated city.
 func byIDBindingOwnerForTopology(topo storeref.Topology, id string) (storeref.Owner, bool, error) {
-	plan, err := byIDPlanForTopology(topo, id)
+	return byIDBindingOwnerForIntent(topo, storeref.ByID{ID: id})
+}
+
+func byIDBindingOwnerForIntent(topo storeref.Topology, in storeref.ByID) (storeref.Owner, bool, error) {
+	plan, err := byIDIntentPlanForTopology(topo, in)
 	if err != nil {
 		return storeref.Owner{}, false, err
 	}
-	owner, ok, err := storeref.ResolveBindingOwner(plan, id)
+	owner, ok, err := storeref.ResolveBindingOwner(plan, in.ID)
 	owner, err = withProvenRelicRemedy(owner, err)
 	return owner, ok, err
 }

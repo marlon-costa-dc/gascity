@@ -92,6 +92,49 @@ func (p *eventCheckSpy) readsAfter() []uint64 {
 	return slices.Clone(p.after)
 }
 
+func TestOrderDispatchStaleCursorHoldsWithoutAdvancingThenResumes(t *testing.T) {
+	ep := &eventCheckSpy{Fake: events.NewFake(), typ: events.AgentClaimsStalled}
+	ep.Record(events.Event{Type: events.BeadCreated, Actor: "test"})
+	store := beads.NewMemStore()
+	order := rareEventOrder()
+	frontDoor := orders.NewStore(beads.OrdersStore{Store: store})
+	staleCursor := orders.EventCursor(999999)
+	if _, err := frontDoor.CreateRunClosed(order.ScopedName(), orders.RunOutcomeNone, &staleCursor, "completed before log reset"); err != nil {
+		t.Fatal(err)
+	}
+	var runs int
+	var stderr bytes.Buffer
+	m := eventFloorDispatcher(order, store, ep, &runs, &stderr)
+	floors, seeds := maps.Clone(m.eventFloors), maps.Clone(m.eventSeeds)
+	now := time.Now()
+
+	ep.Record(events.Event{Type: events.AgentClaimsStalled, Actor: "controller"})
+	tickOrders(t, m, now)
+	ep.Record(events.Event{Type: events.BeadCreated, Actor: "test"})
+	tickOrders(t, m, now.Add(time.Minute))
+	if runs != 0 {
+		t.Fatalf("exec runs with only a stale cursor = %d, want 0", runs)
+	}
+	if got := ep.readsAfter(); len(got) != 0 {
+		t.Fatalf("event reads while the cursor is stale = %v, want none", got)
+	}
+	if !maps.Equal(m.eventFloors, floors) || !maps.Equal(m.eventSeeds, seeds) {
+		t.Fatalf("stale checks moved the cursor state: floors %v -> %v, seeds %v -> %v", floors, m.eventFloors, seeds, m.eventSeeds)
+	}
+
+	validCursor := orders.EventCursor(1)
+	if _, err := frontDoor.CreateRunClosed(order.ScopedName(), orders.RunOutcomeNone, &validCursor, "completed after log reset"); err != nil {
+		t.Fatal(err)
+	}
+	tickOrders(t, m, now.Add(2*time.Minute))
+	if got, want := ep.readsAfter(), []uint64{1}; !slices.Equal(got, want) {
+		t.Fatalf("event reads after a valid run = %v, want %v: the event held across ticks must remain visible", got, want)
+	}
+	if runs != 1 {
+		t.Fatalf("exec runs after a valid cursor = %d, want 1; stderr:\n%s", runs, stderr.String())
+	}
+}
+
 // TestOrderDispatchNeverRunEventOrderStartsAtTheHead: an event order that has
 // never run starts at the newest event when its dispatcher was built. Its
 // first check opens no archive below that head, so an archive there that
