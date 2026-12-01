@@ -1462,10 +1462,18 @@ jobs:
 
   # The required check "BUILD files in sync" (main ruleset, branch
   # protection): the one job of that name.
+  #
+  # A fork takes the fallback image; pin it to 24.04 rather than
+  # ubuntu-latest. gazelle is linked in the exec configuration through
+  # llvm_dist's ld.lld, which loads the host's libxml2.so.2: 24.04 ships it,
+  # ubuntu-26.04 (what ubuntu-latest resolves to now) does not, and the job
+  # died linking gazelle before it ever compared a BUILD file (run
+  # 46584796415). The other jobs stay on ubuntu-latest: their local links are
+  # pure Go and never load that library.
   sync-check:
     name: BUILD files in sync
     needs: rbe
-    runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       contents: read
