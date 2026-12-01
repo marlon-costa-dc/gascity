@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,6 +33,21 @@ func TestParseManagedDoltLsofHolderPIDs(t *testing.T) {
 	want := []int{7, 42}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("holder pids = %v, want %v", got, want)
+	}
+}
+
+// TestManagedDoltLsofLockHoldersRefusesAnIncompleteListing pins the Darwin
+// safety rule: a listing lsof could not complete must fail closed, because the
+// generic gate would otherwise see only the target and authorize SIGKILL.
+func TestManagedDoltLsofLockHoldersRefusesAnIncompleteListing(t *testing.T) {
+	old := lsofLockHoldersRunner
+	lsofLockHoldersRunner = func(...string) ([]byte, []byte, error) {
+		return []byte("p42\x00\n"), []byte("lsof: WARNING: can't stat() other-uid process\n"), nil
+	}
+	t.Cleanup(func() { lsofLockHoldersRunner = old })
+
+	if _, err := managedDoltLsofLockHolders("/tmp/LOCK"); err == nil || !strings.Contains(err.Error(), "incomplete") {
+		t.Fatalf("incomplete listing error = %v, want incomplete-listing refusal", err)
 	}
 }
 
