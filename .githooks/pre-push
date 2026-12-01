@@ -45,9 +45,17 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   case "$local_ref" in
     refs/heads/*) pushed_branches+=("${local_ref#refs/heads/}") ;;
   esac
-  # New remote branch: no cheap base to diff against — run the suite.
+  # New remote ref: test only the Go files of commits the remote does not
+  # already hold. A new tag or branch on an already-pushed commit adds no code.
+  # A push to a URL names no remote, so every commit counts as new.
   if [ "$remote_sha" = "$zero" ]; then
-    go_changed=1
+    if ! new_go_files="$(git log --format= --name-only "$local_sha" --not --remotes="$1" -- '*.go')"; then
+      echo "pre-push: cannot inspect Go changes for new ref $remote_ref" >&2
+      exit 1
+    fi
+    if [ -n "$new_go_files" ]; then
+      go_changed=1
+    fi
     continue
   fi
   # git hands the hook the remote's tip even when this clone never fetched it,
