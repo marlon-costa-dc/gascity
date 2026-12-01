@@ -13,10 +13,11 @@ jobs:
   bd-inventory:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      TMPDIR: ${{ runner.temp }}
-      BD_FORK_CHECKOUT: ${{ runner.temp }}/gascity-bd-inventory-source
     steps:
+      - name: Set native generation staging paths
+        run: |
+          printf 'TMPDIR=%s\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'BD_FORK_CHECKOUT=%s/gascity-bd-inventory-source\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           persist-credentials: false
