@@ -218,7 +218,7 @@ func defaultGateSandboxRead(cityPath string, env []string) error {
 	}
 	exact["BD_BIN"] = bd
 	run := gateSandboxCommandRunnerWithEnvContext(ctx, exact)
-	if _, err := run(cityPath, bd, "list", "--json", "--limit", "1"); err != nil {
+	if _, err := run(cityPath, "bd", "list", "--json", "--limit", "1"); err != nil {
 		// The runner already folds bd's stderr/stdout detail into err, so the
 		// message is the whole diagnostic; clip it to one readable line.
 		return errors.New(doctorClipGateOutput(err.Error()))

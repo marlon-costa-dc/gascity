@@ -323,15 +323,6 @@ func scriptCommand(repoRoot, name string, args ...string) *exec.Cmd {
 	return exec.Command(filepath.Join(repoRoot, "scripts", name), args...)
 }
 
-func goEnvValue(t *testing.T, key string) string {
-	t.Helper()
-	out, err := exec.Command("go", "env", key).Output()
-	if err != nil {
-		t.Fatalf("go env %s: %v", key, err)
-	}
-	return strings.TrimSpace(string(out))
-}
-
 func runObservableTestLogPath(t *testing.T, repoRoot, tmpDir string) string {
 	t.Helper()
 

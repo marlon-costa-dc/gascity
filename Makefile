@@ -718,9 +718,22 @@ MAC_UNIT_PKGS = $(or $(strip $(shell go list ./... | grep -v '/cmd/gc$$')),$(err
 test-mac-pkgs-guard:
 	@test -n "$(strip $(MAC_UNIT_PKGS))" || { echo "test-mac: go list found no packages; refusing to pass over an empty sweep" >&2; exit 1; }
 
-## test-mac: Mac unit sweep with cmd/gc excluded; cmd/gc covered by the Mac sharded job.
+# Match workladder_test in internal/workladder/BUILD.bazel; its guard pins
+# the native runner to the same test order and separates the long sims.
+MAC_WORKLADDER_SHARDS := 9
+
+## test-mac: Mac unit sweep with cmd/gc in its CI job and workladder in native shards.
 test-mac: test-mac-pkgs-guard test-fsys-darwin-compile
-	$(TEST_ENV) GC_FAST_UNIT=1 scripts/go-test-observable test-mac -- -p=4 -count=1 -timeout 15m $(MAC_UNIT_PKGS)
+	@status=0; \
+	$(TEST_ENV) GC_FAST_UNIT=1 scripts/go-test-observable test-mac -- -p=4 -count=1 -timeout 15m $(filter-out %/internal/workladder,$(MAC_UNIT_PKGS)) || status=$$?; \
+	shard=1; \
+	while [ "$$shard" -le "$(MAC_WORKLADDER_SHARDS)" ]; do \
+		rc=0; \
+		$(TEST_ENV) GC_FAST_UNIT=1 GO_TEST_COUNT=1 GO_TEST_TIMEOUT=15m ./scripts/test-go-test-shard ./internal/workladder "$$shard" $(MAC_WORKLADDER_SHARDS) || rc=$$?; \
+		if [ "$$status" -eq 0 ]; then status=$$rc; fi; \
+		shard=$$((shard + 1)); \
+	done; \
+	exit "$$status"
 
 ## test-coarse-clock: creation-order suites under a millisecond MemStore clock.
 ## The gc_coarse_clock tag reproduces on Linux the same-tick creates macOS's
@@ -1562,6 +1575,14 @@ test-sessionlog:
 test-beads-schema:
 	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-beads-schema-probes -- -run '^(TestProbeSessionReadsTheIgnoredLanesCursorReality|TestReadPostOpenObservesTheStateAfterTheOpen|TestProbeSessionReadsHeadOnItsFirstStatement)$$' -count=1 -timeout 5m ./internal/beads/proxyendpoint
 	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-beads-schema -- -run '^(TestSchemaCursorsMatchPinnedBeads|TestIgnoredSentinelsMatchPinnedBeads|TestSentinelDriftPinSeesEveryDirection|TestCursorRealityFloorDigestSeesAClampArm)$$' -count=1 -timeout 5m ./internal/beads
+
+.PHONY: update-bd-inventory
+## update-bd-inventory: regenerate the pinned fork's command inventory from BD_FORK_CHECKOUT
+update-bd-inventory:
+	@test -n "$(strip $(BD_FORK_CHECKOUT))" || { echo "update-bd-inventory: set BD_FORK_CHECKOUT to the pinned Beads fork checkout" >&2; exit 2; }
+	@set -eu; . ./deps.env; \
+	test "$$(git -C "$(BD_FORK_CHECKOUT)" rev-parse "$${BD_FORK_VERSION}^{commit}")" = "$$(git -C "$(BD_FORK_CHECKOUT)" rev-parse HEAD)"; \
+	CGO_ENABLED=1 bash internal/bdflags/inventorygen/generate.sh "bd-$${BD_FORK_VERSION#v}=$(BD_FORK_CHECKOUT)@$$BD_FORK_VERSION#gms_pure_go"
 
 ## update-workquery-goldens: regenerate exact shell fixtures using their owning test
 update-workquery-goldens:

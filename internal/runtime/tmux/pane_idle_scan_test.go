@@ -213,11 +213,38 @@ func TestMenuCursorRowIsNotAReadyPrompt(t *testing.T) {
 			"",
 			"  enter continue · esc quit",
 		}, "› ", false},
+		// A selection-menu cursor drawn with the prompt glyph is an
+		// unanswered dialog, not the ready prompt (gct-lv2pe item 2: codex
+		// "Hooks need review" was declared ready on "› 1. Review hooks").
 		{"hook review", []string{
 			"  Hooks need review",
 			"  4 hooks are new or changed.",
 			"› 1. Review hooks",
 			"  2. Trust all and continue",
+			"  3. Continue without trusting (hooks won't run)",
+			"  enter confirm · esc skip",
+		}, "› ", false},
+		{"hook review, selected second option", []string{
+			"  Hooks need review",
+			"  4 hooks are new or changed.",
+			"  1. Review hooks",
+			"› 2. Trust all and continue",
+			"  3. Continue without trusting (hooks won't run)",
+			"  enter confirm · esc skip",
+		}, "› ", false},
+		{"hook review, read-back prefix", []string{
+			"  Hooks need review",
+			"  4 hooks are new or changed.",
+			"› 1. Review hooks",
+			"  2. Trust all and continue",
+			"  3. Continue without trusting (hooks won't run)",
+			"  enter confirm · esc skip",
+		}, "›", false},
+		{"hook review, extra spacing", []string{
+			"  Hooks need review",
+			"  4 hooks are new or changed.",
+			"  1. Review hooks",
+			"›   2. Trust all and continue",
 			"  3. Continue without trusting (hooks won't run)",
 			"  enter confirm · esc skip",
 		}, "› ", false},

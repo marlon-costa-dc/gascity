@@ -151,10 +151,10 @@ func TestIgnoredSentinelsMatchPinnedBeads(t *testing.T) {
 }
 
 // pinnedCursorRealityFloorDigest is cursorRealityFloorDigest at the pinned
-// beads (v1.3.1, internal/storage/schema/schema.go: sentinel tables floor at 0
+// beads (v1.3.4-dc.1, internal/storage/schema/schema.go: sentinel tables floor at 0
 // and short-circuit, then floored tables and columns clamp to the lowest
 // replayFloor of anything absent).
-const pinnedCursorRealityFloorDigest = "309a20318eea0f78e6e33fd76c9ca0dfe5fd0f3da6b48371cda7102648b4843d"
+const pinnedCursorRealityFloorDigest = "310bb4a0fd94ae454371009e0fdc8df605876ec042c4079253e2bae9a41eda01"
 
 // TestSentinelDriftPinSeesEveryDirection proves the pin above is structural by
 // feeding it the library shapes the old substring pin could not see, and one it
@@ -967,8 +967,12 @@ func TestForwardDriftSeesOnlyTheMainLane(t *testing.T) {
 	if !strings.Contains(skew, "CurrentVersion(ctx, db)") || strings.Contains(skew, "Ignored") {
 		t.Errorf("checkSchemaSkew now reads something other than the main cursor; the residual says it does not:\n%s", skew)
 	}
-	if !strings.Contains(skew, "currentVersion <= LatestVersion()") {
-		t.Errorf("checkSchemaSkew no longer passes a database at or behind the binary; the residual says it refuses AHEAD only:\n%s", skew)
+	if !strings.Contains(skew, "return forwardDriftError(currentVersion)") {
+		t.Errorf("checkSchemaSkew no longer delegates its main cursor to forwardDriftError:\n%s", skew)
+	}
+	forward := bodyOf("forwardDriftError")
+	if strings.Contains(forward, "Ignored") || !strings.Contains(forward, "currentVersion <= LatestVersion()") {
+		t.Errorf("forwardDriftError no longer passes a database at or behind the binary using the main cursor alone; the residual says it refuses AHEAD only:\n%s", forward)
 	}
 	if got := bodyOf("CurrentVersion"); !strings.Contains(got, "return mainSource.currentVersion(ctx, db)") {
 		t.Errorf("CurrentVersion is no longer the MAIN source's cursor:\n%s", got)
