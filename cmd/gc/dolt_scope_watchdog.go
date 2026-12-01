@@ -299,10 +299,34 @@ func runManagedDoltScopeWatchdog(args []string, stdout, stderr *os.File) int {
 // termination path succeeded. A failed lock-ownership gate can leave the child
 // alive indefinitely; waiting for cmd.Wait in that state wedges the watchdog
 // and hides the termination failure behind its earlier "terminating" log line.
+// managedDoltScopeWatchdogKillGrace bounds the reap wait after the escalation
+// SIGKILL, so a stuck Wait cannot wedge the watchdog.
+const managedDoltScopeWatchdogKillGrace = 5 * time.Second
+
 func finishManagedDoltScopeWatchdogTermination(done <-chan error, terminateErr error, logFile io.Writer, pid int) int {
 	if terminateErr != nil {
-		fmt.Fprintf(logFile, "gc scope watchdog: failed to terminate dolt sql-server pid %d: %v\n", pid, terminateErr) //nolint:errcheck
-		return 1
+		fmt.Fprintf(logFile, "gc scope watchdog: guarded terminate of dolt sql-server pid %d failed: %v\n", pid, terminateErr) //nolint:errcheck
+		// The child is still unreaped (done has no value), so its PID cannot
+		// have been reused: an unconditional SIGKILL is safe here and is the
+		// only way a failed lock-ownership gate cannot orphan the server.
+		select {
+		case <-done:
+			return 0
+		default:
+		}
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+			if !errors.Is(err, syscall.ESRCH) {
+				fmt.Fprintf(logFile, "gc scope watchdog: SIGKILL of dolt sql-server pid %d failed: %v\n", pid, err) //nolint:errcheck
+			}
+			return 1
+		}
+		select {
+		case <-done:
+			return 0
+		case <-time.After(managedDoltScopeWatchdogKillGrace):
+			fmt.Fprintf(logFile, "gc scope watchdog: dolt sql-server pid %d did not reap within %s of SIGKILL\n", pid, managedDoltScopeWatchdogKillGrace) //nolint:errcheck
+			return 1
+		}
 	}
 	<-done
 	return 0
