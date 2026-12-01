@@ -3,9 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/config"
@@ -326,107 +327,252 @@ func TestPoolIdleRoutedWorkCheckReadsBothTiers(t *testing.T) {
 	}
 }
 
-func TestPoolIdleRoutedWorkCheckBudgetExhaustedReportsDeterministicPartial(t *testing.T) {
-	cityDir := t.TempDir()
-	// Enough suspended-agent-free templates that the scan must cross the
-	// (already expired) budget between scopes: two scopes worth of stores.
-	cfg := &config.City{
-		Agents: []config.Agent{{Name: "builder", Dir: "gascity"}},
-	}
-	store := beads.NewMemStoreFrom(0, []beads.Bead{
-		poolIdleWorkSessionBead("gascity/builder", "active", ""),
-		poolIdleWorkRoutedBead("gascity/builder", ""),
-	}, nil)
+// poolIdleRoutedWorkRecordingStore counts the check's reads against one store:
+// session-class enumerations (label-only lists) and the gc.routed_to template
+// of every routed-work lookup. Everything else delegates to the embedded store.
+type poolIdleRoutedWorkRecordingStore struct {
+	beads.Store
+	mu           *sync.Mutex
+	sessionLists *int
+	routedTo     *[]string
+}
 
-	check := newPoolIdleRoutedWorkCheck(cfg, cityDir, func(_ string) (beads.Store, error) {
-		return store, nil
-	})
-	// A clock that jumps a minute per call: the first read seeds the
-	// deadline, the second (the first scope check) is already past it.
-	base := time.Now()
-	calls := 0
-	check.now = func() time.Time {
-		calls++
-		return base.Add(time.Duration(calls) * time.Minute)
-	}
-
-	result := check.Run(&doctor.CheckContext{})
-	if result.Status != doctor.StatusWarning {
-		t.Fatalf("status = %v, want warning (deterministic partial, not abandonment): %#v", result.Status, result)
-	}
-	if result.TimedOut {
-		t.Fatalf("TimedOut = true, want the check to settle its own outcome: %#v", result)
-	}
-	details := strings.Join(result.Details, "\n")
-	if !strings.Contains(details, "check budget exhausted") {
-		t.Fatalf("details missing the budget-exhausted note:\n%s", details)
+func newPoolIdleRoutedWorkRecordingStore(seed []beads.Bead) poolIdleRoutedWorkRecordingStore {
+	return poolIdleRoutedWorkRecordingStore{
+		Store:        beads.NewMemStoreFrom(0, seed, nil),
+		mu:           &sync.Mutex{},
+		sessionLists: new(int),
+		routedTo:     &[]string{},
 	}
 }
 
-func TestPoolIdleRoutedWorkCheckZeroBudgetUsesDefaultAndFinds(t *testing.T) {
-	cityDir := t.TempDir()
-	cfg := &config.City{
-		Agents: []config.Agent{{Name: "builder", Dir: "gascity"}},
+func (s poolIdleRoutedWorkRecordingStore) List(q beads.ListQuery) ([]beads.Bead, error) {
+	s.mu.Lock()
+	if routed, ok := q.Metadata["gc.routed_to"]; ok {
+		*s.routedTo = append(*s.routedTo, routed)
+	} else if q.Label == "gc:session" {
+		*s.sessionLists++
 	}
-	store := beads.NewMemStoreFrom(0, []beads.Bead{
-		poolIdleWorkSessionBead("gascity/builder", "active", ""),
-		poolIdleWorkRoutedBead("gascity/builder", ""),
-	}, nil)
+	s.mu.Unlock()
+	return s.Store.List(q)
+}
 
-	check := newPoolIdleRoutedWorkCheck(cfg, cityDir, func(_ string) (beads.Store, error) {
-		return store, nil
+func (s poolIdleRoutedWorkRecordingStore) calls() (sessionLists int, routedTo []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return *s.sessionLists, append([]string(nil), *s.routedTo...)
+}
+
+func poolIdleWorkNamedSessionBead(id, template string) beads.Bead {
+	b := poolIdleWorkSessionBead(template, "active", "")
+	b.ID = id
+	b.Metadata["session_name"] = id
+	return b
+}
+
+// TestPoolIdleRoutedWorkCheckListsSessionsOncePerStore: the check must not
+// enumerate sessions once per pool template per store (a full session-label
+// scan each). One enumeration per opened store, grouped in memory.
+func TestPoolIdleRoutedWorkCheckListsSessionsOncePerStore(t *testing.T) {
+	cityDir := t.TempDir()
+	rigDir := t.TempDir()
+	cfg := &config.City{Rigs: []config.Rig{{Name: "repo", Path: rigDir}}}
+	for i := 0; i < 40; i++ {
+		cfg.Agents = append(cfg.Agents, config.Agent{Name: fmt.Sprintf("pool%02d", i), Dir: "repo"})
+		cfg.Agents = append(cfg.Agents, config.Agent{Name: fmt.Sprintf("hq%02d", i)})
+	}
+	cityStore := newPoolIdleRoutedWorkRecordingStore(nil)
+	rigStore := newPoolIdleRoutedWorkRecordingStore(nil)
+	stores := map[string]beads.Store{cityDir: cityStore, rigDir: rigStore}
+
+	result := newPoolIdleRoutedWorkCheck(cfg, cityDir, func(path string) (beads.Store, error) {
+		return stores[path], nil
+	}).Run(&doctor.CheckContext{})
+
+	if result.Status != doctor.StatusOK {
+		t.Fatalf("status = %v, want ok: %#v", result.Status, result)
+	}
+	for label, store := range map[string]poolIdleRoutedWorkRecordingStore{"city": cityStore, "rig": rigStore} {
+		lists, routed := store.calls()
+		if lists != 1 {
+			t.Errorf("%s store: %d session enumerations, want exactly 1 for %d pool templates", label, lists, len(cfg.Agents))
+		}
+		if len(routed) != 0 {
+			t.Errorf("%s store: routed-work lookups %v with no idle instance anywhere, want none", label, routed)
+		}
+	}
+}
+
+// TestPoolIdleRoutedWorkCheckNeverQueriesRigStoreForAnotherRigsTemplates: a
+// rig's store holds work routed to that rig's pools and, because sling lets a
+// rig bead route to a city-scope target, to city-scoped pools. It must never be
+// asked about another rig's templates.
+func TestPoolIdleRoutedWorkCheckNeverQueriesRigStoreForAnotherRigsTemplates(t *testing.T) {
+	cityDir := t.TempDir()
+	alphaDir := t.TempDir()
+	betaDir := t.TempDir()
+	cfg := &config.City{
+		Agents: []config.Agent{
+			{Name: "builder", Dir: "alpha"},
+			{Name: "builder", Dir: "beta"},
+			{Name: "hq"},
+		},
+		Rigs: []config.Rig{{Name: "alpha", Path: alphaDir}, {Name: "beta", Path: betaDir}},
+	}
+	// Every pool has an idle instance, so every template gets a routed lookup
+	// somewhere; the sessions live in the city (session-class) store.
+	cityStore := newPoolIdleRoutedWorkRecordingStore([]beads.Bead{
+		poolIdleWorkNamedSessionBead("SESS-A", "alpha/builder"),
+		poolIdleWorkNamedSessionBead("SESS-B", "beta/builder"),
+		poolIdleWorkNamedSessionBead("SESS-H", "hq"),
 	})
-	check.budget = 0 // default applies
+	alphaStore := newPoolIdleRoutedWorkRecordingStore(nil)
+	betaStore := newPoolIdleRoutedWorkRecordingStore(nil)
+	stores := map[string]beads.Store{cityDir: cityStore, alphaDir: alphaStore, betaDir: betaStore}
 
-	result := check.Run(&doctor.CheckContext{})
+	result := newPoolIdleRoutedWorkCheck(cfg, cityDir, func(path string) (beads.Store, error) {
+		return stores[path], nil
+	}).Run(&doctor.CheckContext{})
+	if result.Status != doctor.StatusOK {
+		t.Fatalf("status = %v, want ok: %#v", result.Status, result)
+	}
+
+	for label, tc := range map[string]struct {
+		store poolIdleRoutedWorkRecordingStore
+		want  []string
+	}{
+		"alpha": {alphaStore, []string{"alpha/builder", "hq"}},
+		"beta":  {betaStore, []string{"beta/builder", "hq"}},
+	} {
+		_, routed := tc.store.calls()
+		sort.Strings(routed)
+		if strings.Join(routed, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("rig %s store routed lookups = %v, want its own and city-scoped templates %v", label, routed, tc.want)
+		}
+	}
+}
+
+// TestPoolIdleRoutedWorkCheckFindsRigPoolWithSessionsInCityStore models the
+// production layout: pool session beads live in the city's session-class
+// store while the work routed to a rig pool lives in that rig's store. The
+// idle instance and the routed work sit in different stores and must still be
+// joined into one finding scoped to the rig.
+func TestPoolIdleRoutedWorkCheckFindsRigPoolWithSessionsInCityStore(t *testing.T) {
+	cityDir := t.TempDir()
+	rigDir := t.TempDir()
+	cfg := &config.City{
+		Agents: []config.Agent{{Name: "builder", Dir: "repo"}},
+		Rigs:   []config.Rig{{Name: "repo", Path: rigDir}},
+	}
+	cityStore := beads.NewMemStoreFrom(0, []beads.Bead{
+		poolIdleWorkSessionBead("repo/builder", "active", ""),
+	}, nil)
+	rigStore := beads.NewMemStoreFrom(0, []beads.Bead{
+		poolIdleWorkRoutedBead("repo/builder", ""),
+	}, nil)
+	stores := map[string]beads.Store{cityDir: cityStore, rigDir: rigStore}
+
+	result := newPoolIdleRoutedWorkCheck(cfg, cityDir, func(path string) (beads.Store, error) {
+		return stores[path], nil
+	}).Run(&doctor.CheckContext{})
+
 	if result.Status != doctor.StatusWarning {
 		t.Fatalf("status = %v, want warning: %#v", result.Status, result)
 	}
 	details := strings.Join(result.Details, "\n")
-	if !strings.Contains(details, "GA-1") {
-		t.Fatalf("details missing the routed bead under the default budget:\n%s", details)
+	for _, want := range []string{"rig repo pool repo/builder", "GA-1", "SESS-1"} {
+		if !strings.Contains(details, want) {
+			t.Fatalf("details missing %q:\n%s", want, details)
+		}
 	}
 }
 
-// poolIdleSessionListCountingStore counts the session-ledger reads a scope
-// scan issues.
-type poolIdleSessionListCountingStore struct {
-	beads.Store
-	sessionLists int
-}
-
-func (s *poolIdleSessionListCountingStore) List(q beads.ListQuery) ([]beads.Bead, error) {
-	if q.Label == "gc:session" {
-		s.sessionLists++
-	}
-	return s.Store.List(q)
-}
-
-// The session ledger is read once per scope, not once per template: each
-// read returns every session bead (closed included), so a per-template read
-// multiplied the scan by the template count and abandoned whole scopes at
-// the budget on a city with dozens of pool templates (gct-qpvnr).
-func TestPoolIdleRoutedWorkCheckReadsSessionLedgerOncePerScope(t *testing.T) {
+// TestPoolIdleRoutedWorkCheckFindsRigBeadRoutedToCityPool: sling lets a
+// rig-prefixed bead route to a city-scope target while it stays in the rig
+// store, so a rig store is also asked about city-scoped templates with idle
+// instances.
+func TestPoolIdleRoutedWorkCheckFindsRigBeadRoutedToCityPool(t *testing.T) {
 	cityDir := t.TempDir()
-	cfg := &config.City{Agents: []config.Agent{
-		{Name: "builder", Dir: "gascity"},
-		{Name: "reviewer", Dir: "gascity"},
-		{Name: "tester", Dir: "gascity"},
-	}}
-	store := &poolIdleSessionListCountingStore{Store: beads.NewMemStoreFrom(0, []beads.Bead{
-		poolIdleWorkSessionBead("gascity/reviewer", "active", ""),
-		poolIdleWorkRoutedBead("gascity/reviewer", ""),
-	}, nil)}
+	rigDir := t.TempDir()
+	cfg := &config.City{
+		Agents: []config.Agent{{Name: "hq"}},
+		Rigs:   []config.Rig{{Name: "repo", Path: rigDir}},
+	}
+	cityStore := beads.NewMemStoreFrom(0, []beads.Bead{
+		poolIdleWorkSessionBead("hq", "active", ""),
+	}, nil)
+	rigStore := beads.NewMemStoreFrom(0, []beads.Bead{
+		poolIdleWorkRoutedBead("hq", ""),
+	}, nil)
+	stores := map[string]beads.Store{cityDir: cityStore, rigDir: rigStore}
 
-	result := newPoolIdleRoutedWorkCheck(cfg, cityDir, func(string) (beads.Store, error) {
-		return store, nil
+	result := newPoolIdleRoutedWorkCheck(cfg, cityDir, func(path string) (beads.Store, error) {
+		return stores[path], nil
 	}).Run(&doctor.CheckContext{})
 
-	if result.Status != doctor.StatusWarning || !strings.Contains(strings.Join(result.Details, "\n"), "gascity/reviewer") {
-		t.Fatalf("result = %#v, want the reviewer finding", result)
+	if result.Status != doctor.StatusWarning {
+		t.Fatalf("status = %v, want warning: %#v", result.Status, result)
 	}
-	if store.sessionLists != 1 {
-		t.Fatalf("session ledger reads = %d, want 1 for 3 templates in one scope", store.sessionLists)
+	details := strings.Join(result.Details, "\n")
+	for _, want := range []string{"rig repo pool hq", "GA-1"} {
+		if !strings.Contains(details, want) {
+			t.Fatalf("details missing %q:\n%s", want, details)
+		}
+	}
+}
+
+// TestPoolIdleRoutedWorkCheckFindsHQBeadRoutedToRigPool: sling keeps an
+// HQ-prefixed bead in the city store even when it routes it to a rig pool, so
+// the city store is still asked about rig templates that have idle instances.
+func TestPoolIdleRoutedWorkCheckFindsHQBeadRoutedToRigPool(t *testing.T) {
+	cityDir := t.TempDir()
+	rigDir := t.TempDir()
+	cfg := &config.City{
+		Agents: []config.Agent{{Name: "builder", Dir: "repo"}},
+		Rigs:   []config.Rig{{Name: "repo", Path: rigDir}},
+	}
+	cityStore := beads.NewMemStoreFrom(0, []beads.Bead{
+		poolIdleWorkSessionBead("repo/builder", "active", ""),
+		poolIdleWorkRoutedBead("repo/builder", ""),
+	}, nil)
+	stores := map[string]beads.Store{cityDir: cityStore, rigDir: beads.NewMemStoreFrom(0, nil, nil)}
+
+	result := newPoolIdleRoutedWorkCheck(cfg, cityDir, func(path string) (beads.Store, error) {
+		return stores[path], nil
+	}).Run(&doctor.CheckContext{})
+
+	if result.Status != doctor.StatusWarning {
+		t.Fatalf("status = %v, want warning: %#v", result.Status, result)
+	}
+	if details := strings.Join(result.Details, "\n"); !strings.Contains(details, "city pool repo/builder") {
+		t.Fatalf("details missing city-scoped finding for the rig pool:\n%s", details)
+	}
+}
+
+// TestPoolIdleRoutedWorkCheckStopsWhenAbandoned: once the doctor runner
+// abandons the check at its timeout (CheckContext.Done closed), the check must
+// stop issuing bead-store calls.
+func TestPoolIdleRoutedWorkCheckStopsWhenAbandoned(t *testing.T) {
+	cityDir := t.TempDir()
+	cfg := &config.City{
+		Agents: []config.Agent{{Name: "builder", Dir: "gascity"}},
+	}
+	store := newPoolIdleRoutedWorkRecordingStore([]beads.Bead{
+		poolIdleWorkSessionBead("gascity/builder", "active", ""),
+		poolIdleWorkRoutedBead("gascity/builder", ""),
+	})
+	opened := 0
+	done := make(chan struct{})
+	close(done)
+
+	newPoolIdleRoutedWorkCheck(cfg, cityDir, func(_ string) (beads.Store, error) {
+		opened++
+		return store, nil
+	}).Run(&doctor.CheckContext{Done: done})
+
+	lists, routed := store.calls()
+	if opened != 0 || lists != 0 || len(routed) != 0 {
+		t.Fatalf("abandoned check kept issuing store calls: opened=%d sessionLists=%d routed=%v", opened, lists, routed)
 	}
 }
 
@@ -439,11 +585,12 @@ func TestPoolIdleRoutedWorkCheckReadsNothingWithoutPoolTemplates(t *testing.T) {
 		{Name: "capped", MaxActiveSessions: intPtr(0)},
 		{Name: "paused", Suspended: true},
 	}}
-	store := &poolIdleSessionListCountingStore{Store: beads.NewMemStore()}
+	store := newPoolIdleRoutedWorkRecordingStore(nil)
 	result := newPoolIdleRoutedWorkCheck(cfg, t.TempDir(), func(string) (beads.Store, error) {
 		return store, nil
 	}).Run(&doctor.CheckContext{})
-	if result.Status != doctor.StatusOK || store.sessionLists != 0 {
-		t.Fatalf("result = %#v, session ledger reads = %d; want OK with no reads", result, store.sessionLists)
+	lists, routed := store.calls()
+	if result.Status != doctor.StatusOK || lists != 0 || len(routed) != 0 {
+		t.Fatalf("result = %#v, sessionLists = %d, routed = %v; want OK with no reads", result, lists, routed)
 	}
 }

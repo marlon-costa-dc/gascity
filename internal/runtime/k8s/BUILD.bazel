@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "cutover.go",
         "exec.go",
+        "hostenv.go",
         "name.go",
         "pod.go",
         "provider.go",
@@ -15,6 +16,7 @@ go_library(
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/citylayout",
+        "//internal/config",
         "//internal/pathutil",
         "//internal/runtime",
         "//internal/shellquote",
@@ -37,7 +39,11 @@ go_test(
         "beads_script_test.go",
         "controller_script_test.go",
         "exec_provider_test.go",
+        "hostenv_credentials_test.go",
+        "hostenv_test.go",
         "name_test.go",
+        "pod_bootstrap_test.go",
+        "pod_prompt_test.go",
         "pod_test.go",
         "provider_stale_probe_test.go",
         "provider_test.go",
@@ -52,15 +58,16 @@ go_test(
         exclude = ["BUILD.bazel"],
     ) + [
         "//:go.mod",
-        "//:repo_source_tree",
         "//contrib:all_files",
     ],
     embed = [":k8s"],
     deps = [
         "//internal/bazeltest",
         "//internal/runtime",
+        "//internal/runtime/runtimetest",
         "//internal/shellquote",
         "//internal/testenv",
+        "//internal/testutil",
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/api/errors",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
@@ -77,6 +84,25 @@ filegroup(
         ["**"],
         allow_empty = True,
         exclude = ["BUILD.bazel"],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "bazel_go_srcs",
+    srcs = glob(
+        ["**/*.go"],
+        allow_empty = True,
+        exclude = ["**/*_test.go"],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "bazel_go_test_srcs",
+    srcs = glob(
+        ["**/*_test.go"],
+        allow_empty = True,
     ),
     visibility = ["//visibility:public"],
 )
