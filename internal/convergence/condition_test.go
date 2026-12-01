@@ -2,6 +2,7 @@ package convergence
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,15 @@ import (
 	"github.com/gastownhall/gascity/internal/gchome"
 	"github.com/gastownhall/gascity/internal/testutil"
 )
+
+func requireConditionEnviron(t *testing.T, env ConditionEnv) []string {
+	t.Helper()
+	vars, err := env.Environ()
+	if err != nil {
+		t.Fatalf("Environ(): %v", err)
+	}
+	return vars
+}
 
 func TestConditionEnvEnviron(t *testing.T) {
 	t.Setenv("GC_HOME", "/operator/gc-home")
@@ -32,7 +42,7 @@ func TestConditionEnvEnviron(t *testing.T) {
 		AgentModel:           "claude-3",
 	}
 
-	vars := env.Environ()
+	vars := requireConditionEnviron(t, env)
 	lookup := make(map[string]string)
 	for _, v := range vars {
 		parts := strings.SplitN(v, "=", 2)
@@ -83,10 +93,116 @@ func TestConditionEnvEnviron(t *testing.T) {
 	}
 }
 
+func TestConditionEnvEnvironAbsolutizesRelativeGCHome(t *testing.T) {
+	controllerDir := t.TempDir()
+	t.Chdir(controllerDir)
+	t.Setenv("GC_HOME", filepath.Join("relative", "gc-home"))
+
+	env := ConditionEnv{CityPath: t.TempDir()}
+	vars := requireConditionEnviron(t, env)
+	lookup := make(map[string]string)
+	for _, v := range vars {
+		parts := strings.SplitN(v, "=", 2)
+		if len(parts) == 2 {
+			lookup[parts[0]] = parts[1]
+		}
+	}
+
+	want := filepath.Join(controllerDir, "relative", "gc-home")
+	testutil.AssertSamePath(t, lookup["GC_HOME"], want)
+}
+
+func TestConditionEnvEnvironFromRemovedCWD(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cannot remove the process working directory on Windows")
+	}
+	controllerDir := t.TempDir()
+	t.Chdir(controllerDir)
+	t.Setenv("GC_HOME", filepath.Join("relative", "gc-home"))
+	cityDir := t.TempDir()
+	marker := filepath.Join(cityDir, "script-ran")
+	script := filepath.Join(cityDir, "print-home.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf ran > script-ran\nprintf '%s\\n' \"$GC_HOME\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(controllerDir); err != nil {
+		t.Fatalf("remove controller directory: %v", err)
+	}
+
+	cwd, cwdErr := os.Getwd()
+	result := RunCondition(context.Background(), script, ConditionEnv{CityPath: cityDir, WorkDir: cityDir}, time.Second, 0)
+	if cwdErr != nil {
+		if !errors.Is(cwdErr, os.ErrNotExist) {
+			t.Fatalf("Getwd(): %v, want a removed working directory", cwdErr)
+		}
+		if result.Outcome != GateError {
+			t.Fatalf("RunCondition() outcome = %q, want %q", result.Outcome, GateError)
+		}
+		if !strings.Contains(result.Stderr, "resolve GC_HOME") {
+			t.Fatalf("RunCondition() stderr = %q, want GC_HOME resolution context", result.Stderr)
+		}
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("gate script ran before GC_HOME resolution failed: stat marker: %v", err)
+		}
+		return
+	}
+	if !filepath.IsAbs(cwd) {
+		t.Fatalf("Getwd() = %q, want an absolute path", cwd)
+	}
+	if result.Outcome != GatePass {
+		t.Fatalf("RunCondition() outcome = %q, want %q (stderr %q)", result.Outcome, GatePass, result.Stderr)
+	}
+	want := filepath.Join(cwd, "relative", "gc-home")
+	if got := strings.TrimSuffix(result.Stdout, "\n"); got != want {
+		t.Fatalf("gate GC_HOME = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("gate script did not run with a resolved GC_HOME: %v", err)
+	}
+}
+
+// TestRunConditionRelativeGCHomeStableAcrossWorkDir runs a real gate child
+// whose working directory differs from the controller's, the shape of
+// gastownhall/gascity#4859: a relative GC_HOME must reach the child already
+// resolved against the controller cwd, and so must every PATH entry.
+func TestRunConditionRelativeGCHomeStableAcrossWorkDir(t *testing.T) {
+	controllerDir := t.TempDir()
+	t.Chdir(controllerDir)
+	t.Setenv("GC_HOME", filepath.Join("relative", "gc-home"))
+
+	cityDir := t.TempDir()
+	workDir := filepath.Join(cityDir, "work")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(cityDir, "print-env.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$GC_HOME\"\nprintf '%s\\n' \"$PATH\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	result := RunCondition(context.Background(), script, ConditionEnv{CityPath: cityDir, WorkDir: workDir}, 5*time.Second, 0)
+	if result.Outcome != GatePass {
+		t.Fatalf("Outcome = %q, want %q (stderr %q)", result.Outcome, GatePass, result.Stderr)
+	}
+	lines := strings.Split(strings.TrimRight(result.Stdout, "\n"), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("Stdout = %q, want GC_HOME and PATH lines", result.Stdout)
+	}
+	testutil.AssertSamePath(t, lines[0], filepath.Join(controllerDir, "relative", "gc-home"))
+	for _, entry := range strings.Split(lines[1], ":") {
+		if !filepath.IsAbs(entry) {
+			t.Errorf("PATH entry %q is relative; PATH = %q", entry, lines[1])
+		}
+	}
+}
+
 func TestConditionGCHomeFallbackIsNotSharedTempDir(t *testing.T) {
 	t.Setenv("GC_HOME", "")
 
-	got := conditionGCHome()
+	got, err := conditionGCHome()
+	if err != nil {
+		t.Fatalf("conditionGCHome(): %v", err)
+	}
 	if got == filepath.Join(os.TempDir(), ".gc") {
 		t.Fatalf("conditionGCHome() = %q, must not be the shared world-writable temp home (gastownhall/gascity#3506)", got)
 	}
@@ -104,7 +220,7 @@ func TestConditionEnvEnvironOptionalEmpty(t *testing.T) {
 		// ArtifactDir, DocPath, AgentVerdict, AgentProvider, AgentModel all empty.
 	}
 
-	vars := env.Environ()
+	vars := requireConditionEnviron(t, env)
 	lookup := make(map[string]string)
 	for _, v := range vars {
 		parts := strings.SplitN(v, "=", 2)
@@ -142,7 +258,7 @@ func TestConditionEnvEnvironPreservesIntegrationRealBD(t *testing.T) {
 		ArtifactDir: "/tmp/art",
 	}
 
-	vars := env.Environ()
+	vars := requireConditionEnviron(t, env)
 	lookup := make(map[string]string)
 	for _, v := range vars {
 		parts := strings.SplitN(v, "=", 2)
@@ -164,7 +280,7 @@ func TestConditionEnvEnvironUsesStorePathForBeadsDir(t *testing.T) {
 		StorePath: "/rig",
 	}
 
-	vars := env.Environ()
+	vars := requireConditionEnviron(t, env)
 	lookup := make(map[string]string)
 	for _, v := range vars {
 		parts := strings.SplitN(v, "=", 2)
@@ -195,7 +311,7 @@ func TestConditionEnvEnvironPreservesDoltConnection(t *testing.T) {
 		CityPath:  "/city",
 	}
 
-	vars := env.Environ()
+	vars := requireConditionEnviron(t, env)
 	lookup := make(map[string]string)
 	for _, v := range vars {
 		parts := strings.SplitN(v, "=", 2)

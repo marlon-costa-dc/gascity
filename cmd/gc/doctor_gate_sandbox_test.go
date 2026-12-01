@@ -19,10 +19,19 @@ import (
 	"github.com/gastownhall/gascity/internal/doctor"
 )
 
+func mustGateSandboxEnv(t *testing.T, cityPath, controllerPATH string) []string {
+	t.Helper()
+	env, err := gateSandboxEnv(cityPath, controllerPATH)
+	if err != nil {
+		t.Fatalf("gateSandboxEnv(%q): %v", cityPath, err)
+	}
+	return env
+}
+
 func gateSandboxEnvLookup(t *testing.T, cityPath string) map[string]string {
 	t.Helper()
 	lookup := make(map[string]string)
-	for _, v := range gateSandboxEnv(cityPath, "") {
+	for _, v := range mustGateSandboxEnv(t, cityPath, "") {
 		if name, value, ok := strings.Cut(v, "="); ok {
 			lookup[name] = value
 		}
@@ -132,7 +141,7 @@ func TestGateSandboxEnvOverridesAmbientDoltAutoStart(t *testing.T) {
 	t.Setenv("BEADS_DOLT_AUTO_START", "1")
 
 	occurrences := 0
-	for _, entry := range gateSandboxEnv(t.TempDir(), "") {
+	for _, entry := range mustGateSandboxEnv(t, t.TempDir(), "") {
 		if strings.HasPrefix(entry, "BEADS_DOLT_AUTO_START=") {
 			occurrences++
 			if entry != "BEADS_DOLT_AUTO_START=0" {
@@ -430,7 +439,7 @@ func TestDoctorClipGateOutput(t *testing.T) {
 // the controller's read and the gate's, so a blind result must also name the
 // keys the gate env structurally cannot carry.
 func TestGateSandboxBlindDetailsNameTheControllerOnlyKeys(t *testing.T) {
-	env := gateSandboxEnv(t.TempDir(), "")
+	env := mustGateSandboxEnv(t, t.TempDir(), "")
 	details := gateSandboxBlindDetails(env)
 
 	joined := strings.Join(details, "\n")
@@ -535,7 +544,7 @@ func TestGateSandboxEnvLegacyCityWithCityTomlDoltKeepsConfiguredEndpoint(t *test
 
 // TestGateSandboxEnvIsSorted pins a stable env order for the probe.
 func TestGateSandboxEnvIsSorted(t *testing.T) {
-	env := gateSandboxEnv(t.TempDir(), "")
+	env := mustGateSandboxEnv(t, t.TempDir(), "")
 	if !slices.IsSorted(env) {
 		t.Errorf("gateSandboxEnv() = %v, want sorted entries", env)
 	}
@@ -547,7 +556,7 @@ func TestGateSandboxEnvBuildsPATHFromTheControllerPATH(t *testing.T) {
 		t.Fatal(err)
 	}
 	var gatePATH string
-	for _, entry := range gateSandboxEnv(t.TempDir(), dir) {
+	for _, entry := range mustGateSandboxEnv(t, t.TempDir(), dir) {
 		if value, ok := strings.CutPrefix(entry, "PATH="); ok {
 			gatePATH = value
 		}
