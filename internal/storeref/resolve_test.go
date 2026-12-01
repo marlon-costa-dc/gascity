@@ -813,3 +813,123 @@ func TestEveryIntentHasCorpusRows(t *testing.T) {
 		t.Fatalf("corpus covers %d intent types (%v), want the six census intents", len(names), names)
 	}
 }
+
+type literalIDStore struct {
+	*namedStore
+	rows map[string]beads.Bead
+	seen []string
+	err  error
+}
+
+func (s *literalIDStore) Get(id string) (beads.Bead, error) {
+	*s.gets++
+	s.seen = append(s.seen, id)
+	if s.err != nil {
+		return beads.Bead{}, s.err
+	}
+	b, ok := s.rows[id]
+	if !ok {
+		return beads.Bead{}, beads.ErrNotFound
+	}
+	return b, nil
+}
+
+func TestLiteralByIDPreservesSelectorIdentity(t *testing.T) {
+	for _, id := range []string{" ga-9 ", "\tgcg-9\n", " ", "ga-9"} {
+		for _, present := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%q/present=%t", id, present), func(t *testing.T) {
+				f := newT1()
+				s := &literalIDStore{namedStore: f.legStore(ClassRef(infraClasses)), rows: map[string]beads.Bead{}}
+				if normalized := strings.TrimSpace(id); normalized != "" && normalized != id {
+					s.rows[normalized] = beads.Bead{ID: normalized}
+				}
+				if present {
+					s.rows[id] = beads.Bead{ID: id}
+				}
+				f.topo.Bindings[0].Leg.Store = s
+				plan := mustPlan(t, ByID{ID: id, LiteralID: true}, f.topo)
+				if plan.ID != id || !plan.LiteralID {
+					t.Fatalf("plan changed literal identity: %#v", plan)
+				}
+				owner, ok, err := ResolveBindingOwner(plan, id)
+				if err != nil || ok != present || (ok && owner.Bead.ID != id) {
+					t.Fatalf("literal lookup: owner=%#v found=%t error=%v, want present=%t", owner, ok, err, present)
+				}
+				if len(s.seen) != 1 || s.seen[0] != id || *f.work.gets != 0 {
+					t.Fatalf("probed ids=%q work=%d, want only literal %q in the binding", s.seen, *f.work.gets, id)
+				}
+			})
+		}
+	}
+	if _, err := Plan(ByID{LiteralID: true}, newT1().topo); err == nil {
+		t.Fatal("an empty literal id was accepted")
+	}
+}
+
+func TestLiteralByIDKeepsLaterBindingAndPlanIdentity(t *testing.T) {
+	f := newT5()
+	const id = " ga-9 "
+	for i := range f.topo.Bindings {
+		ref := f.topo.Bindings[i].Leg.Ref
+		row := strings.TrimSpace(id)
+		if ref == ClassRef([]coordclass.Class{coordclass.ClassSessions}) {
+			row = id
+		}
+		f.topo.Bindings[i].Leg.Store = &literalIDStore{namedStore: f.legStore(ref), rows: map[string]beads.Bead{row: {ID: row}}}
+	}
+	plan := mustPlan(t, ByID{ID: id, LiteralID: true}, f.topo)
+	owner, ok, err := ResolveBindingOwner(plan, id)
+	if err != nil || !ok || owner.Ref != ClassRef([]coordclass.Class{coordclass.ClassSessions}) || owner.Bead.ID != id {
+		t.Fatalf("literal row in later binding: owner=%#v found=%t error=%v", owner, ok, err)
+	}
+	if *f.work.gets != 0 {
+		t.Fatal("literal lookup read the caller's work axis")
+	}
+	before := f.totalGets()
+	if _, _, err := ResolveBindingOwner(plan, strings.TrimSpace(id)); err == nil || f.totalGets() != before {
+		t.Fatalf("a differently spelled id reused a literal plan: error=%v probes=%d, want error before probing", err, f.totalGets()-before)
+	}
+}
+
+func TestLiteralByIDPreservesReadErrorsAndRejectsDifferentRows(t *testing.T) {
+	const id = " ga-9 "
+	fault := errors.New("binding unavailable")
+	for _, tc := range []struct {
+		name      string
+		row       string
+		err       error
+		wantError bool
+	}{
+		{name: "different row", row: "ga-9", wantError: true},
+		{name: "read fault", err: fault, wantError: true},
+		{name: "not found", err: beads.ErrNotFound},
+		{name: "collision absence contract", err: beads.ErrIDCollision},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newT1()
+			s := &literalIDStore{namedStore: f.legStore(ClassRef(infraClasses)), rows: map[string]beads.Bead{id: {ID: tc.row}}, err: tc.err}
+			f.topo.Bindings[0].Leg.Store = s
+			_, ok, err := ResolveBindingOwner(mustPlan(t, ByID{ID: id, LiteralID: true}, f.topo), id)
+			if ok || (err != nil) != tc.wantError || (tc.err == fault && !errors.Is(err, fault)) {
+				t.Fatalf("found=%t error=%v, want error=%t and original read fault", ok, err, tc.wantError)
+			}
+			if tc.row != "" && errors.Is(err, beads.ErrNotFound) {
+				t.Fatal("a different returned row was reported as literal absence")
+			}
+			if len(s.seen) != 1 || s.seen[0] != id || *f.work.gets != 0 {
+				t.Fatalf("lookup changed identity or read work: ids=%q work=%d", s.seen, *f.work.gets)
+			}
+		})
+	}
+}
+
+func TestDefaultByIDStillNormalizesCommandIDs(t *testing.T) {
+	f := newT1()
+	s := &literalIDStore{namedStore: f.legStore(ClassRef(infraClasses)), rows: map[string]beads.Bead{"ga-9": {ID: "ga-9"}}}
+	f.topo.Bindings[0].Leg.Store = s
+	plan := mustPlan(t, ByID{ID: " ga-9 "}, f.topo)
+	owner, ok, err := ResolveBindingOwner(plan, "\tga-9\n")
+	if err != nil || !ok || owner.Bead.ID != "ga-9" || plan.ID != "ga-9" || plan.LiteralID || len(s.seen) != 1 || s.seen[0] != "ga-9" {
+		t.Fatalf("default normalization changed: owner=%#v found=%t error=%v plan=%#v reads=%q", owner, ok, err, plan, s.seen)
+	}
+}
