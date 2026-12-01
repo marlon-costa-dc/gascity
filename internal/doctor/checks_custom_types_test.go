@@ -50,7 +50,7 @@ func TestCustomTypesCheck_MissingTypes(t *testing.T) {
 	// this check StatusOK, defeating the assertion below. Pin a test-owned
 	// HOME so that fallback file doesn't exist. See ga-zxpfic and
 	// TestCustomTypesCheck_TableDriftUsesTestOwnedDoltContext.
-	testOwnedHome(t)
+	pinEmbeddedBDHome(t)
 
 	dir := guardedWorkspaceDir(t)
 	beadsDir := filepath.Join(dir, ".beads")
@@ -99,6 +99,30 @@ func customTypesTestEnv(base []string, host, port string) []string {
 		out = append(out, key+"="+value)
 	}
 	return out
+}
+
+// customTypesDoltReadyTimeoutSeconds is how long `bd init --server` may wait
+// for the Dolt server it auto-starts to accept connections. bd's own default
+// is 10 s, and on a loaded gate host Dolt's start has run past it: the server
+// was spawned but not yet listening when bd gave up (ga-8mj4m71b). bd returns
+// the moment the server greets, so this budget costs a healthy run nothing; it
+// only sets how long a server that never comes up takes to fail the test. It
+// feeds the fixture's setup, not the check under test.
+const customTypesDoltReadyTimeoutSeconds = 120
+
+// customTypesServerInitEnv returns base with BEADS_DOLT_READY_TIMEOUT set to
+// customTypesDoltReadyTimeoutSeconds, replacing any inherited value. bd reads
+// the variable as a whole number of seconds; anything else (a Go duration such
+// as "120s") makes it warn and fall back to its 10 s default.
+func customTypesServerInitEnv(base []string) []string {
+	const key = "BEADS_DOLT_READY_TIMEOUT"
+	out := make([]string, 0, len(base)+1)
+	for _, entry := range base {
+		if name, _, _ := strings.Cut(entry, "="); name != key {
+			out = append(out, entry)
+		}
+	}
+	return append(out, key+"="+strconv.Itoa(customTypesDoltReadyTimeoutSeconds))
 }
 
 func customTypesTestServerPort(t testing.TB, initOutput string) string {
@@ -319,7 +343,7 @@ func TestCustomTypesCheck_TableDrift(t *testing.T) {
 	// to the shared server regardless of the vars above. Pin a test-owned
 	// HOME so that fallback file doesn't exist. See ga-zxpfic and
 	// TestCustomTypesCheck_TableDriftUsesTestOwnedDoltContext.
-	testOwnedHome(t)
+	pinEmbeddedBDHome(t)
 
 	dir := guardedWorkspaceDir(t)
 
@@ -391,7 +415,7 @@ func TestCustomTypesCheck_TableDrift(t *testing.T) {
 // dolt.shared-server: true set there (as fleet agent HOMEs do), scrubbing
 // BEADS_DOLT_SERVER_PORT and friends changes nothing: bd still discovers the
 // shared server via that config file, not an env var. Pinning a test-owned
-// HOME via testOwnedHome removes the fallback file entirely, which is the only
+// HOME via t.TempDir() removes the fallback file entirely, which is the only
 // complete fix — this test asserts that isolation actually holds, not just
 // that the drift check's Run/Fix behavior happens to look right.
 func TestCustomTypesCheck_TableDriftUsesTestOwnedDoltContext(t *testing.T) {
@@ -411,7 +435,7 @@ func TestCustomTypesCheck_TableDriftUsesTestOwnedDoltContext(t *testing.T) {
 		t.Setenv(key, "")
 	}
 
-	home := testOwnedHome(t)
+	home := pinEmbeddedBDHome(t)
 
 	dir := guardedWorkspaceDir(t)
 
@@ -482,6 +506,9 @@ func TestCustomTypesCheck_ServerBackedStoreIgnoresAmbientEndpoint(t *testing.T) 
 	} {
 		unsetEnvForTest(t, key)
 	}
+	// Deliberately testOwnedHome, not pinEmbeddedBDHome: this workspace is
+	// server-bound, and in bd's test mode a server-bound bd dials the
+	// 127.0.0.1:1 sentinel instead of the fixture's server (ga-u5azpz).
 	testOwnedHome(t)
 	t.Setenv("BD_BACKUP_ENABLED", "false")
 	t.Setenv("BEADS_BACKUP_ENABLED", "false")
@@ -504,53 +531,70 @@ func TestCustomTypesCheck_ServerBackedStoreIgnoresAmbientEndpoint(t *testing.T) 
 		// Production reads this same command the same way; see
 		// customTypesFromBd in checks_custom_types.go.
 		out, err := cmd.Output()
-		// Output keeps stderr off the parsed value but on *exec.ExitError;
-		// the error carries it so every failure report shows bd's diagnostics.
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			err = errors.Join(err, errors.New("stderr:\n"+string(exitErr.Stderr)))
-		}
 		return string(out), err
 	}
 	mustRunBD := func(dir string, env []string, args ...string) string {
 		t.Helper()
 		out, err := runBD(dir, env, args...)
 		if err != nil {
-			t.Fatalf("bd %s: %v\nstdout:\n%s", strings.Join(args, " "), err, out)
+			// Output keeps stderr off the parsed value but does not discard
+			// it: it lands on *exec.ExitError, so the diagnostics stay
+			// available exactly where they are useful.
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				t.Fatalf("bd %s: %v\nstdout:\n%s\nstderr:\n%s",
+					strings.Join(args, " "), err, out, exitErr.Stderr)
+			}
+			t.Fatalf("bd %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
 		return out
 	}
-	// stopBDServerAtCleanup is registered before each bd init, so a server a
-	// failed init started is still stopped, and a store never initialized is
-	// never stopped.
-	stopBDServerAtCleanup := func(dir string) {
-		t.Cleanup(func() {
-			if out, err := runBD(dir, nil, "dolt", "stop"); err != nil {
-				t.Errorf("bd dolt stop in %s: %v\nstdout:\n%s", dir, err, out)
+	// initServerStore runs the `bd init --server` that makes bd auto-start this
+	// store's Dolt, under the load-tolerant readiness budget. When it fails,
+	// Dolt's own log is the only record of whether the server was still
+	// starting or had died, and it goes with the temp dir, so it is printed.
+	initServerStore := func(dir, prefix string) string {
+		t.Helper()
+		args := []string{"init", "--server", "--non-interactive", "-p", prefix, "--skip-hooks", "--skip-agents"}
+		out, err := runBD(dir, customTypesServerInitEnv(os.Environ()), args...)
+		if err != nil {
+			var stderr []byte
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				stderr = exitErr.Stderr
 			}
-		})
+			doltLog, readErr := os.ReadFile(filepath.Join(dir, ".beads", "dolt-server.log"))
+			if readErr != nil {
+				doltLog = []byte("(unreadable: " + readErr.Error() + ")")
+			}
+			t.Fatalf("bd %s: %v\nstdout:\n%s\nstderr:\n%s\n.beads/dolt-server.log:\n%s",
+				strings.Join(args, " "), err, out, stderr, doltLog)
+		}
+		return out
 	}
 
 	targetDir := guardedWorkspaceDir(t)
 	decoyDir := guardedWorkspaceDir(t)
-	targetConfig := filepath.Join(targetDir, ".beads", "config.yaml")
-	stopBDServerAtCleanup(targetDir)
-	targetInit := mustRunBD(targetDir, nil,
-		"init", "--server", "--non-interactive",
-		"-p", "target", "--skip-hooks", "--skip-agents")
-	bdTargetConfig, err := os.ReadFile(targetConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// bd refuses to stop the server of a store recorded as city-owned, so the
-	// target gets back the config bd wrote before its stop runs (gct-7qssa).
+	var targetPort, decoyPort string
 	t.Cleanup(func() {
-		if err := os.WriteFile(targetConfig, bdTargetConfig, 0o600); err != nil {
-			t.Errorf("restoring the bd-owned target config: %v", err)
+		for _, store := range []struct {
+			dir  string
+			port string
+		}{
+			{targetDir, targetPort},
+			{decoyDir, decoyPort},
+		} {
+			env := os.Environ()
+			if store.port != "" {
+				env = customTypesTestEnv(env, "127.0.0.1", store.port)
+			}
+			_, _ = runBD(store.dir, env, "dolt", "stop")
 		}
 	})
-	targetPort := customTypesTestServerPort(t, targetInit)
-	if _, err := contract.EnsureCanonicalConfig(fsys.OSFS{}, targetConfig, contract.ConfigState{
+
+	targetInit := initServerStore(targetDir, "target")
+	targetPort = customTypesTestServerPort(t, targetInit)
+	if _, err := contract.EnsureCanonicalConfig(fsys.OSFS{}, filepath.Join(targetDir, ".beads", "config.yaml"), contract.ConfigState{
 		IssuePrefix:    "target",
 		EndpointOrigin: contract.EndpointOriginCityCanonical,
 		EndpointStatus: contract.EndpointStatusVerified,
@@ -562,11 +606,8 @@ func TestCustomTypesCheck_ServerBackedStoreIgnoresAmbientEndpoint(t *testing.T) 
 	targetEnv := customTypesTestEnv(os.Environ(), "127.0.0.1", targetPort)
 	mustRunBD(targetDir, targetEnv, "config", "set", "types.custom", "user-defined")
 
-	stopBDServerAtCleanup(decoyDir)
-	decoyInit := mustRunBD(decoyDir, nil,
-		"init", "--server", "--non-interactive",
-		"-p", "decoy", "--skip-hooks", "--skip-agents")
-	decoyPort := customTypesTestServerPort(t, decoyInit)
+	decoyInit := initServerStore(decoyDir, "decoy")
+	decoyPort = customTypesTestServerPort(t, decoyInit)
 	decoyEnv := customTypesTestEnv(os.Environ(), "127.0.0.1", decoyPort)
 	mustRunBD(decoyDir, decoyEnv, "config", "set", "types.custom", "decoy-only")
 
@@ -611,6 +652,40 @@ func TestCustomTypesCheck_ServerBackedStoreIgnoresAmbientEndpoint(t *testing.T) 
 	}
 	if !slices.Equal(decoyTypes, []string{"decoy-only"}) {
 		t.Fatalf("ambient decoy types = %v, want unchanged [decoy-only]", decoyTypes)
+	}
+}
+
+// TestCustomTypesServerInitEnvSetsLoadTolerantReadyTimeout pins the readiness
+// budget the server-backed fixture hands bd (ga-8mj4m71b): exactly one
+// BEADS_DOLT_READY_TIMEOUT, in the whole-seconds form bd parses, replacing an
+// inherited value, well above bd's 10 s default, with every other entry kept.
+func TestCustomTypesServerInitEnvSetsLoadTolerantReadyTimeout(t *testing.T) {
+	base := []string{"PATH=/usr/bin", "BEADS_DOLT_READY_TIMEOUT=1", "HOME=/home/test"}
+	env := customTypesServerInitEnv(base)
+
+	var values []string
+	for _, entry := range env {
+		if name, value, _ := strings.Cut(entry, "="); name == "BEADS_DOLT_READY_TIMEOUT" {
+			values = append(values, value)
+		}
+	}
+	if len(values) != 1 {
+		t.Fatalf("BEADS_DOLT_READY_TIMEOUT entries = %q, want exactly one", values)
+	}
+	secs, err := strconv.Atoi(values[0])
+	if err != nil {
+		t.Fatalf("BEADS_DOLT_READY_TIMEOUT=%q is not whole seconds, so bd would ignore it and use 10 s: %v", values[0], err)
+	}
+	if secs < 60 {
+		t.Fatalf("BEADS_DOLT_READY_TIMEOUT=%d s, want at least 60 s: bd's 10 s default is what a loaded host missed", secs)
+	}
+	for _, keep := range []string{"PATH=/usr/bin", "HOME=/home/test"} {
+		if !slices.Contains(env, keep) {
+			t.Errorf("env lost %q: %q", keep, env)
+		}
+	}
+	if !slices.Equal(base, []string{"PATH=/usr/bin", "BEADS_DOLT_READY_TIMEOUT=1", "HOME=/home/test"}) {
+		t.Errorf("customTypesServerInitEnv modified its input: %q", base)
 	}
 }
 

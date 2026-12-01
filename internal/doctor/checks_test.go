@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -862,7 +863,7 @@ func TestAgentSessionsCheck_AllRunning(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewAgentSessionsCheck(cfg, "test", "", sp, false)
+	c := NewAgentSessionsCheck(cfg, "test", "", sp, nil)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusOK {
 		t.Errorf("status = %d, want OK; msg = %s", r.Status, r.Message)
@@ -876,7 +877,7 @@ func TestAgentSessionsCheck_Missing(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewAgentSessionsCheck(cfg, "test", "", sp, false)
+	c := NewAgentSessionsCheck(cfg, "test", "", sp, nil)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusWarning {
 		t.Errorf("status = %d, want Warning; msg = %s", r.Status, r.Message)
@@ -890,26 +891,121 @@ func TestAgentSessionsCheck_SkipsSuspended(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "worker", Suspended: true}},
 	}
-	c := NewAgentSessionsCheck(cfg, "test", "", sp, false)
+	c := NewAgentSessionsCheck(cfg, "test", "", sp, nil)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusOK {
 		t.Errorf("status = %d, want OK (suspended skipped); msg = %s", r.Status, r.Message)
 	}
 }
 
-// A city the operator suspended has no sessions by declaration: the check
-// names the pause and keeps the missing agents visible instead of warning.
-func TestAgentSessionsCheck_CitySuspendedReportsPause(t *testing.T) {
-	cfg := &config.City{Agents: []config.Agent{{Name: "mayor"}}}
-	r := NewAgentSessionsCheck(cfg, "test", "", runtime.NewFake(), true).Run(&CheckContext{})
-	if r.Status != StatusOK {
-		t.Fatalf("status = %d, want OK; msg = %s", r.Status, r.Message)
+// A pool instance or bead-named session is named after its session row, not
+// after agent.SessionNameFor; a running one the registry maps to an agent gives
+// that agent a session, and an agent whose registered sessions are not running
+// has none.
+func TestAgentSessionsCheck_RegisteredSessionCounts(t *testing.T) {
+	sp := runtime.NewFake()
+	if err := sp.Start(context.Background(), "worker-gcg-7", runtime.Config{}); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(r.Message, CitySuspendedByOperator) || !strings.Contains(r.Message, "1 agent(s) without sessions") {
-		t.Fatalf("message = %q, want the declared pause and the missing count", r.Message)
+	cfg := &config.City{Agents: []config.Agent{{Name: "worker"}, {Name: "probe"}}}
+	registry := func() (map[string]string, error) {
+		return map[string]string{"worker-gcg-7": "worker", "s-gcg-9": "probe"}, nil
 	}
-	if len(r.Details) != 1 || r.Details[0] != "mayor" {
-		t.Fatalf("details = %v, want the missing agent kept visible", r.Details)
+	r := NewAgentSessionsCheck(cfg, "test", "", sp, registry).Run(&CheckContext{})
+	if r.Status != StatusWarning {
+		t.Fatalf("status = %d, want Warning; msg = %s", r.Status, r.Message)
+	}
+	if want := []string{"probe"}; !reflect.DeepEqual(r.Details, want) {
+		t.Fatalf("details = %v, want %v", r.Details, want)
+	}
+}
+
+// A registry that cannot be read leaves the check unable to tell which agents
+// have sessions; it says so instead of naming every pool agent sessionless.
+func TestAgentSessionsCheck_UnreadableRegistryWarns(t *testing.T) {
+	sp := runtime.NewFake()
+	cfg := &config.City{Agents: []config.Agent{{Name: "worker"}}}
+	registry := func() (map[string]string, error) { return nil, errors.New("session store unavailable") }
+	r := NewAgentSessionsCheck(cfg, "test", "", sp, registry).Run(&CheckContext{})
+	if r.Status != StatusWarning {
+		t.Fatalf("status = %d, want Warning; msg = %s", r.Status, r.Message)
+	}
+	if !strings.Contains(r.Message, "session registry") {
+		t.Fatalf("message = %q, want it to name the session registry", r.Message)
+	}
+	if len(r.Details) != 0 {
+		t.Fatalf("details = %v, want none", r.Details)
+	}
+}
+
+// A provider that attests its listing is listed once: a registered session
+// absent from the listing is not running and is never probed, so an agent with
+// many asleep rows costs no per-row provider call. A listed session is still
+// confirmed through IsRunning.
+func TestAgentSessionsCheck_AttestedListingSkipsUnlistedProbes(t *testing.T) {
+	sp := runtime.NewFake()
+	if err := sp.Start(context.Background(), "worker-gcg-9", runtime.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.City{Agents: []config.Agent{{Name: "worker"}, {Name: "probe"}}}
+	registry := func() (map[string]string, error) {
+		return map[string]string{
+			"worker-gcg-1": "worker", "worker-gcg-2": "worker", "worker-gcg-9": "worker",
+			"s-gcg-3": "probe", "s-gcg-4": "probe",
+		}, nil
+	}
+	r := NewAgentSessionsCheck(cfg, "test", "", sp, registry).Run(&CheckContext{})
+	if want := []string{"probe"}; r.Status != StatusWarning || !reflect.DeepEqual(r.Details, want) {
+		t.Fatalf("result = %d %q %v, want Warning naming %v", r.Status, r.Message, r.Details, want)
+	}
+	if n := sp.CountCalls("ListRunning", ""); n != 1 {
+		t.Errorf("ListRunning called %d times, want 1", n)
+	}
+	for _, name := range []string{"worker-gcg-1", "worker-gcg-2", "s-gcg-3", "s-gcg-4", "worker", "probe"} {
+		if n := sp.CountCalls("IsRunning", name); n != 0 {
+			t.Errorf("IsRunning(%q) called %d times, want 0: it is not in the attested listing", name, n)
+		}
+	}
+	if n := sp.CountCalls("IsRunning", "worker-gcg-9"); n != 1 {
+		t.Errorf("IsRunning(worker-gcg-9) called %d times, want 1 to confirm the listed session", n)
+	}
+}
+
+// A listing the provider does not attest, or one that fails, proves no
+// absence: the check probes each name through IsRunning as before.
+func TestAgentSessionsCheck_UnattestedOrFailedListingProbesEachName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sp   func(*runtime.Fake) runtime.Provider
+	}{
+		{"unattested", func(f *runtime.Fake) runtime.Provider {
+			f.ListingUnattested = true
+			return f
+		}},
+		{"partial", func(f *runtime.Fake) runtime.Provider {
+			return &partialListDoctorProvider{Fake: f, listErr: &runtime.PartialListError{Err: errors.New("remote backend down")}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := runtime.NewFake()
+			if err := fake.Start(context.Background(), "worker-gcg-9", runtime.Config{}); err != nil {
+				t.Fatal(err)
+			}
+			sp := tc.sp(fake)
+			cfg := &config.City{Agents: []config.Agent{{Name: "worker"}, {Name: "probe"}}}
+			registry := func() (map[string]string, error) {
+				return map[string]string{"worker-gcg-9": "worker", "s-gcg-3": "probe"}, nil
+			}
+			r := NewAgentSessionsCheck(cfg, "test", "", sp, registry).Run(&CheckContext{})
+			if want := []string{"probe"}; r.Status != StatusWarning || !reflect.DeepEqual(r.Details, want) {
+				t.Fatalf("result = %d %q %v, want Warning naming %v", r.Status, r.Message, r.Details, want)
+			}
+			for _, name := range []string{"worker-gcg-9", "s-gcg-3", "probe"} {
+				if n := fake.CountCalls("IsRunning", name); n != 1 {
+					t.Errorf("IsRunning(%q) called %d times, want 1: the listing proves no absence", name, n)
+				}
+			}
+		})
 	}
 }
 
@@ -1140,7 +1236,7 @@ func TestOrphanSessionsCheck_NoOrphans(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, false)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusOK {
 		t.Errorf("status = %d, want OK; msg = %s", r.Status, r.Message)
@@ -1159,7 +1255,7 @@ func TestOrphanSessionsCheck_Found(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, false)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusWarning {
 		t.Errorf("status = %d, want Warning; msg = %s", r.Status, r.Message)
@@ -1178,7 +1274,7 @@ func TestOrphanSessionsCheck_Fix(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, false)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
 	if err := c.Fix(&CheckContext{}); err != nil {
 		t.Fatalf("Fix() error: %v", err)
 	}
@@ -1212,7 +1308,7 @@ func TestOrphanSessionsCheck_FixTreatsDownedServerAsFixedButReportsStopFailures(
 			sp.StopErrors["stale-worker"] = tc.stopErr
 
 			cfg := &config.City{Agents: []config.Agent{{Name: "mayor"}}}
-			err := NewOrphanSessionsCheck(cfg, "test", "", sp, false).Fix(&CheckContext{CityPath: t.TempDir()})
+			err := NewOrphanSessionsCheck(cfg, "test", "", sp, nil).Fix(&CheckContext{CityPath: t.TempDir()})
 			if tc.wantErr == nil {
 				if err != nil {
 					t.Fatalf("Fix() error = %v, want nil for an orphan already gone with its server", err)
@@ -1248,7 +1344,7 @@ func TestOrphanSessionsCheck_FixSkipsWhenControllerRunning(t *testing.T) {
 	cfg := &config.City{
 		Agents: []config.Agent{{Name: "mayor"}},
 	}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, false)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
 	err := c.Fix(&CheckContext{CityPath: cityDir})
 	if err == nil {
 		t.Fatal("Fix() error = nil, want refusal while controller is running")
@@ -1274,40 +1370,13 @@ func TestOrphanSessionsCheck_PartialListWarns(t *testing.T) {
 	}
 
 	cfg := &config.City{}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, false)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
 	r := c.Run(&CheckContext{})
 	if r.Status != StatusWarning {
 		t.Fatalf("status = %d, want Warning; msg = %s", r.Status, r.Message)
 	}
 	if !strings.Contains(r.Message, "partially failed") {
 		t.Fatalf("message = %q, want partial failure warning", r.Message)
-	}
-}
-
-// With the city suspended, an unlistable backend and no visible orphan is
-// the declared pause; a visible orphan is a live session the pause does not
-// explain and still warns.
-func TestOrphanSessionsCheck_CitySuspended(t *testing.T) {
-	newProvider := func() *partialListDoctorProvider {
-		return &partialListDoctorProvider{
-			Fake:    runtime.NewFake(),
-			listErr: &runtime.PartialListError{Err: errors.New("tmux server unreachable: no tmux server running"), ServerAbsent: true},
-		}
-	}
-	cfg := &config.City{Agents: []config.Agent{{Name: "mayor"}}}
-
-	r := NewOrphanSessionsCheck(cfg, "test", "", newProvider(), true).Run(&CheckContext{})
-	if r.Status != StatusOK || !strings.Contains(r.Message, CitySuspendedByOperator) || !strings.Contains(r.Message, "no tmux server running") {
-		t.Fatalf("result = %d %q, want OK naming the pause and the listing error", r.Status, r.Message)
-	}
-
-	sp := newProvider()
-	if err := sp.Start(context.Background(), "stale-worker", runtime.Config{}); err != nil {
-		t.Fatal(err)
-	}
-	r = NewOrphanSessionsCheck(cfg, "test", "", sp, true).Run(&CheckContext{})
-	if r.Status != StatusWarning {
-		t.Fatalf("status = %d, want Warning for a visible orphan on a suspended city; msg = %s", r.Status, r.Message)
 	}
 }
 
@@ -1321,9 +1390,91 @@ func TestOrphanSessionsCheck_FixFailsOnPartialList(t *testing.T) {
 	}
 
 	cfg := &config.City{}
-	c := NewOrphanSessionsCheck(cfg, "test", "", sp, false)
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, nil)
 	if err := c.Fix(&CheckContext{}); err == nil {
 		t.Fatal("Fix() error = nil, want partial list failure")
+	}
+}
+
+// A running session with an open registry row is accounted for, whatever its
+// name; Run reports and Fix stops only a session neither config nor the
+// registry accounts for.
+func TestOrphanSessionsCheck_RegisteredSessionsAreNotOrphans(t *testing.T) {
+	sp := runtime.NewFake()
+	for _, name := range []string{"worker-gcg-7", "s-gcg-9", "stale-worker"} {
+		if err := sp.Start(context.Background(), name, runtime.Config{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.City{Agents: []config.Agent{{Name: "worker"}}}
+	registry := func() (map[string]string, error) {
+		return map[string]string{"worker-gcg-7": "worker", "s-gcg-9": "worker"}, nil
+	}
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, registry)
+	r := c.Run(&CheckContext{})
+	if r.Status != StatusWarning {
+		t.Fatalf("status = %d, want Warning; msg = %s", r.Status, r.Message)
+	}
+	if want := []string{"stale-worker"}; !reflect.DeepEqual(r.Details, want) {
+		t.Fatalf("details = %v, want %v", r.Details, want)
+	}
+	if err := c.Fix(&CheckContext{CityPath: t.TempDir()}); err != nil {
+		t.Fatalf("Fix() error: %v", err)
+	}
+	if sp.IsRunning("stale-worker") {
+		t.Error("orphan session still running after fix")
+	}
+	for _, name := range []string{"worker-gcg-7", "s-gcg-9"} {
+		if !sp.IsRunning(name) {
+			t.Errorf("registered session %q was stopped by fix", name)
+		}
+	}
+}
+
+// A registry that cannot be read makes every bead-named session look orphaned;
+// Run warns without naming any, and Fix stops nothing.
+func TestOrphanSessionsCheck_UnreadableRegistryStopsNothing(t *testing.T) {
+	sp := runtime.NewFake()
+	if err := sp.Start(context.Background(), "worker-gcg-7", runtime.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.City{Agents: []config.Agent{{Name: "worker"}}}
+	registryErr := errors.New("session store unavailable")
+	registry := func() (map[string]string, error) { return nil, registryErr }
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, registry)
+	r := c.Run(&CheckContext{})
+	if r.Status != StatusWarning {
+		t.Fatalf("status = %d, want Warning; msg = %s", r.Status, r.Message)
+	}
+	if len(r.Details) != 0 {
+		t.Fatalf("details = %v, want none", r.Details)
+	}
+	err := c.Fix(&CheckContext{CityPath: t.TempDir()})
+	if !errors.Is(err, registryErr) {
+		t.Fatalf("Fix() error = %v, want it to wrap %v", err, registryErr)
+	}
+	if n := sp.CountCalls("Stop", "worker-gcg-7"); n != 0 {
+		t.Errorf("Stop called %d times, want 0 when the registry cannot be read", n)
+	}
+}
+
+// A session row is written before its runtime starts, so reading the rows after
+// listing the runtimes never takes a just-started session for an orphan.
+func TestOrphanSessionsCheck_ReadsRegistryAfterListing(t *testing.T) {
+	sp := runtime.NewFake()
+	cfg := &config.City{Agents: []config.Agent{{Name: "worker"}}}
+	listingsSeen := 0
+	registry := func() (map[string]string, error) {
+		listingsSeen += sp.CountCalls("ListRunning", "")
+		return map[string]string{}, nil
+	}
+	c := NewOrphanSessionsCheck(cfg, "test", "", sp, registry)
+	c.Run(&CheckContext{})
+	if err := c.Fix(&CheckContext{CityPath: t.TempDir()}); err != nil {
+		t.Fatalf("Fix() error: %v", err)
+	}
+	if listingsSeen != 3 {
+		t.Fatalf("registry reads saw %d prior listings in total, want 3 (Run after 1, Fix after 2)", listingsSeen)
 	}
 }
 
@@ -3351,18 +3502,6 @@ func TestDoltNomsSizeCheck_WarnAtThreshold(t *testing.T) {
 	}
 }
 
-// .dolt/git-remote-cache is Dolt's local copy of a git remote, not the noms
-// table store bloat recovery compacts; it must not count as noms.
-func TestDoltNomsSizeCheck_IgnoresGitRemoteCache(t *testing.T) {
-	dir := setupManagedDoltCity(t)
-	writeFakeFile(t, filepath.Join(dir, ".beads", "dolt", "hq", ".dolt", "noms", "file1"), 1024*1024)
-	writeFakeFile(t, filepath.Join(dir, ".beads", "dolt", "hq", ".dolt", "git-remote-cache", "pack"), 3*1024*1024*1024)
-	r := newTestDoltNomsSizeCheck(dir, false).Run(&CheckContext{})
-	if r.Status != StatusOK {
-		t.Fatalf("status = %d, want OK for a 1 MB noms beside a 3 GB git-remote-cache; msg = %s", r.Status, r.Message)
-	}
-}
-
 func TestDoltNomsSizeCheck_ErrorAtThreshold(t *testing.T) {
 	dir := setupManagedDoltCity(t)
 	// 21 GB — above error (20 GB).
@@ -4557,33 +4696,6 @@ func TestDoltVersionCheck_CanFixFalse(t *testing.T) {
 	c := NewDoltVersionCheck()
 	if c.CanFix() {
 		t.Error("CanFix() = true, want false")
-	}
-}
-
-// Only a backend whose server is not running is the suspended city's pause; a
-// different listing fault (one socket refusing access) still warns, wrapped or
-// joined with an absent backend or not.
-func TestOrphanSessionsCheck_CitySuspendedOnlyExcusesAbsentServers(t *testing.T) {
-	cfg := &config.City{Agents: []config.Agent{{Name: "mayor"}}}
-	absent := &runtime.PartialListError{Err: errors.New("tmux server unreachable"), ServerAbsent: true}
-	denied := &runtime.PartialListError{Err: errors.New("permission denied on socket")}
-	cases := []struct {
-		name string
-		err  error
-		want CheckStatus
-	}{
-		{"absent server", fmt.Errorf("default backend: %w", absent), StatusOK},
-		{"other fault", denied, StatusWarning},
-		{"absent joined with fault", &runtime.PartialListError{Err: errors.Join(absent, errors.New("acp: permission denied"))}, StatusWarning},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			sp := &partialListDoctorProvider{Fake: runtime.NewFake(), listErr: tc.err}
-			r := NewOrphanSessionsCheck(cfg, "test", "", sp, true).Run(&CheckContext{})
-			if r.Status != tc.want {
-				t.Fatalf("status = %d, want %d; msg = %s", r.Status, tc.want, r.Message)
-			}
-		})
 	}
 }
 

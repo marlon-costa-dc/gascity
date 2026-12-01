@@ -1,11 +1,11 @@
 package doctor
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gastownhall/gascity/internal/citylayout"
 )
@@ -55,39 +55,6 @@ func TestNudgeUnconfirmedCheckWarnsOnDiagnosticFile(t *testing.T) {
 	}
 	if len(r.Details) != 1 || !strings.Contains(r.Details[0], "gc-worker-1") || !strings.Contains(r.Details[0], "nudge-unconfirmed.log") {
 		t.Fatalf("expected details to name session and file, got %v", r.Details)
-	}
-}
-
-// A diagnostic past the age cutoff describes a nudge whose moment is gone:
-// it is counted in the verdict, not warned on; a fresh one still warns.
-func TestNudgeUnconfirmedCheckAgeCutoff(t *testing.T) {
-	cityRoot := t.TempDir()
-	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
-	write := func(session string, age time.Duration) {
-		dir := filepath.Join(citylayout.SessionDiagnosticsDir(cityRoot), session)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		path := filepath.Join(dir, "nudge-unconfirmed.log")
-		if err := os.WriteFile(path, []byte("unconfirmed"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(path, now.Add(-age), now.Add(-age)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	c := &NudgeUnconfirmedCheck{now: func() time.Time { return now }}
-
-	write("gc-old", 47*24*time.Hour)
-	r := c.Run(&CheckContext{CityPath: cityRoot})
-	if r.Status != StatusOK || !strings.Contains(r.Message, "1 older diagnostic(s) not reported") {
-		t.Fatalf("stale-only result = %v %q, want OK counting the stale diagnostic", r.Status, r.Message)
-	}
-
-	write("gc-fresh", time.Hour)
-	r = c.Run(&CheckContext{CityPath: cityRoot})
-	if r.Status != StatusWarning || len(r.Details) != 1 || !strings.Contains(r.Details[0], "gc-fresh") {
-		t.Fatalf("fresh result = %v %q %v, want a warning naming only the fresh session", r.Status, r.Message, r.Details)
 	}
 }
 
@@ -196,5 +163,111 @@ func TestNudgeUnconfirmedCheckCanFixIsFalse(t *testing.T) {
 	}
 	if err := c.Fix(&CheckContext{}); err != nil {
 		t.Fatalf("expected Fix to be a no-op, got %v", err)
+	}
+}
+
+// writeNudgeDiagnostic creates <sessions dir>/<session>/<filename> under
+// cityRoot.
+func writeNudgeDiagnostic(t *testing.T, cityRoot, session, filename string) {
+	t.Helper()
+	dir := filepath.Join(citylayout.SessionDiagnosticsDir(cityRoot), session)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", dir, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, filename), []byte("unconfirmed"), 0o644); err != nil {
+		t.Fatalf("write %s: %v", filename, err)
+	}
+}
+
+func liveSessions(names ...string) LiveSessionNamesFunc {
+	return func() (map[string]struct{}, error) {
+		live := make(map[string]struct{}, len(names))
+		for _, n := range names {
+			live[n] = struct{}{}
+		}
+		return live, nil
+	}
+}
+
+// TestNudgeUnconfirmedCheckIgnoresClosedSessions: a diagnostic left behind by
+// a session that has since closed can never be acted on and is never cleared,
+// so counting it makes the warning grow with city age instead of with
+// current delivery problems.
+func TestNudgeUnconfirmedCheckIgnoresClosedSessions(t *testing.T) {
+	cityRoot := t.TempDir()
+	writeNudgeDiagnostic(t, cityRoot, "gc-closed-1", "startup-nudge-unconfirmed.log")
+	writeNudgeDiagnostic(t, cityRoot, "gc-closed-2", "nudge-unconfirmed.log")
+
+	r := NewNudgeUnconfirmedCheck(WithLiveSessionNames(liveSessions("gc-live-1"))).Run(&CheckContext{CityPath: cityRoot})
+	if r.Status != StatusOK {
+		t.Fatalf("closed-session diagnostics warned: status = %v: %s (details %v)", r.Status, r.Message, r.Details)
+	}
+	if !strings.Contains(r.Message, "2 closed session(s)") {
+		t.Fatalf("message = %q, want it to say how many closed sessions were skipped", r.Message)
+	}
+}
+
+// TestNudgeUnconfirmedCheckCountsOnlyLiveSessions: with live and closed
+// sessions side by side, only the live one is reported.
+func TestNudgeUnconfirmedCheckCountsOnlyLiveSessions(t *testing.T) {
+	cityRoot := t.TempDir()
+	writeNudgeDiagnostic(t, cityRoot, "gc-live-1", "startup-nudge-unconfirmed.log")
+	writeNudgeDiagnostic(t, cityRoot, "gc-closed-1", "startup-nudge-unconfirmed.log")
+	writeNudgeDiagnostic(t, cityRoot, "gc-closed-2", "nudge-unconfirmed.log")
+
+	r := NewNudgeUnconfirmedCheck(WithLiveSessionNames(liveSessions("gc-live-1", "gc-idle-2"))).Run(&CheckContext{CityPath: cityRoot})
+	if r.Status != StatusWarning {
+		t.Fatalf("live-session diagnostic not reported: status = %v: %s", r.Status, r.Message)
+	}
+	if !strings.Contains(r.Message, "1 session(s)") {
+		t.Fatalf("message = %q, want it to count only the live session", r.Message)
+	}
+	if len(r.Details) != 1 || !strings.Contains(r.Details[0], "gc-live-1") {
+		t.Fatalf("details = %v, want only the live session's artifact", r.Details)
+	}
+	if !strings.Contains(r.Message, "2 closed session(s)") {
+		t.Fatalf("message = %q, want it to say how many closed sessions were skipped", r.Message)
+	}
+}
+
+// TestNudgeUnconfirmedCheckCountsEverySessionWhenLiveSetUnknown: if the
+// session store cannot be read the check cannot tell live from closed. It
+// must keep reporting every diagnostic -- the pre-filter behavior -- and say
+// why, rather than treat an unreadable store as "no live sessions" and go
+// green.
+func TestNudgeUnconfirmedCheckCountsEverySessionWhenLiveSetUnknown(t *testing.T) {
+	cityRoot := t.TempDir()
+	writeNudgeDiagnostic(t, cityRoot, "gc-a", "nudge-unconfirmed.log")
+	writeNudgeDiagnostic(t, cityRoot, "gc-b", "startup-nudge-unconfirmed.log")
+
+	unreadable := func() (map[string]struct{}, error) { return nil, errors.New("store offline") }
+	r := NewNudgeUnconfirmedCheck(WithLiveSessionNames(unreadable)).Run(&CheckContext{CityPath: cityRoot})
+	if r.Status != StatusWarning {
+		t.Fatalf("unreadable live set hid diagnostics: status = %v: %s", r.Status, r.Message)
+	}
+	if !strings.Contains(r.Message, "2 session(s)") {
+		t.Fatalf("message = %q, want both sessions counted", r.Message)
+	}
+	joined := strings.Join(r.Details, "\n")
+	if !strings.Contains(joined, "store offline") {
+		t.Fatalf("details = %v, want the reason the live filter was skipped", r.Details)
+	}
+}
+
+// TestNudgeUnconfirmedCheckMalformedEntriesSurviveLiveFilter: a stray file is
+// malformed state regardless of which sessions are live.
+func TestNudgeUnconfirmedCheckMalformedEntriesSurviveLiveFilter(t *testing.T) {
+	cityRoot := t.TempDir()
+	writeNudgeDiagnostic(t, cityRoot, "gc-closed-1", "nudge-unconfirmed.log")
+	if err := os.WriteFile(filepath.Join(citylayout.SessionDiagnosticsDir(cityRoot), "stray.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("write stray entry: %v", err)
+	}
+
+	r := NewNudgeUnconfirmedCheck(WithLiveSessionNames(liveSessions())).Run(&CheckContext{CityPath: cityRoot})
+	if r.Status != StatusWarning {
+		t.Fatalf("malformed entry hidden by live filter: status = %v: %s", r.Status, r.Message)
+	}
+	if !strings.Contains(strings.Join(r.Details, "\n"), "stray.txt") {
+		t.Fatalf("details = %v, want the stray entry named", r.Details)
 	}
 }

@@ -40,6 +40,7 @@
 ./internal/poolplan
 ./internal/pricing
 ./internal/processenv
+./internal/processgroup
 ./internal/processgroup/processgrouptest
 ./internal/productmetrics
 ./internal/promptmeta
@@ -50,6 +51,7 @@
 ./internal/reviewquorum
 ./internal/rollout/gate
 ./internal/runtime/herdr/herdrtest
+./internal/runtime/proctable
 ./internal/sdnotify
 ./internal/searchpath
 ./internal/shellquote
