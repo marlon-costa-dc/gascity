@@ -91,6 +91,13 @@ func (c *SupervisorUnitOwnershipCheck) Run(_ *CheckContext) *CheckResult {
 		r.Status = StatusOK
 		r.Message = fmt.Sprintf("supervisor (PID %d) is owned by systemd unit %s", c.supervisorPID, c.ownership.Unit)
 	default:
+		if c.ownership.UnitActive && c.ownership.UnitPID == 0 {
+			// The unit is up but its MainPID could not be read: ownership is
+			// unknown, not disproven.
+			r.Status = StatusWarning
+			r.Message = fmt.Sprintf("supervisor (PID %d): systemd unit %s is active but its MainPID could not be read; ownership unverified", c.supervisorPID, c.ownership.Unit)
+			return r
+		}
 		if c.ownership.ProbeErr != nil {
 			r.Status = StatusWarning
 			r.Message = fmt.Sprintf(

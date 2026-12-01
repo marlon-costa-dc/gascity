@@ -52,7 +52,7 @@ func TestSendHandoffSelfAddressedPersistsOneAddress(t *testing.T) {
 	store, builder := newPooledFleet(t)
 	p := newTestProvider(store)
 
-	msg, _, err := p.SendHandoff(mail.HandoffIntent{
+	msg, suppressed, err := p.SendHandoff(mail.HandoffIntent{
 		From:        builder.ID,
 		To:          builder.ID,
 		Subject:     "context cycle",
@@ -61,6 +61,9 @@ func TestSendHandoffSelfAddressedPersistsOneAddress(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("SendHandoff: %v", err)
+	}
+	if suppressed {
+		t.Fatal("SendHandoff without a DedupKey reported suppressed")
 	}
 
 	b, err := store.Get(msg.ID)
@@ -84,7 +87,7 @@ func TestSelfHandoffFromPooledSessionStaysInItsOwnInbox(t *testing.T) {
 	store, builder := newPooledFleet(t)
 	p := newTestProvider(store)
 
-	msg, _, err := p.SendHandoff(mail.HandoffIntent{
+	msg, suppressed, err := p.SendHandoff(mail.HandoffIntent{
 		From:        builder.ID,
 		To:          builder.ID,
 		Subject:     "context cycle",
@@ -93,6 +96,9 @@ func TestSelfHandoffFromPooledSessionStaysInItsOwnInbox(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("SendHandoff: %v", err)
+	}
+	if suppressed {
+		t.Fatal("SendHandoff without a DedupKey reported suppressed")
 	}
 
 	for _, selector := range []string{builder.ID, builder.Metadata["session_name"]} {

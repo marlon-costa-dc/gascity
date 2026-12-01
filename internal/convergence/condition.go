@@ -54,17 +54,21 @@ var conditionToolNames = []string{"bd", "gc", "dolt", "jq"}
 // a gc binary; every other tool, and gc otherwise, resolves on this process's
 // PATH. Tools that do not resolve are omitted.
 func conditionTools() map[string]string {
-	tools := make(map[string]string, len(conditionToolNames))
-	for _, name := range conditionToolNames {
-		if path, err := exec.LookPath(name); err == nil {
-			if abs, absErr := filepath.Abs(path); absErr == nil {
-				path = abs
-			}
-			tools[name] = path
-		}
-	}
+	tools := conditionToolsIn(os.Getenv("PATH"))
 	if exe, err := os.Executable(); err == nil && filepath.Base(exe) == "gc" {
 		tools["gc"] = exe
+	}
+	return tools
+}
+
+// conditionToolsIn resolves each tool in conditionToolNames on searchPath.
+// Tools that do not resolve are omitted.
+func conditionToolsIn(searchPath string) map[string]string {
+	tools := make(map[string]string, len(conditionToolNames))
+	for _, name := range conditionToolNames {
+		if path, ok := LookPathIn(searchPath, name); ok {
+			tools[name] = path
+		}
 	}
 	return tools
 }
@@ -81,22 +85,19 @@ func conditionTools() map[string]string {
 // follow for anything else a script runs. When the link directory cannot be
 // prepared, PATH falls back to the resolved directories alone.
 func conditionPATH() string {
-	return conditionPATHForTools(conditionTools())
+	return conditionPATHFromTools(conditionTools())
 }
 
-// ConditionPATHFor resolves the gate tools against the controller PATH supplied
-// by a diagnostic, without using the diagnostic process's own tool search path.
+// ConditionPATHFor is the gate PATH a process whose own PATH is searchPath
+// would build. A diagnostic run from another process (gc doctor from a shell)
+// passes the controller's PATH so it reproduces the sandbox the controller's
+// gates really get, not one built from its own PATH or its own executable.
 func ConditionPATHFor(searchPath string) string {
-	tools := make(map[string]string, len(conditionToolNames))
-	for _, name := range conditionToolNames {
-		if path, ok := LookPathIn(searchPath, name); ok {
-			tools[name] = path
-		}
-	}
-	return conditionPATHForTools(tools)
+	return conditionPATHFromTools(conditionToolsIn(searchPath))
 }
 
-func conditionPATHForTools(tools map[string]string) string {
+// conditionPATHFromTools builds the gate PATH for an already resolved tool set.
+func conditionPATHFromTools(tools map[string]string) string {
 	dirs := make([]string, 0, 8)
 	seen := make(map[string]struct{})
 	addDir := func(dir string) {

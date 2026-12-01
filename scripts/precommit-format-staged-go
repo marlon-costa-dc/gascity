@@ -2,28 +2,29 @@
 set -euo pipefail
 
 formatter="${1:?pass the formatter selected by the root Makefile}"
-tmp=""
-trap 'if [ -n "$tmp" ]; then rm -f "$tmp"; fi' EXIT
 
+files=()
 while IFS= read -r file; do
-  if [ -z "$file" ]; then
-    continue
-  fi
-  if [ ! -f "$file" ]; then
-    printf 'pre-commit: staged Go file is unavailable: %s\n' "$file" >&2
-    exit 1
-  fi
+	if [ -z "$file" ]; then
+		continue
+	fi
+	if [ ! -f "$file" ]; then
+		printf 'pre-commit: staged Go file is unavailable: %s\n' "$file" >&2
+		exit 1
+	fi
+	files+=("$file")
+done
 
-  tmp=$(mktemp "${file}.gc-precommit-fmt.XXXXXX")
-  "$formatter" fmt --stdin <"$file" >"$tmp"
+if [ "${#files[@]}" -eq 0 ]; then
+	exit 0
+fi
 
-  if cmp -s "$file" "$tmp"; then
-    rm -f "$tmp"
-    tmp=""
-    continue
-  fi
-
-  cat "$tmp" >"$file"
-  rm -f "$tmp"
-  tmp=""
+# One formatter process per chunk instead of one per file. The per-file loop
+# paid the golangci-lint startup and config load for every staged path: 4877
+# paths in the upstream-sync merge alone meant 4877 process launches and ~10
+# minutes on an already loaded host, while the formatter itself rewrites only
+# the files whose content changes. The chunk keeps the argument list bounded
+# and the formatter's own config applies exactly as before.
+for ((offset = 0; offset < ${#files[@]}; offset += 200)); do
+	"$formatter" fmt "${files[@]:offset:200}"
 done

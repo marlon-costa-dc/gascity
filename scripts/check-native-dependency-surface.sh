@@ -44,16 +44,21 @@ esac
 # first-party-driven growth behind the paired bd replace, none of it linked
 # into gc itself.
 max_modules="${GC_NATIVE_DEP_MAX_MODULES:-761}"
-# max_binary_bytes re-baselined 2026-09-29 for the beads fork v1.3.0-fd.6
-# pairing (PR #29): measured 180,671,133 on this host. The prior cap of
-# 180,000,000 was set 2026-08-29 against a 172.1MB measurement; the +8.6MB is
-# the fd.6 fork's upstream-main sync (charm.land TUI stack plus the
-# cloud.google.com service surface its metrics tooling reaches), the same
-# first-party-driven step the 2026-09-01 module re-baseline recorded. At the
-# documented ~90KB/day first-party growth rate, 188,000,000 restores ~81
-# days of headroom.
-# The 2026-10-05 upstream measurement (180,031,776 bytes) raises the
-# binary limit to 190,000,000 while the paired fork retains its module cap.
+# max_binary_bytes re-baselined 2026-08-29 (ga-iuznq2). The build below now
+# adds -trimpath and CGO_ENABLED=0, which removes cross-host path-embedding
+# and native C-object (dolthub/gozstd, ICU) variance that previously made
+# this cap non-deterministic between machines. Measured 172,098,757 bytes on
+# this host, corroborating an independent 172,098,813 measured elsewhere
+# (within 56 bytes -- residual build-id/timestamp noise). First-party code
+# grows the binary ~90KB/day, so 180,000,000 gives ~88 days of headroom.
+# Re-baseline with fresh measurement + growth-rate evidence, not an
+# arbitrary bump, when this next fails.
+#
+# Re-baselined 2026-10-05 (lane split151, #7074). Same build command:
+# origin/main bf395c1fe4 measured 179,875,091 bytes and the split-storage
+# clear adds ~156KB (180,031,776). Growth since the 2026-08-29 measurement
+# is 7.78MB over 37 days, ~210KB/day, so 190,000,000 gives ~48 days of
+# headroom from main's measurement.
 max_binary_bytes="${GC_NATIVE_DEP_MAX_BINARY_BYTES:-190000000}"
 max_aws_modules="${GC_NATIVE_DEP_MAX_AWS_MODULES:-25}"
 max_azure_modules="${GC_NATIVE_DEP_MAX_AZURE_MODULES:-9}"

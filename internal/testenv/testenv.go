@@ -153,7 +153,14 @@ const doltDisableEventFlushVar = "DOLT_DISABLE_EVENT_FLUSH"
 // productmetrics test passed depended on which shell ran it, which both
 // invented merge-gate rejections of clean branches and could mask a genuine
 // misclassification regression.
+//
+// Shell start-up injection belongs here too. Agent hosts export BASH_ENV (and
+// POSIX sh reads ENV) so every non-interactive shell sources a file; ai-hub's
+// defines a bd() function bound to the live checkout's ledger. Any test that
+// runs `bash -s` with a bd stub on PATH then reaches the real bd instead.
+// Exported functions (BASH_FUNC_*) are scrubbed by prefix in init.
 var LeakVectorVars = []string{
+	"BASH_ENV",
 	"BEADS_DIR",
 	"BEADS_DOLT_PASSWORD",
 	"BEADS_DOLT_PORT",
@@ -163,6 +170,7 @@ var LeakVectorVars = []string{
 	"BEADS_HOLDER_TOKEN",
 	"DOLT_ROOT_PATH",
 	"DO_NOT_TRACK",
+	"ENV",
 	"GC_AGENT",
 	"GC_ALIAS",
 	"GC_BEADS",
@@ -396,6 +404,15 @@ func init() {
 			_ = os.Unsetenv(name)
 		}
 	}
+	for _, kv := range os.Environ() {
+		if name, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(name, "BASH_FUNC_") && !keep[name] {
+			_ = os.Unsetenv(name)
+		}
+	}
+	// Tests assert on git and coreutils output; a host locale translates it
+	// (pt_BR git prints "transporte 'file' não permitido"). Pin the C locale
+	// so every child process a test starts speaks the language it asserts.
+	_ = os.Setenv("LC_ALL", "C")
 	seedGitTemplate()
 	// Not a leak vector, so the scrub above leaves it alone and a passthrough
 	// list cannot name it; set unconditionally because only its presence counts.

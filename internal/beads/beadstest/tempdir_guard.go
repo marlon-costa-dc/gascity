@@ -63,7 +63,9 @@ func retryRemoveAll(dir string, remove func(string) error, attempts int, delay t
 func retryRemoveAllForTest(t testing.TB, dir string, remove func(string) error) {
 	t.Helper()
 	if err := retryRemoveAll(dir, remove, RemoveRetryAttempts, removeRetryDelay); err != nil {
-		t.Logf("guarded removal of %s exhausted %d attempts: %v", dir, RemoveRetryAttempts, err)
+		// A guarded dir that will not go away is a leaked bd/dolt child, not
+		// noise: fail the test that leaked it (gct-7qssa).
+		t.Errorf("guarded removal of %s exhausted %d attempts: %v", dir, RemoveRetryAttempts, err)
 	}
 }
 

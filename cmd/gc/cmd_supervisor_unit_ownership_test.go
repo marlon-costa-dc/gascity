@@ -210,6 +210,17 @@ func TestSupervisorDetermineUnitOwnership(t *testing.T) {
 	}
 }
 
+// installFakeDelegatedSystemctlShow installs a PATH systemctl shim that
+// answers is-active with isActiveExit and `show ... --property=MainPID`
+// with mainPID, recording argv.
+
+// TestSupervisorDetermineUnitOwnershipDelegated proves that under
+// GC_SUPERVISOR_SYSTEMD_UNIT the operator-managed unit is resolved through
+// systemd at its scope, wherever its unit file lives — not by statting gc's
+// own unit path, which reported "no_unit" for a unit installed under
+// ~/.config/systemd/user.
+
+
 // TestSupervisorDetermineUnitOwnershipReadsRealProcessAncestry runs
 // supervisorDetermineUnitOwnership with the production parent reader against
 // this test process, whose parent is a real MainPID stand-in: the test process

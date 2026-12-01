@@ -22,20 +22,25 @@ func guardedTempDir(t *testing.T) string {
 	return beadstest.GuardedTempDir(t)
 }
 
+// testOwnedHome pins HOME to a test-owned dir through the shared helper.
+//
+// The pin hides only bd's own config namespace, not the host's version
+// manager: on a mise-managed host PATH resolves bd through a shim that reads
+// its global config and install store under the real home, so those two
+// directories are carried across by their own env vars, which the shim reads
+// regardless of HOME. bd and dolt also fork a detached send-metrics child that
+// outlives the test and re-creates files under this HOME after its removal
+// (beads#5032), so both flushers are turned off (gct-7qssa).
 func testOwnedHome(t *testing.T) string {
 	t.Helper()
-	// Stop detached metrics flushers before they can outlive the test HOME.
 	t.Setenv("BD_DISABLE_EVENT_FLUSH", "1")
 	t.Setenv("DOLT_DISABLE_EVENT_FLUSH", "1")
-	// Keep an installed version-manager shim usable after HOME is isolated.
 	if realHome, err := os.UserHomeDir(); err == nil && realHome != "" {
-		for key, path := range map[string]string{
-			"MISE_CONFIG_DIR": filepath.Join(realHome, ".config", "mise"),
-			"MISE_DATA_DIR":   filepath.Join(realHome, ".local", "share", "mise"),
-		} {
-			if _, err := os.Stat(path); err == nil {
-				t.Setenv(key, path)
-			}
+		if dir := filepath.Join(realHome, ".config", "mise"); dirExists(dir) {
+			t.Setenv("MISE_CONFIG_DIR", dir)
+		}
+		if dir := filepath.Join(realHome, ".local", "share", "mise"); dirExists(dir) {
+			t.Setenv("MISE_DATA_DIR", dir)
 		}
 	}
 	return beadstest.TestOwnedHome(t)

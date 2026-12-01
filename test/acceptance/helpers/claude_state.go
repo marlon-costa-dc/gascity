@@ -23,12 +23,25 @@ var realUserHome = func() string {
 }
 
 // underRealUserHome reports whether path is the real user home or inside it.
+// A host may root its temp dir inside the real home (TMPDIR=$HOME/tmp); every
+// isolated test home then lives there too. Paths in that temp root are the
+// test's own disposable space, never the developer's state, so they are not
+// "under" the home. When the home itself lies inside the temp root (the canary
+// tests' fake home), no path is exempt.
 func underRealUserHome(path string) bool {
 	home := realUserHome()
 	if home == "" || strings.TrimSpace(path) == "" {
 		return false
 	}
-	rel, err := filepath.Rel(filepath.Clean(home), filepath.Clean(path))
+	if tmp := os.TempDir(); pathWithin(home, tmp) && !pathWithin(tmp, home) && pathWithin(tmp, path) {
+		return false
+	}
+	return pathWithin(home, path)
+}
+
+// pathWithin reports whether path is root itself or inside it.
+func pathWithin(root, path string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
 	if err != nil {
 		return false
 	}

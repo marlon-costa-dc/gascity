@@ -212,3 +212,9 @@ test:integration-packages --config=integration
 # filter equal to.
 test:integration-review-formulas --config=integration
 test:integration-review-formulas --test_filter=^(TestAdoptPRFormulaCompileAndRun|TestPersonalWorkFormulaCompileAndRun|TestAdoptPRFormulaRetriesTransientReviewerStep|TestAdoptPRFormulaSoftFailsGeminiAfterTransientRetries|TestReviewLoopApprovesInIterationTwoWithBodyRetry|TestRetryManagedPooledWorkerRecoversClaimedAttemptAfterCrash)$
+
+# Hosts that export GOMODCACHE make gazelle's fetch_repo prune that read-only
+# host module cache ("failed pruning module cache: permission denied"): the
+# go_repository rule decides pruning from its own env, which lacks GOMODCACHE.
+# gazelle's documented switch reads `go env GOMODCACHE` and disables the prune.
+common --repo_env=GO_REPOSITORY_USE_HOST_MODCACHE=1

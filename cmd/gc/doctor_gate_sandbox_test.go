@@ -457,6 +457,9 @@ func TestGateSandboxBlindDetailsNameTheControllerOnlyKeys(t *testing.T) {
 	}
 }
 
+// The probe reproduces the controller's gates: the gate PATH is built from the
+// controller's PATH, not from the PATH of the gc process running doctor.
+
 // TestGateSandboxEnvPinsManagedDirectCityOverAmbientEnv is the managed-city
 // shape from gastownhall/gascity#8418: `gc init --beads-transport direct` writes
 // an EMPTY .beads/config.yaml. That scope resolves as legacy-minimal, not

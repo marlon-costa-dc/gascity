@@ -344,9 +344,25 @@ const (
 	// both join the needs of Check and CI / required, whose allow_skipped is
 	// unchanged. Reviewed delta: two jobs and four needs entries; no new
 	// trigger or permission.
-	// Fork integration: bootstrap runner-policy on GitHub-hosted Ubuntu
-	// outside gastownhall; preserve every job, gate and command.
-	expectedCIExecutionHash     = "847f97e3f0c24d09483f1eccefe611775ffab4d5b498992fbde5a23c07ae62ed"
+	//
+	// Bumped again (by-name Windows evidence, ga-1gujgibq): a Windows-only
+	// owned test is accounted by name from a native run's -v text, and a
+	// package "ok" line is not that result. All three native go test
+	// commands (windows-lane-test, and credential-provider-windows's unit
+	// and integration steps) now pass -v and write their merged stdout and
+	// stderr to a workspace file through Tee-Object, each file headed by the
+	// PR head SHA (passed in through a step env, PR_HEAD_SHA, because a merge
+	// group has no pull_request event), GITHUB_SHA, the go version and
+	// GOFLAGS. Each job gains one
+	// actions/upload-artifact step (the pin bazel.yml already uses) that runs
+	// unless the run is canceled, fails if the log is missing, and names the artifact
+	// by job, PR head SHA (github.sha off pull_request events) and run
+	// attempt. Reviewed delta: three step commands changed (-v, a kept
+	// file, a header) and two upload steps added; no new job, trigger, needs
+	// entry or permission (permissions stay contents: read), and the
+	// selectors, -count=1, filters and timeouts are unchanged.
+	// Fork integration also retains its GitHub-hosted runner-policy bootstrap.
+	expectedCIExecutionHash     = "417130401aea97981e2676f51e74186454a6fd4110a1adc94e8ecf96bc7b1795"
 	expectedNightlyTriggersHash = "0a4400a09ac567e90adf8be1232eef1f14e36efd8dba3e143aa6e36f5b7a36f5"
 	// Nightly: reviewed delta Beads v1.3.0-rc.2 -> v1.3.0, then (round3 review,
 	// completeness) one new job, beads-proxied-perf: ubuntu-latest,
@@ -390,9 +406,14 @@ const (
 	// needs every other Nightly job, one python3 step fed by a dedicated
 	// needs.<job>.result env var per dependency that fails closed on anything
 	// but "success"; no new trigger, permission or secret.
-	// Fork integration retains its existing omission of credentialed Tier C
-	// from the schedule and the paired-fork bd source resolver. The new summary
-	// requires all four scheduled jobs; Tier C remains in the manual workflows.
+	// Bumped again (fork dc-use sync of upstream main): the fork keeps its
+	// gct-utan0 deletion of the scheduled Tier C (Ollama) job (the fork has no
+	// OLLAMA_API_KEY secret; rc-gate.yml and ollama-acceptance-c.yml keep it
+	// reachable), so nightly-summary drops tier-c from its needs and results,
+	// and beads-proxied-perf keeps resolving its bd source through the fork's
+	// resolve-bd-current-source.sh (paired beads fork release). Reviewed
+	// delta: one job removed and its fan-in references; no new job, trigger,
+	// permission or secret.
 	expectedNightlyExecutionHash = "0af77d13823d46c7ced618498551c6c864dae39ab963e8145239daa4ac95656e"
 	// Setup action: reviewed delta (Go module fetch resilience) is setup-go
 	// `cache: false` and one step right after it,
@@ -404,8 +425,11 @@ const (
 	// stable Claude Code that rejects the compromised eMudhra intermediates.
 	// Reviewed delta: one input default; no new step, command, permission or
 	// secret.
-	// Fork integration retains GITHUB_TOKEN for the archive installer
-	// so authenticated release checksum resolution does not hit anonymous limits.
+	// Bumped again (fork dc-use sync of upstream main): the install-bd-archive
+	// step keeps the fork's `GITHUB_TOKEN: ${{ github.token }}` env, which
+	// install-bd-archive.sh uses to fetch the paired beads fork release
+	// (deps.env BD_FORK_MODULE/BD_FORK_VERSION). Reviewed delta: one step env
+	// value; no new step, command, permission or secret.
 	expectedSetupActionHash = "d8771d841e9cd257661d6fdb6574cfa84339c65fb483b0a3ada25f92ba6cbf33"
 )
 

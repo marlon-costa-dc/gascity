@@ -74,6 +74,9 @@ func gateSandboxEnv(cityPath, controllerPATH string) []string {
 	applyOrderExecCanonicalDoltEnv(cityPath, cityPath, env)
 	applyGateSandboxLegacyCityManagedEnv(cityPath, env)
 	env["BEADS_DOLT_AUTO_START"] = "0"
+	if controllerPATH != "" {
+		env["PATH"] = convergence.ConditionPATHFor(controllerPATH)
+	}
 
 	result := make([]string, 0, len(env))
 	for name, value := range env {
@@ -215,7 +218,7 @@ func defaultGateSandboxRead(cityPath string, env []string) error {
 	}
 	exact["BD_BIN"] = bd
 	run := gateSandboxCommandRunnerWithEnvContext(ctx, exact)
-	if _, err := run(cityPath, "bd", "list", "--json", "--limit", "1"); err != nil {
+	if _, err := run(cityPath, bd, "list", "--json", "--limit", "1"); err != nil {
 		// The runner already folds bd's stderr/stdout detail into err, so the
 		// message is the whole diagnostic; clip it to one readable line.
 		return errors.New(doctorClipGateOutput(err.Error()))

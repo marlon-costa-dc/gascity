@@ -25,6 +25,7 @@ single_version_override(
     ],
     version = "0.63.0",
 )
+
 bazel_dep(name = "gazelle", version = "0.53.0")
 bazel_dep(name = "toolchains_llvm", version = "1.11.0")
 
@@ -77,7 +78,6 @@ NOBLE_DEB_URLS = [
 
 deb_sysroot(
     name = "cc_sysroot_noble_amd64",
-    urls = NOBLE_DEB_URLS,
     packages = {
         "pool/main/g/gcc-13/libgcc-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb": "cd689db2691edaa10f37329307292796bb599e722e0505c79e14caaa1fe9a93a",
         "pool/main/g/gcc-13/libstdc++-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb": "ee5633e863e19c3381ed97842ce35ed32ede96a3d1ae4e94c051d3036fe21347",
@@ -109,6 +109,7 @@ deb_sysroot(
         "usr/lib/gcc/x86_64-linux-gnu/13/libquadmath*",
         "usr/lib/gcc/x86_64-linux-gnu/13/libstdc++*.a",
     ],
+    urls = NOBLE_DEB_URLS,
 )
 
 LLVM_VERSION = "22.1.8"
@@ -268,6 +269,7 @@ go_deps.module_override(
     patches = ["//third_party/patches:beads_migrations.patch"],
     path = "github.com/steveyegge/beads",
 )
+
 # The bd fork ships its own Bazel build files since fd.6 (129 BUILD.bazel
 # files; fd.5 shipped none), and their @rules_go loads are not visible from
 # this go_deps external repository. "clean" drops the shipped files and lets
@@ -316,16 +318,40 @@ go_deps.module(
 )
 go_deps.module(
     indirect = True,
-    path = "github.com/speakeasy-api/openapi-overlay",
-    sum = "h1:VOdQ03eGKeiHnpb1boZCGm7x8Haj6gST0P3SGTX95GU=",
-    version = "v0.10.2",
-)
-go_deps.module(
-    indirect = True,
     path = "github.com/dprotaso/go-yit",
     sum = "h1:PRxIJD8XjimM5aTknUK9w6DHLDox2r2M3DI4i2pnd3w=",
     version = "v0.0.0-20220510233725-9ba8df137936",
 )
+go_deps.module(
+    indirect = True,
+    path = "github.com/oasdiff/yaml",
+    sum = "h1:G7ERwszslrBzRxj//JalHPu/3yz+De2J+4aLtSRlHiY=",
+    version = "v0.0.0-20250309154309-f31be36b4037",
+)
+go_deps.module(
+    indirect = True,
+    path = "github.com/oasdiff/yaml3",
+    sum = "h1:bQx3WeLcUWy+RletIKwUIt4x3t8n2SxavmoclizMb8c=",
+    version = "v0.0.0-20250309153720-d2182401db90",
+)
+go_deps.module(
+    indirect = True,
+    path = "github.com/speakeasy-api/jsonpath",
+    sum = "h1:IhtFOV9EbXplhyRqsVhHoBmmYjblIRh5D1/g8DHMXJ8=",
+    version = "v0.6.0",
+)
+go_deps.module(
+    indirect = True,
+    path = "github.com/vmware-labs/yaml-jsonpath",
+    sum = "h1:/5QKeCBGdsInyDCyVNLbXyilb61MXGi9NP674f9Hobk=",
+    version = "v0.3.2",
+)
+
+# The OpenAPI toolchain (//cmd/genspec, //cmd/openapi-breaking) ships BUILD
+# files generated for its own module graph. Those modules' own requirements
+# (marshmallow, easyjson, deepcopy, decimal128, openapi-overlay) are not in
+# gc's go.mod, so the go_deps extension has to declare them or the generated
+# repos cannot resolve their dependencies.
 go_deps.module(
     indirect = True,
     path = "github.com/josharian/intern",
@@ -346,33 +372,15 @@ go_deps.module(
 )
 go_deps.module(
     indirect = True,
-    path = "github.com/oasdiff/yaml",
-    sum = "h1:G7ERwszslrBzRxj//JalHPu/3yz+De2J+4aLtSRlHiY=",
-    version = "v0.0.0-20250309154309-f31be36b4037",
-)
-go_deps.module(
-    indirect = True,
-    path = "github.com/oasdiff/yaml3",
-    sum = "h1:bQx3WeLcUWy+RletIKwUIt4x3t8n2SxavmoclizMb8c=",
-    version = "v0.0.0-20250309153720-d2182401db90",
-)
-go_deps.module(
-    indirect = True,
     path = "github.com/perimeterx/marshmallow",
     sum = "h1:a2LALqQ1BlHM8PZblsDdidgv1mWi1DgC2UmX50IvK2s=",
     version = "v1.1.5",
 )
 go_deps.module(
     indirect = True,
-    path = "github.com/speakeasy-api/jsonpath",
-    sum = "h1:IhtFOV9EbXplhyRqsVhHoBmmYjblIRh5D1/g8DHMXJ8=",
-    version = "v0.6.0",
-)
-go_deps.module(
-    indirect = True,
-    path = "github.com/vmware-labs/yaml-jsonpath",
-    sum = "h1:/5QKeCBGdsInyDCyVNLbXyilb61MXGi9NP674f9Hobk=",
-    version = "v0.3.2",
+    path = "github.com/speakeasy-api/openapi-overlay",
+    sum = "h1:VOdQ03eGKeiHnpb1boZCGm7x8Haj6gST0P3SGTX95GU=",
+    version = "v0.10.2",
 )
 go_deps.module(
     indirect = True,
@@ -441,44 +449,43 @@ use_repo(go_deps, "com_github_microsoft_go_winio")
 # and install-dolt-archive.sh; shas are release-pinned.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-# The native runtime links the published beads fork in go.mod. Its paired CLI
-# must share that schema; external CLI contract cells retain the upstream pins.
+# The native runtime and native test CLI use the same published Beads fork.
 http_archive(
     name = "bd_bin_fork",
-    urls = ["https://github.com/marlon-costa-dc/beads/releases/download/v1.3.0-fd.6/beads_1.3.0-fd.6_linux_amd64.tar.gz"],
-    sha256 = "c6a43da469a4851dc16302ed4a316334b5241146eb6044564446fe52020b416a",
     build_file_content = """
 exports_files(["bd"])
 """,
+    sha256 = "61c0d78e7b6912eb3dd3940f0df888a9433998c7fa75b2ea06dbe8191add15da",
+    urls = ["https://github.com/marlon-costa-dc/beads/releases/download/v1.3.4-dc.1/beads_1.3.4-dc.1_linux_amd64.tar.gz"],
 )
 
 http_archive(
     name = "bd_bin_v1_3_4",
-    urls = ["https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_amd64.tar.gz"],
-    sha256 = "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a",
     build_file_content = """
 exports_files(["bd"])
 """,
+    sha256 = "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a",
+    urls = ["https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_amd64.tar.gz"],
 )
 
 # deps.env BD_PREV_VERSION, the minimum-supported bd: the "previous" cell of
 # the bd CLI contract (//test/acceptance:bd_cli_contract_prev_test).
 http_archive(
     name = "bd_bin_v1_3_0",
-    urls = ["https://github.com/gastownhall/beads/releases/download/v1.3.0/beads_1.3.0_linux_amd64.tar.gz"],
-    sha256 = "2f92b904ecf35b607e44dc5c39229173af69c54f1183e8d709f1773540cdcf3b",
     build_file_content = """
 exports_files(["bd"])
 """,
+    sha256 = "2f92b904ecf35b607e44dc5c39229173af69c54f1183e8d709f1773540cdcf3b",
+    urls = ["https://github.com/gastownhall/beads/releases/download/v1.3.0/beads_1.3.0_linux_amd64.tar.gz"],
 )
 
 http_archive(
     name = "dolt_bin_v2_6_0",
-    urls = ["https://github.com/dolthub/dolt/releases/download/v2.6.0/dolt-linux-amd64.tar.gz"],
-    sha256 = "a8d4c2e2e94b85fd3592cb80748044f846ccfd03d25a536ed1f754baf7da6401",
     build_file_content = """
 exports_files(["dolt-linux-amd64/bin/dolt"])
 """,
+    sha256 = "a8d4c2e2e94b85fd3592cb80748044f846ccfd03d25a536ed1f754baf7da6401",
+    urls = ["https://github.com/dolthub/dolt/releases/download/v2.6.0/dolt-linux-amd64.tar.gz"],
 )
 
 # The OpenAPI breaking-change gate's comparator (//cmd/openapi-breaking),
@@ -486,11 +493,11 @@ exports_files(["dolt-linux-amd64/bin/dolt"])
 # openapi-breaking-check-go` (scripts/oasdiff_pin_test.go keeps them equal).
 http_archive(
     name = "oasdiff_bin",
-    urls = ["https://github.com/oasdiff/oasdiff/releases/download/v1.33.0/oasdiff_1.33.0_linux_amd64.tar.gz"],
-    sha256 = "43a4e328e2d13ba1552d760aa68d2485c75c5621f309f6ff64ae895188345247",
     build_file_content = """
 exports_files(["oasdiff"])
 """,
+    sha256 = "43a4e328e2d13ba1552d760aa68d2485c75c5621f309f6ff64ae895188345247",
+    urls = ["https://github.com/oasdiff/oasdiff/releases/download/v1.33.0/oasdiff_1.33.0_linux_amd64.tar.gz"],
 )
 
 # GoReleaser for //:goreleaser_check_test (`goreleaser check` over
@@ -499,11 +506,11 @@ exports_files(["oasdiff"])
 # the check sees the deprecations the release run will.
 http_archive(
     name = "goreleaser_bin",
-    urls = ["https://github.com/goreleaser/goreleaser/releases/download/v2.18.2/goreleaser_Linux_x86_64.tar.gz"],
-    sha256 = "0a96edc9d9bc594e4a41cc4d59467c182062910ab24d9d1f6dd7b667d32606d3",
     build_file_content = """
 exports_files(["goreleaser"])
 """,
+    sha256 = "0a96edc9d9bc594e4a41cc4d59467c182062910ab24d9d1f6dd7b667d32606d3",
+    urls = ["https://github.com/goreleaser/goreleaser/releases/download/v2.18.2/goreleaser_Linux_x86_64.tar.gz"],
 )
 
 # The gate's base spec: the PR base commit's internal/api/openapi.json in
@@ -532,14 +539,46 @@ openapi_base_spec(
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
 node.toolchain(
     node_repositories = {
-        "24.22.3-darwin_amd64": ["node-v24.22.3-darwin-x64.tar.gz", "node-v24.22.3-darwin-x64", "977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7"],
-        "24.22.3-darwin_arm64": ["node-v24.22.3-darwin-arm64.tar.gz", "node-v24.22.3-darwin-arm64", "ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd"],
-        "24.22.3-linux_amd64": ["node-v24.22.3-linux-x64.tar.xz", "node-v24.22.3-linux-x64", "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb"],
-        "24.22.3-linux_arm64": ["node-v24.22.3-linux-arm64.tar.xz", "node-v24.22.3-linux-arm64", "6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c"],
-        "24.22.3-linux_ppc64le": ["node-v24.22.3-linux-ppc64le.tar.xz", "node-v24.22.3-linux-ppc64le", "c4b446699171f64763304a0bc6fb972b0fb4acb1de5358e52b4c52a95883593a"],
-        "24.22.3-linux_s390x": ["node-v24.22.3-linux-s390x.tar.xz", "node-v24.22.3-linux-s390x", "b5dbeb563ffb81946478fd765ae92efc21117e410e4e9b7d966bf59b00cee55d"],
-        "24.22.3-windows_amd64": ["node-v24.22.3-win-x64.zip", "node-v24.22.3-win-x64", "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f"],
-        "24.22.3-windows_arm64": ["node-v24.22.3-win-arm64.zip", "node-v24.22.3-win-arm64", "b3cc74a295b39d4f273271e96f58c06dd2b35757ca12abec64c7d0598b434f14"],
+        "24.22.3-darwin_amd64": [
+            "node-v24.22.3-darwin-x64.tar.gz",
+            "node-v24.22.3-darwin-x64",
+            "977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7",
+        ],
+        "24.22.3-darwin_arm64": [
+            "node-v24.22.3-darwin-arm64.tar.gz",
+            "node-v24.22.3-darwin-arm64",
+            "ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd",
+        ],
+        "24.22.3-linux_amd64": [
+            "node-v24.22.3-linux-x64.tar.xz",
+            "node-v24.22.3-linux-x64",
+            "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb",
+        ],
+        "24.22.3-linux_arm64": [
+            "node-v24.22.3-linux-arm64.tar.xz",
+            "node-v24.22.3-linux-arm64",
+            "6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c",
+        ],
+        "24.22.3-linux_ppc64le": [
+            "node-v24.22.3-linux-ppc64le.tar.xz",
+            "node-v24.22.3-linux-ppc64le",
+            "c4b446699171f64763304a0bc6fb972b0fb4acb1de5358e52b4c52a95883593a",
+        ],
+        "24.22.3-linux_s390x": [
+            "node-v24.22.3-linux-s390x.tar.xz",
+            "node-v24.22.3-linux-s390x",
+            "b5dbeb563ffb81946478fd765ae92efc21117e410e4e9b7d966bf59b00cee55d",
+        ],
+        "24.22.3-windows_amd64": [
+            "node-v24.22.3-win-x64.zip",
+            "node-v24.22.3-win-x64",
+            "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f",
+        ],
+        "24.22.3-windows_arm64": [
+            "node-v24.22.3-win-arm64.zip",
+            "node-v24.22.3-win-arm64",
+            "b3cc74a295b39d4f273271e96f58c06dd2b35757ca12abec64c7d0598b434f14",
+        ],
     },
     node_version = "24.22.3",
 )
@@ -562,10 +601,10 @@ npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
 npm.npm_translate_lock(
     name = "npm_dashboard",
     data = [
-        "//internal/api/dashboardspa/web/frontend:package.json",
-        "//internal/api/dashboardspa/web/shared:package.json",
         "//internal/api/dashboardspa/web:package.json",
         "//internal/api/dashboardspa/web:pnpm-workspace.yaml",
+        "//internal/api/dashboardspa/web/frontend:package.json",
+        "//internal/api/dashboardspa/web/shared:package.json",
     ],
     pnpm_lock = "//internal/api/dashboardspa/web:pnpm-lock.yaml",
     # pnpm's default public-hoist-pattern (*types*) and npm's flat tree both
@@ -637,7 +676,6 @@ exports_files(["chromium_headless_shell-1228/chrome-headless-shell-linux64/chrom
 # put on LD_LIBRARY_PATH by the test. glibc and libstdc++ come from the host.
 deb_sysroot(
     name = "chromium_runtime_noble_amd64",
-    urls = NOBLE_DEB_URLS,
     packages = {
         "pool/main/a/alsa-lib/libasound2t64_1.2.11-1ubuntu0.3_amd64.deb": "5d17bfb5683eb99f1be951fe48e1be5bf3c52391913b6b74a8aecf9b4f5e779f",
         "pool/main/a/at-spi2-core/libatk-bridge2.0-0t64_2.52.0-1build1_amd64.deb": "22b7d47e3c0f7953a78d3cfd309d1b20771085de9220fbe610c0989b9e808c9b",
@@ -685,4 +723,5 @@ deb_sysroot(
         "usr/lib/x86_64-linux-gnu/gbm",
         "usr/lib/x86_64-linux-gnu/glib-2.0",
     ],
+    urls = NOBLE_DEB_URLS,
 )

@@ -360,6 +360,7 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 		register(doctor.NewProviderParityCheck(cfg))
 		register(doctor.NewFormulaRequirementsCheck(cfg, cityPath))
 		register(doctor.NewNamedAlwaysMinConflictCheck(cfg))
+		register(doctor.NewScaleCheckWorkQueryCorrespondenceCheck(cfg))
 		register(doctor.NewInstructionsFileCheck(cfg, cityPath))
 		register(doctor.NewServiceSecretsPermsCheck(cfg, cityPath))
 		register(doctor.NewSkillCollisionCheck(cfg, cityPath))
@@ -370,7 +371,8 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 			doctor.WithOrderFiringCurrentCitySuspended(citySuspended),
 			doctor.WithOrderFiringCurrentInapplicableFunc(func(a orders.Order) (string, bool) {
 				return orderInapplicableBackend(cityPath, cfg, a)
-			})))
+			}),
+			doctor.WithOrderFiringCurrentCitySuspended(citySuspended)))
 		register(doctor.NewOrderOutcomeHealthyCheck(cfg, cityPath))
 		register(doctor.NewOrderDispatchFloorCheck(cfg, cityPath,
 			doctor.WithOrderDispatchFloorInapplicableFunc(func(a orders.Order) (string, bool) {
@@ -728,6 +730,8 @@ func gatherSupervisorUnitOwnership(pid int) doctor.SupervisorUnitOwnership {
 		Unit:       raw.Unit,
 		UnitActive: raw.UnitActive,
 		UnitPID:    raw.UnitPID,
+		Error:      raw.Error,
+		Remedy:     raw.Remedy,
 		ProbeErr:   raw.ProbeErr,
 		Error:      raw.Error,
 		Remedy:     raw.Remedy,

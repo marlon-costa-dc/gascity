@@ -542,7 +542,6 @@ fmt-staged: $(GOLANGCI_LINT)
 	@set -e; files=$$(git diff --cached --name-only --diff-filter=ACM -- '*.go'); \
 	printf '%s\n' "$$files" | scripts/precommit-format-staged-go "$(GOLANGCI_LINT)"
 
-
 ## TEST_ENV: env -i wrapper for `go test` invocations. Strips host env so
 ## agent-session vars (GC_CITY, GC_HOME, GC_SESSION_ID, ...) cannot leak into
 ## tests and corrupt live cities. Only the allowlist below survives. To opt
@@ -565,6 +564,7 @@ fmt-staged: $(GOLANGCI_LINT)
 ## scripts/test-integration-shard mirror the pin (see scripts/AGENTS.md).
 GOPATH_VAL    := $(shell go env GOPATH)
 GOCACHE_VAL   := $(shell go env GOCACHE)
+GOROOT_VAL    := $(shell go env GOROOT)
 GOMODCACHE_VAL := $(shell go env GOMODCACHE)
 GOTMPDIR_VAL  := $(shell go env GOTMPDIR)
 TEST_ENV = env -i \

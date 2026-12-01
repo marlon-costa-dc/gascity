@@ -690,11 +690,12 @@ func TestPoolIdleRoutedWorkCheckReadsNothingWithoutPoolTemplates(t *testing.T) {
 		{Name: "capped", MaxActiveSessions: intPtr(0)},
 		{Name: "paused", Suspended: true},
 	}}
-	store := &poolIdleSessionListCountingStore{Store: beads.NewMemStore()}
+	store := newPoolIdleRoutedWorkRecordingStore(nil)
 	result := newPoolIdleRoutedWorkCheck(cfg, t.TempDir(), func(string) (beads.Store, error) {
 		return store, nil
 	}).Run(&doctor.CheckContext{})
-	if result.Status != doctor.StatusOK || store.sessionLists != 0 {
-		t.Fatalf("result = %#v, session ledger reads = %d; want OK with no reads", result, store.sessionLists)
+	lists, routed := store.calls()
+	if result.Status != doctor.StatusOK || lists != 0 || len(routed) != 0 {
+		t.Fatalf("result = %#v, sessionLists = %d, routed = %v; want OK with no reads", result, lists, routed)
 	}
 }

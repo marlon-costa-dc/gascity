@@ -1003,17 +1003,16 @@ func TestConditionPATHForResolvesToolsAgainstTheGivenPATH(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := ConditionPATHFor("relative/dir:" + dir)
-	resolved, ok := LookPathIn(got, "bd")
+	found, ok := firstExecutableOnPATH(got, "bd")
 	if !ok {
-		t.Fatalf("ConditionPATHFor did not resolve bd: %q", got)
+		t.Fatalf("gate `bd` with PATH=%s: not found", got)
 	}
 	want, err := filepath.EvalSymlinks(bd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := filepath.EvalSymlinks(resolved)
-	if err != nil || target != want {
-		t.Fatalf("ConditionPATHFor resolved bd to %q, %v; want %q", target, err, want)
+	if resolved, err := filepath.EvalSymlinks(found); err != nil || resolved != want {
+		t.Fatalf("gate `bd` resolves to %q (%v), want the given PATH's bd %q; PATH=%s", resolved, err, want, got)
 	}
 	if path, ok := LookPathIn("relative/dir:"+dir, "bd"); !ok || path != bd {
 		t.Fatalf("LookPathIn = %q, %v; want %q (relative entries skipped)", path, ok, bd)

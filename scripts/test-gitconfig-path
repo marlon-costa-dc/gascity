@@ -20,10 +20,10 @@
 # version: bump it whenever the seed's content changes.
 set -eu
 
-repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 repo_hash=$(printf '%s' "$repo_root" | cksum | awk '{print $1}')
 temp_root=${TMPDIR:-/var/tmp}
-path="$temp_root/gc-test-gitconfig-v2-$(id -u)-${repo_hash}"
+path="$temp_root/gc-test-gitconfig-v3-$(id -u)-${repo_hash}"
 
 if [ ! -f "$path" ]; then
   # Bazel's sandbox can make /var/tmp look writable to access(2) while denying
@@ -31,7 +31,7 @@ if [ ! -f "$path" ]; then
   # Bazel's already-declared writable short test root.
   if ! tmp=$(mktemp "${path}.XXXXXX" 2>/dev/null); then
     temp_root=/tmp/bt
-    path="$temp_root/gc-test-gitconfig-v2-$(id -u)-${repo_hash}"
+    path="$temp_root/gc-test-gitconfig-v3-$(id -u)-${repo_hash}"
     if [ -f "$path" ]; then
       printf '%s\n' "$path"
       exit 0
@@ -48,6 +48,8 @@ if [ ! -f "$path" ]; then
 	directory = *
 [maintenance]
 	auto = false
+[core]
+	excludesFile = /dev/null
 [gc]
 	auto = 0
 EOF
