@@ -50,6 +50,7 @@ var globalBoolFlags = map[string]bool{
 //
 // Sourced from `bd <sub> --help` (bd 1.3.4, 2026-11-04, and bd 1.3.0
 // Enterprise, 2026-10-26: TestBdFlagManifestCurrent passes against both).
+// Supplemented by bd-1.3.4-dc.1's native inventory (2026-12-01, d202fffd).
 var valueFlagsBySub = map[string]map[string]bool{
 	"create": {
 		"--acceptance": true, "--append-notes": true, "-a": true, "--assignee": true,
@@ -79,7 +80,7 @@ var valueFlagsBySub = map[string]map[string]bool{
 		"--parent": true, "-p": true, "--priority": true, "--remove-label": true,
 		"--session": true, "--set-labels": true, "--set-metadata": true,
 		"-s": true, "--status": true, "-t": true, "--type": true,
-		"--title": true, "--spec-id": true, "--unset-metadata": true,
+		"--title": true, "--spec-id": true, "--unset-metadata": true, "--ttl": true,
 		// Hidden aliases bd accepts without listing them in its help: --body,
 		// -m/--message and --description-file for --description,
 		// --acceptance-criteria for --acceptance.
@@ -114,6 +115,7 @@ var valueFlagsBySub = map[string]map[string]bool{
 		"--max-rows": true, "--metadata-field": true, "--mol": true,
 		"--mol-type": true, "--offset": true, "--parent": true, "-p": true,
 		"--priority": true, "-s": true, "--sort": true, "-t": true, "--type": true,
+		"--ttl": true,
 	},
 	"list": {
 		"-a": true, "--assignee": true, "--closed-after": true, "--closed-before": true,
@@ -206,6 +208,7 @@ var boolFlagsBySub = map[string]map[string]bool{
 		"--all": true, "--brief": true, "--deferred": true, "--deps": true,
 		"--empty-description": true, "--flat": true,
 		"--include-ephemeral": true, "--include-gates": true, "--include-infra": true, "--include-comments": true,
+		"--include-all-types": true,
 		"--include-templates": true, "--long": true, "--no-assignee": true, "--no-labels": true, "--no-pager": true,
 		"--no-parent": true, "--no-pinned": true, "--overdue": true, "--pinned": true,
 		"--pretty": true, "--ready": true, "-r": true, "--reverse": true,
@@ -213,6 +216,7 @@ var boolFlagsBySub = map[string]map[string]bool{
 	},
 	"show": {
 		"--brief-deps": true, "--children": true, "--current": true, "--include-comments": true,
+		"--head": true,
 		"--include-dependents": true, "--local-time": true, "--long": true,
 		"--refs": true, "--short": true, "--thread": true, "-w": true, "--watch": true,
 	},

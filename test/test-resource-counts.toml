@@ -3351,9 +3351,14 @@ calls = 3
 medium = 3
 
 [[count]]
+path = "scripts/go_test_observable_helpers_test.go"
+resource = "subprocess"
+calls = 1
+
+[[count]]
 path = "scripts/go_test_observable_test.go"
 resource = "subprocess"
-calls = 2
+calls = 1
 
 [[count]]
 path = "scripts/gomod_replace_guard_test.go"
