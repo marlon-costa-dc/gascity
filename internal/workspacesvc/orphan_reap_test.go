@@ -60,21 +60,18 @@ func spawnOrphanForTest(t *testing.T, argv []string, extraEnv []string) int {
 	}
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 
-	wantParent := detectUserSubreaperPID(os.Getpid())
-	if wantParent <= 1 {
-		wantParent = 1
-	}
+	subreapers := detectSubreapersForTest(t)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		ppid, err := processParentPIDForTest(pid)
 		if err != nil {
 			t.Fatalf("orphan %d exited before re-parenting: %v", pid, err)
 		}
-		if ppid == wantParent {
+		if pidutil.IsReparentedOrphan(ppid, subreapers) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("orphan %d re-parented to %d, want init or detected user subreaper %d", pid, ppid, wantParent)
+			t.Fatalf("orphan %d re-parented to %d, want init or detected subreapers %v", pid, ppid, subreapers)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -105,9 +102,19 @@ func processParentPIDForTest(pid int) (int, error) {
 	return strconv.Atoi(fields[1])
 }
 
-func orphanIdentityForTest(serviceName, stateRoot string, command []string) orphanIdentity {
+func detectSubreapersForTest(t *testing.T) pidutil.Subreapers {
+	t.Helper()
+	subreapers, err := pidutil.DetectSubreapers()
+	if err != nil {
+		t.Fatalf("detect orphan adopters: %v", err)
+	}
+	return subreapers
+}
+
+func orphanIdentityForTest(t *testing.T, serviceName, stateRoot string, command []string) orphanIdentity {
+	t.Helper()
 	id := newOrphanIdentity(serviceName, stateRoot, command)
-	id.subreaperPID = detectUserSubreaperPID(os.Getpid())
+	id.subreapers = detectSubreapersForTest(t)
 	return id
 }
 
@@ -236,7 +243,7 @@ func TestFindOrphanedServiceProcessesSkipsWhenSweeperIsInit(t *testing.T) {
 	marker := fmt.Sprintf("86342.0%d", os.Getpid())
 	stateRoot := t.TempDir()
 	command := []string{"sleep", marker}
-	id := orphanIdentityForTest("orphan-reap-test", stateRoot, command)
+	id := orphanIdentityForTest(t, "orphan-reap-test", stateRoot, command)
 	pid := spawnOrphanForTest(t, command, []string{
 		"GC_SERVICE_NAME=orphan-reap-test",
 		"GC_SERVICE_STATE_ROOT=" + stateRoot,
@@ -288,16 +295,16 @@ func TestLiveMatchingOrphansDropsIdentityMismatch(t *testing.T) {
 	})
 
 	for name, id := range map[string]orphanIdentity{
-		"command mismatch":    orphanIdentityForTest("orphan-reap-test", stateRoot, []string{"sleep", "not-" + marker}),
-		"service mismatch":    orphanIdentityForTest("some-other-service", stateRoot, command),
-		"state-root mismatch": orphanIdentityForTest("orphan-reap-test", stateRoot+"-other-city", command),
+		"command mismatch":    orphanIdentityForTest(t, "orphan-reap-test", stateRoot, []string{"sleep", "not-" + marker}),
+		"service mismatch":    orphanIdentityForTest(t, "some-other-service", stateRoot, command),
+		"state-root mismatch": orphanIdentityForTest(t, "orphan-reap-test", stateRoot+"-other-city", command),
 	} {
 		if got := liveMatchingOrphans([]int{pid}, id); len(got) != 0 {
 			t.Errorf("%s: liveMatchingOrphans kept pid %d: %v", name, pid, got)
 		}
 	}
 
-	if got := liveMatchingOrphans([]int{pid}, orphanIdentityForTest("orphan-reap-test", stateRoot, command)); len(got) != 1 {
+	if got := liveMatchingOrphans([]int{pid}, orphanIdentityForTest(t, "orphan-reap-test", stateRoot, command)); len(got) != 1 {
 		t.Fatalf("liveMatchingOrphans dropped live matching pid %d: %v", pid, got)
 	}
 }
