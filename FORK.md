@@ -1,5 +1,7 @@
 # This fork
 
+<!-- Revision 2026-12-01.1; native build proof for burn during bd/gc pairing; Marlon Costa <marlon.costa@datacosmos.com.br>; Datacosmos. -->
+
 This repository is a fork of its GitHub parent. Its integration branch (the
 repository's default branch) tracks the parent's default branch, plus a small
 set of fork plumbing and a few product patches. Fork releases are prereleases
@@ -85,3 +87,13 @@ library it links, as an exact string. In the gascity fork,
 
 `scripts/check-gomod-replace.sh` accepts exactly that replace and nothing
 else. Release the bd fork first, then pair and release gc.
+
+The split-city `mol burn` guard also has an exact native-build contract. Its
+members-only deletion proof currently covers `v1.3.4-dc.1` at
+`d202fffd7d349b675109db4eeed1572b29bb2df5`, with clean Go build metadata read
+from the admitted executable and tied to its SHA-256. For a new paired
+release, verify the published artifact's checksum, inspect its own module,
+revision and modified status, review the deletion owner at that revision,
+and renew the contract only with the native integration proof of the actual
+deleted set and surviving dependents. Unknown, dirty or absent build metadata
+retains the wider guard; an inventory's source commit alone is insufficient.

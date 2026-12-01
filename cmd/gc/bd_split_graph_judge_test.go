@@ -54,7 +54,7 @@ func graphJudgeDeps(inventory string) bdClassGuardDeps {
 		}
 		return out, nil
 	}
-	deps.inventory = func() (*bdflags.Inventory, error) { return bdflags.InventoryByName(inventory), nil }
+	deps.inventory = func() (bdTrustVerdict, error) { return bdTrustVerdict{Inventory: inventory}, nil }
 	return deps
 }
 

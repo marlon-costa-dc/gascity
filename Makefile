@@ -1292,7 +1292,7 @@ test-mcp-mail:
 
 ## contrib-locks: regenerate npm locks and the OpenClaw Bazel lock translation
 contrib-locks:
-	cd contrib/mayor-chat && npm install --ignore-scripts --no-audit --no-fund
+	cd contrib/mayor-chat && npm install --package-lock-only --ignore-scripts --no-audit --no-fund
 	cd contrib/openclaw-bridge && npm install --ignore-scripts --no-audit --no-fund
 	$(BAZEL) run $(BAZEL_FLAGS) -- @pnpm//:pnpm --dir "$(CURDIR)/contrib/openclaw-bridge" import
 

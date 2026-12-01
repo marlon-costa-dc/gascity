@@ -142,7 +142,7 @@ var bdSplitAllowlist = map[string]bdSplitCommand{
 	"gate resolve": {why: "closes a gate"},
 	"gate check":   {why: "resolves and escalates gates (the core gate-sweep order)"},
 	"mol wisp gc":  {judge: judgeBdMolWispGC, why: "deletes abandoned wisps (the deacon prompt); refused when a class-binding bead depends on one of the wisps bd's own dry run selects, and otherwise forwarded as bd's delete of exactly the wisps gc checked; --closed --force and an --age under an hour are refused"},
-	"mol burn":     {judge: judgeBdMolBurn, why: "deletes a molecule (gastown patrols); every id must name exactly one work-store bead, and it is refused when a class-binding bead depends on a bead it could delete: the molecule's beads and, for a persistent molecule, every bead that depends on one of them; binding residents are refused by the by-id door"},
+	"mol burn":     {judge: judgeBdMolBurn, why: "deletes a molecule (gastown patrols); every id must name exactly one work-store bead, and it is refused when a class-binding bead depends on a bead it could delete: the molecule's beads and, unless the admitted native build proves otherwise, every bead that depends on a persistent molecule; binding residents are refused by the by-id door"},
 	"backup sync":  {why: "pushes the store to its backup; writes nothing into the store"},
 	"backup init":  {why: "configures the backup destination (the dolt pack's backup order)"},
 	"dolt start":   {why: "starts the scope's server"},
@@ -584,9 +584,9 @@ const (
 type bdClassGuardDeps struct {
 	// stdin is what bd would read; the guard reads it for import - and batch.
 	stdin io.Reader
-	// inventory returns the pinned inventory the bd gc is about to run
-	// matches (bd_inventory_trust.go), or an error.
-	inventory func() (*bdflags.Inventory, error)
+	// inventory returns the admitted verdict for the bd gc is about to run
+	// (bd_inventory_trust.go), or an error.
+	inventory func() (bdTrustVerdict, error)
 	// read returns the bead id resolves to in the work store, collision-aware.
 	read func(id string) (beads.Bead, bdReadResult)
 	// endpoints reads edge endpoints across the city's WORK stores (the
@@ -624,6 +624,9 @@ type bdClassGuardInput struct {
 	// inv is the pinned inventory the argv was resolved under; a judge that
 	// repoints argv verifies the result against it (bdRepointFlag).
 	inv *bdflags.Inventory
+	// trust carries the same binary verdict that selected inv, including any
+	// native build proof a judge needs to choose a deletion footprint.
+	trust bdTrustVerdict
 	// judged collects the caller-named files the judge read
 	// (readJudgedFile); an admitted write is pointed at private copies.
 	judged *bdJudgedFiles
@@ -662,7 +665,8 @@ func bdClassFlipGuard(cfg *config.City, scopeRoot string, bdArgs []string, deps 
 	if deps.inventory == nil {
 		return bdClassGuard{kind: bdRefusalUninventoried, refusal: "gc bd: refused on this split city: gc could not determine which bd command tree it would run. Run `gc doctor` to check this city's bd. Nothing was written."}
 	}
-	inv, err := deps.inventory()
+	trust, err := deps.inventory()
+	inv := bdflags.InventoryByName(trust.Inventory)
 	if err != nil || inv == nil {
 		return bdClassGuard{kind: bdRefusalUninventoried, refusal: fmt.Sprintf("gc bd: refused on this split city: %v. gc forwards gc bd only to a bd whose command tree matches a pinned, vetted inventory, because a different tree can have commands and flags gc has not vetted. Run `gc doctor` to see the differences, install a pinned bd build, or have the gc maintainers inventory this build (internal/bdflags/inventorygen). Nothing was written.", err)}
 	}
@@ -676,7 +680,7 @@ func bdClassFlipGuard(cfg *config.City, scopeRoot string, bdArgs []string, deps 
 	judged := &bdJudgedFiles{}
 	g := res.cmd.judge(bdClassGuardInput{
 		path: res.path, args: res.args, bdArgs: args, gcFlag: gcFlag, holds: holds, scopeRoot: scopeRoot,
-		inv: inv, judged: judged, bdClassGuardDeps: deps,
+		inv: inv, trust: trust, judged: judged, bdClassGuardDeps: deps,
 	})
 	if g.refusal == "" {
 		g = judged.pin(inv, res.path, g)

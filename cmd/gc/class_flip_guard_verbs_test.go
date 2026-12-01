@@ -446,7 +446,7 @@ func slicesContainsString(xs []string, want string) bool {
 func splitTestDeps(stdin io.Reader, read func(string) (beads.Bead, bdReadResult)) bdClassGuardDeps {
 	return bdClassGuardDeps{
 		stdin:             stdin,
-		inventory:         func() (*bdflags.Inventory, error) { return bdflags.InventoryByName("bd-1.3.2"), nil },
+		inventory:         func() (bdTrustVerdict, error) { return bdTrustVerdict{Inventory: "bd-1.3.2"}, nil },
 		read:              read,
 		held:              func([]string) (map[string]bool, error) { return map[string]bool{}, nil },
 		bindingDependents: func([]string) (map[string][]string, error) { return map[string][]string{}, nil },
@@ -495,8 +495,8 @@ func fakeBdRead(children, dependents map[string][]string, wisps []string) func(a
 func pinTestBdInventory(t testing.TB) {
 	t.Helper()
 	prev := bdSplitInventoryResolver
-	bdSplitInventoryResolver = func(string, *config.City, execStoreTarget) (*bdflags.Inventory, error) {
-		return bdflags.InventoryByName("bd-1.3.2"), nil
+	bdSplitInventoryResolver = func(string, *config.City, execStoreTarget) (bdTrustVerdict, error) {
+		return bdTrustVerdict{Inventory: "bd-1.3.2"}, nil
 	}
 	t.Cleanup(func() { bdSplitInventoryResolver = prev })
 }

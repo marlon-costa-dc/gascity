@@ -1514,7 +1514,7 @@ func findUniqueBeadAcrossStoresView(cityPath, beadID string) (convoyStoreView, b
 	if err != nil {
 		return convoyStoreView{}, beads.Bead{}, fmt.Errorf("loading city config for bead %q: %w", beadID, err)
 	}
-	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, beadID)
+	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: beadID})
 	if err != nil {
 		return convoyStoreView{}, beads.Bead{}, err
 	}
@@ -3735,7 +3735,7 @@ func resolveSourceWorkflowWriteTarget(cfg *config.City, cityPath string, target 
 		}
 		selected = view
 	}
-	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, target.sourceBeadID)
+	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: target.sourceBeadID})
 	if err != nil {
 		return sourceWorkflowWriteTarget{}, err
 	}
