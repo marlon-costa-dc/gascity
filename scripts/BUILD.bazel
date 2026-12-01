@@ -243,6 +243,7 @@ go_test(
     shard_count = 6,
     # These contracts invoke installed host tools and their filesystem caches.
     tags = [
+        "external",
         "no-remote",
         "no-sandbox",
     ],

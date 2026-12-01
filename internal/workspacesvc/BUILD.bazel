@@ -52,7 +52,10 @@ go_test(
     embed = [":workspacesvc"],
     # Bazel's process-wrapper adopts orphans even without sandboxing.
     # make test-bazel runs this entire suite through make test-workspacesvc.
-    tags = ["requires-host-parentage"],
+    tags = [
+        "external",
+        "requires-host-parentage",
+    ],
     deps = [
         "//internal/beads",
         "//internal/citylayout",
