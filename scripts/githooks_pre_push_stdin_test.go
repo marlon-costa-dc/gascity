@@ -359,6 +359,34 @@ func TestPrePushHandlesEmptyRefList(t *testing.T) {
 	}
 }
 
+// TestPrePushNewRefTestsOnlyCommitsTheRemoteLacks pins gct-p9ll8: a new
+// remote ref runs the suite only for Go files in commits the remote does not
+// already hold. A tag on an already-pushed commit adds no code.
+func TestPrePushNewRefTestsOnlyCommitsTheRemoteLacks(t *testing.T) {
+	zero := strings.Repeat("0", 40)
+	for _, tc := range []struct {
+		name      string
+		remoteTip func(f *prePushFixture) string
+		wantSuite bool
+	}{
+		{"tag on a published commit", func(f *prePushFixture) string { return f.commitNew }, false},
+		{"branch with an unpublished Go commit", func(f *prePushFixture) string { return f.commitOld }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPrePushFixture(t)
+			f.git(t, "update-ref", "refs/remotes/origin/main", tc.remoteTip(f))
+			code, out := f.run(t, "refs/tags/v1 "+f.commitNew+" refs/tags/v1 "+zero+"\n")
+			if code != 0 {
+				t.Fatalf("pre-push exit = %d, want 0\n%s", code, out)
+			}
+			ran := strings.Contains(f.read(t, f.makeRuns), "test-fast-parallel")
+			if ran != tc.wantSuite {
+				t.Fatalf("suite ran = %v, want %v\n%s", ran, tc.wantSuite, out)
+			}
+		})
+	}
+}
+
 // TestPrePushPropagatesBeadsRejection keeps beads authoritative at push time:
 // its rejection must abort before the suite runs.
 func TestPrePushPropagatesBeadsRejection(t *testing.T) {
