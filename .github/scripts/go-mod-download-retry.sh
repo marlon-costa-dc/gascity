@@ -43,7 +43,10 @@ if [[ "$configured_goproxy" == "$default_goproxy" ]]; then
 else
   export GOPROXY="$configured_goproxy"
 fi
-echo "go-mod-download-retry: GOPROXY=$GOPROXY GOSUMDB=$(go env GOSUMDB) GOFLAGS=$(go env GOFLAGS)"
+# Log the proxy with any URL userinfo (credentials) redacted: GOPROXY may
+# name a private proxy whose URL embeds a token.
+redacted_goproxy="$(printf '%s' "$GOPROXY" | sed -E 's#(://)[^/@]*@#\1***@#g')"
+echo "go-mod-download-retry: GOPROXY=$redacted_goproxy GOSUMDB=$(go env GOSUMDB) GOFLAGS=$(go env GOFLAGS)"
 
 attempt=1
 while :; do
@@ -52,7 +55,7 @@ while :; do
     exit 0
   fi
   if ((attempt >= attempts)); then
-    echo "::error title=go mod download failed::go mod download failed after $attempts attempts (GOPROXY=$GOPROXY)" >&2
+    echo "::error title=go mod download failed::go mod download failed after $attempts attempts (GOPROXY=$redacted_goproxy)" >&2
     exit 1
   fi
   echo "::warning title=go mod download retry::attempt $attempt of $attempts failed; retrying in ${backoff}s" >&2
