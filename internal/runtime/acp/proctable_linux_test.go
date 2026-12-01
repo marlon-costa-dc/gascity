@@ -20,7 +20,6 @@ import (
 	"github.com/gastownhall/gascity/internal/bazeltest"
 	"github.com/gastownhall/gascity/internal/runtime"
 	"github.com/gastownhall/gascity/internal/runtime/proctable"
-	"github.com/gastownhall/gascity/internal/runtime/runtimetest"
 )
 
 // snapshotProcRoot copies the scanner-visible /proc files (environ, stat,
@@ -568,12 +567,11 @@ func checkCrossSessionOrphanScan(t *testing.T) runtime.LiveRuntime {
 	}
 
 	// The empty-id scan is the orphan sweep's: only reparented roots
-	// (proctable.OrphanCandidate, mc-ygved). Model the dead session's escaped
-	// tool under init independently of the test runner's reaper, preserving
-	// the live session's parent edges so its processes remain excluded.
+	// (proctable.OrphanCandidate, mc-ygved). Preserve the captured parent so
+	// the scan exercises the init or ancestor subreaper that adopted the tool,
+	// while the live session's parent edges remain excluded.
 	var found []runtime.LiveRuntime
 	root := snapshotProcRoot(t, liveAgent, liveTool, deadAgent, deadTool)
-	runtimetest.SetSnapshotParent(t, root, deadTool, 1)
 	proctable.SetScanRootForTesting(t, root)
 	found = findOnly(t, p, "")
 	byPID := make(map[int]runtime.LiveRuntime, len(found))

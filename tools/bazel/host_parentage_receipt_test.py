@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: MIT
 """Receipt boundary exercised through the real BEP parser and native fixtures."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from host_parentage_receipt import CASES, verify
+from host_parentage_receipt import CASES, main, verify
 
 REAL = Path(__file__).with_name("testdata") / "ci_analytics" / "real"
 LABEL = "//:pass_test"
@@ -47,8 +50,20 @@ class HostParentageReceiptTest(unittest.TestCase):
 
     def test_native_local_and_disk_cache_receipts_are_distinct(self):
         self.assertFalse(verify(self.directory, LABEL))
+        output = StringIO()
+        argv = ["host_parentage_receipt.py", str(self.directory), LABEL]
+        with patch("sys.argv", argv), redirect_stdout(output):
+            self.assertEqual(main(), 0)
+        self.assertIn("PASS ", output.getvalue())
+        self.assertNotIn("REUSED ", output.getvalue())
         self.write_bep("postclean-bep.json")
         self.assertTrue(verify(self.directory, LABEL))
+        output = StringIO()
+        with patch("sys.argv", argv), redirect_stdout(output):
+            self.assertEqual(main(), 1)
+        self.assertIn("REUSED ", output.getvalue())
+        self.assertIn("cached evidence; no new topology execution", output.getvalue())
+        self.assertNotIn("PASS ", output.getvalue())
 
     def test_missing_skipped_failed_and_duplicate_cases_are_rejected(self):
         complete = list(self.cases)

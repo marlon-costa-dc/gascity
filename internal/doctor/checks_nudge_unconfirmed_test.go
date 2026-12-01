@@ -92,6 +92,28 @@ func TestNudgeUnconfirmedCheckAgeCutoff(t *testing.T) {
 	}
 }
 
+func TestNudgeUnconfirmedCheckZeroValueUsesCurrentTime(t *testing.T) {
+	cityRoot := t.TempDir()
+	var c NudgeUnconfirmedCheck
+	writeNudgeDiagnostic(t, cityRoot, "gc-old", "nudge-unconfirmed.log")
+	oldPath := filepath.Join(citylayout.SessionDiagnosticsDir(cityRoot), "gc-old", "nudge-unconfirmed.log")
+	oldTime := time.Now().Add(-47 * 24 * time.Hour)
+	if err := os.Chtimes(oldPath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	r := c.Run(&CheckContext{CityPath: cityRoot})
+	if r.Status != StatusOK || !strings.Contains(r.Message, "1 older diagnostic(s) not reported") {
+		t.Fatalf("stale-only result = %v %q, want OK counting the stale diagnostic", r.Status, r.Message)
+	}
+
+	writeNudgeDiagnostic(t, cityRoot, "gc-fresh", "nudge-unconfirmed.log")
+	r = c.Run(&CheckContext{CityPath: cityRoot})
+	if r.Status != StatusWarning || len(r.Details) != 1 || !strings.Contains(r.Details[0], "gc-fresh") {
+		t.Fatalf("fresh result = %v %q %v, want a warning naming only the fresh session", r.Status, r.Message, r.Details)
+	}
+}
+
 func TestNudgeUnconfirmedCheckWarnsOnStartupDiagnosticFile(t *testing.T) {
 	cityRoot := t.TempDir()
 	sessionDir := filepath.Join(citylayout.SessionDiagnosticsDir(cityRoot), "gc-worker-2")

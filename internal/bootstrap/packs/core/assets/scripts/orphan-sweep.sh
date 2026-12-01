@@ -206,10 +206,20 @@ if [ "$IN_PROGRESS" = "[]" ]; then
 fi
 
 # Step 2: Get all known agent identities from resolved config.
-# `gc config explain` prints Agent.QualifiedName(), including import binding
-# and rig scope.
-AGENTS=$(gc config explain | awk '/^Agent: /{print $2}') || fail_read "gc config explain"
-[ -n "$AGENTS" ] || fail_read "gc config explain (no agents)"
+# `gc agent list --json` emits Agent.QualifiedName(), including import binding
+# and rig scope. A valid empty roster is distinct from a failed read.
+AGENT_LIST_JSON=$(gc agent list --json) || fail_read "gc agent list"
+AGENTS=$(jq -r -s '
+    if length != 1 or (.[0] | type) != "object" or (.[0].agents | type) != "array" then
+        error("not an agent listing")
+    else .[0].agents[]
+        | if type == "object" and (.qualified_name | type) == "string" and (.qualified_name | length) > 0 then
+            .qualified_name
+          else error("missing qualified agent name") end
+    end' <<<"$AGENT_LIST_JSON") || fail_read "gc agent list JSON"
+if [ -z "$AGENTS" ]; then
+    finish 0
+fi
 
 # Step 2b: Parse identities of every session row that `gc session list --json`
 # reports as open so that pool-spawned ephemeral assignees (e.g.

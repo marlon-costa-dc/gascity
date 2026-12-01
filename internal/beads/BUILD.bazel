@@ -5,7 +5,7 @@ load("//tools/bazel/rules:go_variant_test.bzl", "go_variant_test")
 # build this package with -tags gascity_native_beads and -tags integration;
 # gazelle lists the tagged files in srcs, and rules_go drops them again in
 # every configuration without the tag.
-# gazelle:build_tags gascity_native_beads,integration
+# gazelle:build_tags gascity_native_beads,integration,gc_coarse_clock
 
 go_library(
     name = "beads",

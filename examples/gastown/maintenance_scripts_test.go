@@ -104,15 +104,10 @@ case "$1" in
   mail)
     exit 0
     ;;
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: gastown.deacon
-  source: pack
-Agent: project/gastown.refinery
-  source: pack
-Agent: project/gastown.polecat
-  source: pack
+{"agents":[{"qualified_name":"gastown.deacon"},{"qualified_name":"project/gastown.refinery"},{"qualified_name":"project/gastown.polecat"}]}
 EOF
       exit 0
     fi
@@ -232,11 +227,10 @@ case "$1" in
   mail)
     exit 0
     ;;
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: thriva/devpipeline.backend_dev
-  source: pack
+{"agents":[{"qualified_name":"thriva/devpipeline.backend_dev"}]}
 EOF
       exit 0
     fi
@@ -380,11 +374,10 @@ case "$1" in
   mail)
     exit 0
     ;;
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: gastown.deacon
-  source: pack
+{"agents":[{"qualified_name":"gastown.deacon"}]}
 EOF
       exit 0
     fi
@@ -504,28 +497,87 @@ func TestOrphanSweepPreservesOperatorClaims(t *testing.T) {
 	}
 }
 
-// TestOrphanSweepFailsLoudWhenConfigExplainFails pins that the agent roster is
-// a required read: when `gc config explain` exits non-zero, or exits 0 but
-// lists no agents, the sweep exits 1 naming the failed read and resets
-// nothing. The `gc config show` fallback for older binaries is gone. It
-// catches a sweep that treats every assignee as unknown (and resets live
-// agents' work) when the roster is unreadable, or that falls back to another
-// config read.
-func TestOrphanSweepFailsLoudWhenConfigExplainFails(t *testing.T) {
+// TestOrphanSweepValidatesAgentRoster keeps a failed or malformed roster
+// from releasing claims. Only a valid empty agents array is a no-op; the
+// older config-show response must not hide an unreadable native listing.
+func TestOrphanSweepValidatesAgentRoster(t *testing.T) {
 	tests := []struct {
-		name    string
-		explain string
-		want    string
+		name     string
+		listing  string
+		want     string
+		wantExit int
 	}{
 		{
-			name:    "explain exits non-zero",
-			explain: "exit 1",
-			want:    "orphan-sweep: gc config explain failed; nothing reset",
+			name:     "agent list exits non-zero",
+			listing:  "exit 1",
+			want:     "orphan-sweep: gc agent list failed; nothing reset",
+			wantExit: 1,
 		},
 		{
-			name:    "explain lists no agents",
-			explain: "printf 'Workspace: city\\n'; exit 0",
-			want:    "orphan-sweep: gc config explain (no agents) failed; nothing reset",
+			name:     "agent list emits human text",
+			listing:  "printf 'Workspace: city\\n'; exit 0",
+			want:     "orphan-sweep: gc agent list JSON failed; nothing reset",
+			wantExit: 1,
+		},
+		{
+			name:     "empty stdout",
+			listing:  "exit 0",
+			want:     "orphan-sweep: gc agent list JSON failed; nothing reset",
+			wantExit: 1,
+		},
+		{
+			name:     "malformed JSON",
+			listing:  "printf '%s\\n' '{'",
+			want:     "orphan-sweep: gc agent list JSON failed; nothing reset",
+			wantExit: 1,
+		},
+		{
+			name:     "missing agents",
+			listing:  "printf '%s\\n' '{}'",
+			want:     "orphan-sweep: gc agent list JSON failed; nothing reset",
+			wantExit: 1,
+		},
+		{
+			name:     "null agents",
+			listing:  "printf '%s\\n' '{\"agents\":null}'",
+			want:     "orphan-sweep: gc agent list JSON failed; nothing reset",
+			wantExit: 1,
+		},
+		{
+			name:     "agents not array",
+			listing:  "printf '%s\\n' '{\"agents\":{}}'",
+			want:     "orphan-sweep: gc agent list JSON failed; nothing reset",
+			wantExit: 1,
+		},
+		{
+			name:     "invalid member",
+			listing:  "printf '%s\\n' '{\"agents\":[null]}'",
+			want:     "orphan-sweep: gc agent list JSON failed; nothing reset",
+			wantExit: 1,
+		},
+		{
+			name:     "missing qualified name",
+			listing:  "printf '%s\\n' '{\"agents\":[{}]}'",
+			want:     "orphan-sweep: gc agent list JSON failed; nothing reset",
+			wantExit: 1,
+		},
+		{
+			name:     "empty qualified name",
+			listing:  "printf '%s\\n' '{\"agents\":[{\"qualified_name\":\"\"}]}'",
+			want:     "orphan-sweep: gc agent list JSON failed; nothing reset",
+			wantExit: 1,
+		},
+		{
+			name:     "multiple documents",
+			listing:  "printf '%s\\n' '{\"agents\":[]}' '{\"agents\":[]}'",
+			want:     "orphan-sweep: gc agent list JSON failed; nothing reset",
+			wantExit: 1,
+		},
+		{
+			name:     "valid empty roster",
+			listing:  "printf '%s\\n' '{\"agents\":[]}'",
+			want:     "",
+			wantExit: 0,
 		},
 	}
 	for _, tt := range tests {
@@ -543,10 +595,12 @@ case "$1" in
   mail)
     exit 0
     ;;
-  config)
-    if [ "$2" = "explain" ]; then
-      `+tt.explain+`
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
+      `+tt.listing+`
     fi
+    ;;
+  config)
     if [ "$2" = "show" ]; then
       printf '[[agent]]\n  name = "deacon"\n'
       exit 0
@@ -590,10 +644,10 @@ exit 1
 				"PATH":         binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
 			})
 			out, err := cmd.CombinedOutput()
-			if got := orphanSweepExitCode(t, err); got != 1 {
-				t.Fatalf("exit code = %d, want 1\n%s", got, orphanSweepFailureContext(out, gcLog))
+			if got := orphanSweepExitCode(t, err); got != tt.wantExit {
+				t.Fatalf("exit code = %d, want %d\n%s", got, tt.wantExit, orphanSweepFailureContext(out, gcLog))
 			}
-			if !strings.Contains(string(out), tt.want) {
+			if tt.want != "" && !strings.Contains(string(out), tt.want) {
 				t.Fatalf("missing fail-loud line %q\n%s", tt.want, orphanSweepFailureContext(out, gcLog))
 			}
 			logData, err := os.ReadFile(gcLog)
@@ -601,9 +655,12 @@ exit 1
 				t.Fatalf("ReadFile(gc log): %v", err)
 			}
 			log := string(logData)
+			if got := countExactLine(nonEmptyLogLines(log), "agent list --json"); got != 1 {
+				t.Fatalf("agent listing calls = %d, want 1\n%s", got, log)
+			}
 			for _, forbidden := range []string{"config show", "bd show ", "bd release-if-current", "bd update", "mail send"} {
 				if strings.Contains(log, forbidden) {
-					t.Fatalf("sweep ran %q after the roster read failed:\n%s", forbidden, log)
+					t.Fatalf("sweep ran %q after an unreadable or empty roster:\n%s", forbidden, log)
 				}
 			}
 		})
@@ -620,11 +677,10 @@ func TestOrphanSweepRefreshesLivenessAfterBeadList(t *testing.T) {
 	writeExecutable(t, filepath.Join(binDir, "gc"), `#!/bin/sh
 printf '%s\n' "$*" >> "$GC_CALL_LOG"
 `+orphanSweepGateStubArm+`case "$1" in
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: project/worker
-  source: pack
+{"agents":[{"qualified_name":"project/worker"}]}
 EOF
       exit 0
     fi
@@ -725,11 +781,10 @@ else
   rig=""
 fi
 case "$1" in
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: project/worker
-  source: pack
+{"agents":[{"qualified_name":"project/worker"}]}
 EOF
       exit 0
     fi
@@ -838,11 +893,10 @@ func TestOrphanSweepRevalidatesWorkBeadBeforeReset(t *testing.T) {
 	writeExecutable(t, filepath.Join(binDir, "gc"), `#!/bin/sh
 printf '%s\n' "$*" >> "$GC_CALL_LOG"
 `+orphanSweepGateStubArm+`case "$1" in
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: project/worker
-  source: pack
+{"agents":[{"qualified_name":"project/worker"}]}
 EOF
       exit 0
     fi
@@ -923,11 +977,10 @@ func TestOrphanSweepUsesConditionalResetAfterRevalidation(t *testing.T) {
 	writeExecutable(t, filepath.Join(binDir, "gc"), `#!/bin/sh
 printf '%s\n' "$*" >> "$GC_CALL_LOG"
 `+orphanSweepGateStubArm+`case "$1" in
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: project/worker
-  source: pack
+{"agents":[{"qualified_name":"project/worker"}]}
 EOF
       exit 0
     fi
@@ -1023,11 +1076,10 @@ func TestOrphanSweepUsesSessionBeadShowWhenSessionListLags(t *testing.T) {
 	writeExecutable(t, filepath.Join(binDir, "gc"), `#!/bin/sh
 printf '%s\n' "$*" >> "$GC_CALL_LOG"
 `+orphanSweepGateStubArm+`case "$1" in
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: project/worker
-  source: pack
+{"agents":[{"qualified_name":"project/worker"}]}
 EOF
       exit 0
     fi
@@ -1127,11 +1179,10 @@ func TestOrphanSweepPreservesWorkAndFailsWhenSessionBeadProbeErrors(t *testing.T
 	writeExecutable(t, filepath.Join(binDir, "gc"), `#!/bin/sh
 printf '%s\n' "$*" >> "$GC_CALL_LOG"
 `+orphanSweepGateStubArm+`case "$1" in
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: project/worker
-  source: pack
+{"agents":[{"qualified_name":"project/worker"}]}
 EOF
       exit 0
     fi
@@ -1271,15 +1322,10 @@ func TestOrphanSweepTreatsPoolSessionNameSelfProbeAsUnverifiableAndFails(t *test
 			writeExecutable(t, filepath.Join(binDir, "gc"), fmt.Sprintf(`#!/bin/sh
 printf '%%s\n' "$*" >> "$GC_CALL_LOG"
 `+orphanSweepGateStubArm+`case "$1" in
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: beads/deployer
-  source: pack
-Agent: pack-author.pack-author
-  source: pack
-Agent: bd.dog
-  source: pack
+{"agents":[{"qualified_name":"beads/deployer"},{"qualified_name":"pack-author.pack-author"},{"qualified_name":"bd.dog"}]}
 EOF
       exit 0
     fi
@@ -1388,11 +1434,10 @@ func TestOrphanSweepUsesDirectSessionBeadCandidatesWhenSessionListLags(t *testin
 			writeExecutable(t, filepath.Join(binDir, "gc"), fmt.Sprintf(`#!/bin/sh
 printf '%%s\n' "$*" >> "$GC_CALL_LOG"
 `+orphanSweepGateStubArm+`case "$1" in
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: project/worker
-  source: pack
+{"agents":[{"qualified_name":"project/worker"}]}
 EOF
       exit 0
     fi
@@ -1506,11 +1551,10 @@ case "$1" in
   mail)
     exit 0
     ;;
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: project/worker
-  source: pack
+{"agents":[{"qualified_name":"project/worker"}]}
 EOF
       exit 0
     fi
@@ -1644,11 +1688,10 @@ case "$1" in
   mail)
     exit 0
     ;;
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: project/worker
-  source: pack
+{"agents":[{"qualified_name":"project/worker"}]}
 EOF
       exit 0
     fi
@@ -1785,11 +1828,10 @@ case "$1" in
   mail)
     exit 0
     ;;
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: project/worker
-  source: pack
+{"agents":[{"qualified_name":"project/worker"}]}
 EOF
       exit 0
     fi
@@ -2069,7 +2111,7 @@ func TestOrphanSweepPreservesProtectedInProgressEphemeralMoleculeWisp(t *testing
 				"bd list --status=in_progress --json --limit=0",
 				"rig list --json",
 				"bd list --rig project-alpha --status=in_progress --json --limit=0",
-				"config explain",
+				"agent list --json",
 				orphanShow,
 				"bd show " + tt.orphanAssignee + " --json",
 				orphanUpdate,
@@ -2175,8 +2217,8 @@ if [ "$*" = "bd list --rig project-alpha --status=in_progress --json --limit=0" 
   printf '%s\n' "$ORPHAN_SWEEP_RIG_JSON"
   exit 0
 fi
-if [ "$*" = "config explain" ]; then
-  printf 'Agent: %s\n  source: pack\n' "$ORPHAN_SWEEP_CONFIGURED_IDENTITY"
+if [ "$*" = "agent list --json" ]; then
+  printf '{"agents":[{"qualified_name":"%s"}]}\n' "$ORPHAN_SWEEP_CONFIGURED_IDENTITY"
   exit 0
 fi
 if [ -z "$rig" ] && [ "$*" = "session list --json" ]; then
@@ -2441,9 +2483,9 @@ case "$1" in
   mail)
     exit 0
     ;;
-  config)
-    if [ "$2" = "explain" ]; then
-      printf 'Agent: project/worker\n  source: pack\n'
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
+      printf '%s\n' '{"agents":[{"qualified_name":"project/worker"}]}'
       exit 0
     fi
     ;;
@@ -2517,7 +2559,7 @@ exit 1
 			if got := strings.Contains(log, "bd list "); got != tt.wantBeadLists {
 				t.Fatalf("bead lists ran = %v, want %v\n%s", got, tt.wantBeadLists, log)
 			}
-			for _, forbidden := range []string{"config explain", "bd show ", "bd release-if-current", "bd update", "mail send"} {
+			for _, forbidden := range []string{"agent list --json", "bd show ", "bd release-if-current", "bd update", "mail send"} {
 				if strings.Contains(log, forbidden) {
 					t.Fatalf("sweep ran %q without liveness evidence:\n%s", forbidden, log)
 				}
@@ -2543,11 +2585,10 @@ func TestOrphanSweepPreservesPoolSeatWithOnlySessionNameMetadataWhenLive(t *test
 	writeExecutable(t, filepath.Join(binDir, "gc"), `#!/bin/sh
 printf '%s\n' "$*" >> "$GC_CALL_LOG"
 `+orphanSweepGateStubArm+`case "$1" in
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: deployer
-  source: pack
+{"agents":[{"qualified_name":"deployer"}]}
 EOF
       exit 0
     fi
@@ -2645,11 +2686,10 @@ func TestOrphanSweepTreatsUnresolvableDoubleDashAssigneeAsUnverifiableAndFails(t
 	writeExecutable(t, filepath.Join(binDir, "gc"), `#!/bin/sh
 printf '%s\n' "$*" >> "$GC_CALL_LOG"
 `+orphanSweepGateStubArm+`case "$1" in
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: polecat
-  source: pack
+{"agents":[{"qualified_name":"polecat"}]}
 EOF
       exit 0
     fi
@@ -2745,11 +2785,10 @@ printf '%s\n' "$*" >> "$GC_CALL_LOG"
   mail)
     exit 0
     ;;
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       cat <<'EOF'
-Agent: deacon
-  source: pack
+{"agents":[{"qualified_name":"deacon"}]}
 EOF
       exit 0
     fi
@@ -13581,11 +13620,11 @@ fi
 // ORPHAN_SWEEP_RELEASE_EXIT (default 0).
 const orphanSweepSharedRigFakeGC = `#!/bin/sh
 printf '%s\n' "$*" >> "$GC_CALL_LOG"
-if [ "$1" = "agent" ] && [ -n "${ORPHAN_SWEEP_GATE_ABSENT:-}" ]; then
+if [ "$1" = "agent" ] && [ "$2" = "is-foreign" ] && [ -n "${ORPHAN_SWEEP_GATE_ABSENT:-}" ]; then
   echo "gc agent: unknown subcommand \"$2\"" >&2
   exit 1
 fi
-if [ "$1" = "agent" ] && [ -n "${ORPHAN_SWEEP_GATE_EXIT:-}" ]; then
+if [ "$1" = "agent" ] && [ "$2" = "is-foreign" ] && [ -n "${ORPHAN_SWEEP_GATE_EXIT:-}" ]; then
   echo '{"schema_version":"1","ok":true,"verdict":"unknown","reason":"lookup_failed","detail":"session store unreachable","roster_source":"stub"}'
   exit "$ORPHAN_SWEEP_GATE_EXIT"
 fi
@@ -13596,14 +13635,11 @@ case "$1" in
   mail)
     exit "${ORPHAN_SWEEP_MAIL_EXIT:-0}"
     ;;
-  config)
-    if [ "$2" = "explain" ]; then
+  agent)
+    if [ "$2" = "list" ] && [ "$3" = "--json" ]; then
       if [ -n "${ORPHAN_SWEEP_CONFIG_EXIT:-}" ]; then exit "$ORPHAN_SWEEP_CONFIG_EXIT"; fi
       cat <<'EOF'
-Agent: gastown.deacon
-  source: pack
-Agent: shared/gastown.polecat
-  source: pack
+{"agents":[{"qualified_name":"gastown.deacon"},{"qualified_name":"shared/gastown.polecat"}]}
 EOF
       exit 0
     fi
@@ -15115,7 +15151,7 @@ func TestOrphanSweepRetainsPriorSkippedScopesWhenAReadAbortsTheSweep(t *testing.
 	if !ok || outcome.Outcome != "skipped" || len(outcome.Scopes) != 2 {
 		t.Fatalf("outcome = %+v (written %v), want both failed reads recorded", outcome, ok)
 	}
-	for _, scope := range []string{"shared", "gc config explain"} {
+	for _, scope := range []string{"shared", "gc agent list"} {
 		found := false
 		for _, got := range outcome.Scopes {
 			found = found || got.Scope == scope

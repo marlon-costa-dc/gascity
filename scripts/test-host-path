@@ -5,12 +5,14 @@
 # start; tests must run the real tools.
 set -euo pipefail
 out=()
-IFS=: read -r -a dirs <<<"${PATH}"
+IFS=: read -r -a dirs <<<"${PATH}:"
 for dir in "${dirs[@]}"; do
   if [[ "${dir}" == */mise/shims ]]; then
-    mapfile -t bins < <(mise bin-paths 2>/dev/null)
-    [[ ${#bins[@]} -gt 0 ]] || { echo "test-host-path: mise bin-paths returned nothing" >&2; exit 1; }
-    out+=("${bins[@]}")
+    bins="$(mise bin-paths)"
+    [[ -n "${bins}" ]] || { echo "test-host-path: mise bin-paths returned nothing" >&2; exit 1; }
+    while IFS= read -r bin; do
+      out+=("${bin}")
+    done <<<"${bins}"
   else
     out+=("${dir}")
   fi

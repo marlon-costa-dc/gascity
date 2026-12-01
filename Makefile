@@ -567,8 +567,8 @@ GOCACHE_VAL   := $(shell go env GOCACHE)
 GOROOT_VAL    := $(shell go env GOROOT)
 GOMODCACHE_VAL := $(shell go env GOMODCACHE)
 GOTMPDIR_VAL  := $(shell go env GOTMPDIR)
-TEST_ENV = env -i \
-	PATH="$$(scripts/test-host-path)" \
+TEST_ENV = gc_test_host_path="$$(scripts/test-host-path)" && env -i \
+	PATH="$$gc_test_host_path" \
 	HOME="$$HOME" \
 	USER="$$USER" \
 	LOGNAME="$$LOGNAME" \

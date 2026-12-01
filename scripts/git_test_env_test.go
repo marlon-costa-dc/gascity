@@ -1,7 +1,9 @@
 package scripts_test
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -204,5 +206,113 @@ func TestSeededGitConfigDisablesBackgroundMaintenance(t *testing.T) {
 		if !strings.HasPrefix(name[1], "gc-test-gitconfig-v3-") {
 			t.Errorf("test-gitconfig-path's seed name %s does not carry the version v2: a host with the older seed would keep it", name[1])
 		}
+	}
+}
+
+func TestHostPathPreservesComponentsAndMiseFailures(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shells := []string{bash}
+	if info, err := os.Stat("/bin/bash"); err == nil && !info.IsDir() && bash != "/bin/bash" {
+		shells = append(shells, "/bin/bash")
+	}
+	script := filepath.Join(repoRoot(t), "scripts", "test-host-path")
+	for _, shell := range shells {
+		t.Run(shell, func(t *testing.T) {
+			bin := t.TempDir()
+			for _, tc := range []struct {
+				name       string
+				path       string
+				mise       string
+				want       string
+				wantStderr string
+				wantExit   int
+			}{
+				{name: "trailing", path: "/one:/two:", want: "/one:/two:\n"},
+				{name: "empty components", path: ":/one::/two:", want: ":/one::/two:\n"},
+				{name: "empty path", want: "\n"},
+				{name: "spaces", path: "/one space:/two space:", want: "/one space:/two space:\n"},
+				{
+					name: "mise replaces only shims",
+					path: bin + ":/fixture/mise/shims:/after:",
+					mise: "printf '%s\\n' '/tools/go bin' /tools/node\n",
+					want: bin + ":/tools/go bin:/tools/node:/after:\n",
+				},
+				{
+					name:       "mise partial output fails",
+					path:       bin + ":/fixture/mise/shims:/after:",
+					mise:       "printf '%s\\n' /partial\nprintf '%s\\n' 'mise failed' >&2\nexit 47\n",
+					wantStderr: "mise failed\n",
+					wantExit:   47,
+				},
+				{
+					name:       "mise empty output fails",
+					path:       bin + ":/fixture/mise/shims:/after:",
+					mise:       "exit 0\n",
+					wantStderr: "test-host-path: mise bin-paths returned nothing\n",
+					wantExit:   1,
+				},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					writeExecutable(t, filepath.Join(bin, "mise"), "#!/bin/sh\n"+tc.mise)
+					cmd := testCommand(shell, script)
+					cmd.Env = []string{"PATH=" + tc.path}
+					var stderr bytes.Buffer
+					cmd.Stderr = &stderr
+					out, err := cmd.Output()
+					if tc.wantExit == 0 {
+						if err != nil {
+							t.Fatalf("helper: %v; stderr=%s", err, stderr.String())
+						}
+					} else if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != tc.wantExit {
+						t.Fatalf("helper error = %v, want exit %d; stderr=%s", err, tc.wantExit, stderr.String())
+					}
+					if string(out) != tc.want || stderr.String() != tc.wantStderr {
+						t.Fatalf("helper stdout=%q stderr=%q, want stdout=%q stderr=%q", out, stderr.String(), tc.want, tc.wantStderr)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestMakefileTestEnvRejectsPartialHostPath(t *testing.T) {
+	root := repoRoot(t)
+	makefile, err := os.ReadFile(filepath.Join(root, "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, definition, ok := strings.Cut(string(makefile), "\nTEST_ENV = ")
+	if !ok {
+		t.Fatal("Makefile has no TEST_ENV definition")
+	}
+	definition, _, ok = strings.Cut(definition, "\n\n")
+	if !ok {
+		t.Fatal("Makefile TEST_ENV definition has no boundary")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"test-host-path", "test-gitconfig-path"} {
+		data, err := os.ReadFile(filepath.Join(root, "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeExecutable(t, filepath.Join(dir, "scripts", name), string(data))
+	}
+	writeExecutable(t, filepath.Join(dir, "mise"), "#!/bin/sh\nprintf '%s\\n' /partial\nprintf '%s\\n' 'mise failed' >&2\nexit 47\n")
+	writeTestFile(t, filepath.Join(dir, "Makefile"), "SHELL := /bin/sh\nTEST_ENV = "+definition+"\n.PHONY: probe\nprobe:\n\t@$(TEST_ENV) /bin/sh -c 'printf ran > child-ran'\n")
+	cmd := makeCommand("--no-print-directory", "-f", filepath.Join(dir, "Makefile"), "probe")
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + dir + ":/fixture/mise/shims:" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir}
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "mise failed\n") {
+		t.Fatalf("make error=%v output=%s, want failed mise status and stderr", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "child-ran")); !os.IsNotExist(err) {
+		t.Fatalf("TEST_ENV ran its child after an invalid PATH: %v; output=%s", err, out)
 	}
 }

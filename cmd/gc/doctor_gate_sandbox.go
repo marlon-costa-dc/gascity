@@ -68,9 +68,6 @@ func gateSandboxEnv(cityPath, controllerPATH string) []string {
 			env[name] = value
 		}
 	}
-	if controllerPATH != "" {
-		env["PATH"] = convergence.ConditionPATHFor(controllerPATH)
-	}
 	applyOrderExecCanonicalDoltEnv(cityPath, cityPath, env)
 	applyGateSandboxLegacyCityManagedEnv(cityPath, env)
 	env["BEADS_DOLT_AUTO_START"] = "0"

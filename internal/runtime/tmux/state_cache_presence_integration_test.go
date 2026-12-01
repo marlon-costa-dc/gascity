@@ -17,6 +17,7 @@ import (
 // A suspended city has no server. Exercise the public provider through real
 // tmux commands with the public cache duration set to expire between reads.
 func TestProvider_AbsentServerRemainsAnEmptyFleet(t *testing.T) {
+	t.Setenv("GC_LOG_TMUX_CACHE", "false")
 	t.Setenv("GC_TMUX_CACHE_TTL", "1ns")
 	cfg := DefaultConfig()
 	cfg.SocketName = fmt.Sprintf("gctest-absent-%d-%d", os.Getpid(), time.Now().UnixNano())

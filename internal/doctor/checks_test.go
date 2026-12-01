@@ -4904,12 +4904,23 @@ func TestOrphanSessionsCheck_CitySuspendedOnlyExcusesAbsentServers(t *testing.T)
 	cfg := &config.City{Agents: []config.Agent{{Name: "mayor"}}}
 	absent := &runtime.PartialListError{Err: errors.New("tmux server unreachable"), ServerAbsent: true}
 	denied := &runtime.PartialListError{Err: errors.New("permission denied on socket")}
+	_, absentWithHealthy := runtime.MergeBackendListResults(
+		runtime.BackendListResult{Label: "default", Err: absent},
+		runtime.BackendListResult{Label: "remote"},
+	)
+	_, absentWithFault := runtime.MergeBackendListResults(
+		runtime.BackendListResult{Label: "default", Err: absent},
+		runtime.BackendListResult{Label: "remote", Err: errors.New("permission denied")},
+	)
 	cases := []struct {
 		name string
 		err  error
 		want CheckStatus
 	}{
-		{"absent server", fmt.Errorf("default backend: %w", absent), StatusOK},
+		{"absent server", absent, StatusOK},
+		{"wrapped absent server", fmt.Errorf("default backend: %w", absent), StatusWarning},
+		{"absent and healthy empty backend", absentWithHealthy, StatusWarning},
+		{"absent and unrelated backend failure", absentWithFault, StatusWarning},
 		{"other fault", denied, StatusWarning},
 		{"absent joined with fault", &runtime.PartialListError{Err: errors.Join(absent, errors.New("acp: permission denied"))}, StatusWarning},
 	}

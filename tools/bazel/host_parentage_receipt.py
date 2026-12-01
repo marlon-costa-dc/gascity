@@ -56,7 +56,7 @@ def main():
     status = "REUSED" if cached else "PASS"
     for name in CASES:
         print(f"{status} {name} ({provenance})")
-    return 0
+    return 1 if cached else 0
 
 
 if __name__ == "__main__":

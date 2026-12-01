@@ -102,7 +102,11 @@ func (c *NudgeUnconfirmedCheck) Run(ctx *CheckContext) *CheckResult {
 		return r
 	}
 
-	cutoff := c.now().Add(-nudgeUnconfirmedMaxAge)
+	now := c.now
+	if now == nil {
+		now = time.Now
+	}
+	cutoff := now().Add(-nudgeUnconfirmedMaxAge)
 	var stale []string
 	var found []nudgeDiagnostic
 	var malformed []string

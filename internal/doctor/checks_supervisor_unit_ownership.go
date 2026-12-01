@@ -106,13 +106,6 @@ func (c *SupervisorUnitOwnershipCheck) Run(_ *CheckContext) *CheckResult {
 			)
 			return r
 		}
-		if c.ownership.UnitActive && c.ownership.UnitPID == 0 {
-			// The unit is up but its MainPID could not be read: ownership is
-			// unknown, not disproven.
-			r.Status = StatusWarning
-			r.Message = fmt.Sprintf("supervisor (PID %d): systemd unit %s is active but its MainPID could not be read; ownership unverified", c.supervisorPID, c.ownership.Unit)
-			return r
-		}
 		r.Status = StatusError
 		r.Message = fmt.Sprintf(
 			"supervisor is running (PID %d) outside its systemd unit %s (unit PID %d, unit active=%v) — systemd's Restart=always is not protecting it",
