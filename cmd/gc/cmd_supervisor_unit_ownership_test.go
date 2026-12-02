@@ -220,7 +220,6 @@ func TestSupervisorDetermineUnitOwnership(t *testing.T) {
 // own unit path, which reported "no_unit" for a unit installed under
 // ~/.config/systemd/user.
 
-
 // TestSupervisorDetermineUnitOwnershipReadsRealProcessAncestry runs
 // supervisorDetermineUnitOwnership with the production parent reader against
 // this test process, whose parent is a real MainPID stand-in: the test process

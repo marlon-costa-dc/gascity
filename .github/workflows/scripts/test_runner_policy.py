@@ -24,7 +24,7 @@ class RunnerPolicyTests(unittest.TestCase):
             "pull_request",
             "Quad341",
             {"quad341"},
-            repository_owner_id="255961667",
+            repository_owner_id=runner_policy.UPSTREAM_OWNER_ID,
         )
 
         self.assertTrue(use_blacksmith)
@@ -39,7 +39,7 @@ class RunnerPolicyTests(unittest.TestCase):
             "julianknutsen",
             {"julianknutsen"},
             force_blacksmith=False,
-            repository_owner_id="255961667",
+            repository_owner_id=runner_policy.UPSTREAM_OWNER_ID,
         )
 
         self.assertTrue(use_blacksmith)
@@ -52,7 +52,7 @@ class RunnerPolicyTests(unittest.TestCase):
             "",
             set(),
             force_blacksmith=True,
-            repository_owner_id="255961667",
+            repository_owner_id=runner_policy.UPSTREAM_OWNER_ID,
         )
 
         self.assertTrue(use_blacksmith)
@@ -67,7 +67,7 @@ class RunnerPolicyTests(unittest.TestCase):
             "external-contributor",
             {"julianknutsen"},
             force_blacksmith=False,
-            repository_owner_id="255961667",
+            repository_owner_id=runner_policy.UPSTREAM_OWNER_ID,
         )
 
         self.assertTrue(use_blacksmith)
@@ -91,6 +91,21 @@ class RunnerPolicyTests(unittest.TestCase):
                     self.assertEqual(runners, runner_policy.GITHUB_RUNNERS)
                     self.assertEqual(runners["runner_macos"], "macos-15")
                     self.assertEqual(runners["runner_windows"], "windows-latest")
+
+
+    def test_fork_repository_uses_github_hosted_runners(self) -> None:
+        use_blacksmith, reason, runners = runner_policy.select_runners(
+            "pull_request",
+            "anyone",
+            {"julianknutsen"},
+            repository_owner_id="999999",
+        )
+
+        self.assertFalse(use_blacksmith)
+        self.assertIn("Fork", reason)
+        self.assertEqual(runners["runner_32vcpu"], "ubuntu-latest")
+        self.assertEqual(runners["runner_macos"], "macos-15")
+        self.assertEqual(runners["runner_windows"], "windows-latest")
 
 
 if __name__ == "__main__":

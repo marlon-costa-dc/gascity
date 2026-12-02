@@ -603,7 +603,14 @@ func (l *RuntimeLease) holdsRow(bead beads.Bead) bool {
 // not a session, or holds no record, is left alone.
 func ClearRuntimeLeaseForReopen(store beads.SessionStore, id string) error {
 	b, err := store.Get(id)
-	if err != nil || !IsSessionBeadOrRepairable(b) || strings.TrimSpace(b.Metadata[RuntimeLeaseHolderKey]) == "" {
+	if err != nil {
+		if errors.Is(err, beads.ErrNotFound) {
+			// Reopen reports the missing row; there is no lease to clear.
+			return nil
+		}
+		return fmt.Errorf("reading %s before reopen: %w", id, err)
+	}
+	if !IsSessionBeadOrRepairable(b) || strings.TrimSpace(b.Metadata[RuntimeLeaseHolderKey]) == "" {
 		return nil
 	}
 	return store.SetMetadataBatch(id, map[string]string(RuntimeLeaseClearPatch()))

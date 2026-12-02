@@ -216,7 +216,7 @@ var boolFlagsBySub = map[string]map[string]bool{
 	},
 	"show": {
 		"--brief-deps": true, "--children": true, "--current": true, "--include-comments": true,
-		"--head": true,
+		"--head":               true,
 		"--include-dependents": true, "--local-time": true, "--long": true,
 		"--refs": true, "--short": true, "--thread": true, "-w": true, "--watch": true,
 	},

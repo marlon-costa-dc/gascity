@@ -50,7 +50,12 @@ func readProgramCaptureState(cfg *config.City, loadSessions func() (*sessionBead
 		}
 	}
 	names, err := sp.ListRunning("")
-	if err != nil && !runtime.IsPartialListError(err) {
+	if err != nil {
+		// A partial listing omits a backend's sessions; judging capture over the
+		// remainder would report OK for a subset. Fail loud instead.
+		if runtime.IsPartialListError(err) {
+			return st, fmt.Errorf("listing running sessions is partial, so capture cannot be judged: %w", err)
+		}
 		return st, fmt.Errorf("listing running sessions: %w", err)
 	}
 	snapshot, err := loadSessions()

@@ -153,7 +153,7 @@ fi; \
 printf '%s\n' "$$inventory_rc" > "$$parentage_dir/inventory.exit"; \
 parentage_rc=0; \
 parentage_start=$$(date +%s); \
-parentage_strategy=TestRunner=linux-sandbox; \
+parentage_strategy=TestRunner=sandboxed; \
 printf 'requested Bazel strategy: %s\n' "$$parentage_strategy" > "$$parentage_dir/strategy.txt"; \
 cat "$$parentage_dir/strategy.txt"; \
 $(BAZEL_TEST) $(BAZEL_PARENTAGE_TARGET) --strategy="$$parentage_strategy" \

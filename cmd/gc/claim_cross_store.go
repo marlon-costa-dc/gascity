@@ -78,7 +78,10 @@ func agentScriptCrossStoreBeadEnv(beadID string) (string, []string, bool, error)
 	}
 	overrides, err := bdRuntimeEnvForRigWithError(cityPath, cfg, rigDir)
 	if err != nil {
-		return "", nil, false, nil
+		// A rig store was selected; failing to build its environment must not
+		// silently fall back to the default store, where the write would land
+		// on the wrong bead.
+		return "", nil, false, fmt.Errorf("resolving the %s store environment for bead %s: %w", rigDir, beadID, err)
 	}
 	return rigDir, mergeRuntimeEnv(os.Environ(), overrides), true, nil
 }
