@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -173,6 +174,16 @@ func TestManagedDoltScopeWatchdogKillsServerWhenScopeDeleted(t *testing.T) {
 // exits — proving the watchdog supervises independently of its spawner,
 // exactly the production lifecycle (gc exits, the watchdog stays).
 func TestManagedDoltScopeWatchdogHelper(t *testing.T) {
+	if os.Getenv("GC_TEST_MANAGED_DOLT_HELPER") == "scope-watchdog-termination-child" {
+		var token string
+		if _, err := fmt.Fscanln(os.Stdin, &token); err != nil {
+			t.Fatalf("read release token: %v", err)
+		}
+		if token != "release" {
+			t.Fatalf("release token = %q, want release", token)
+		}
+		return
+	}
 	if os.Getenv("GC_TEST_MANAGED_DOLT_HELPER") != "scope-watchdog" {
 		t.Skip("helper process only")
 	}
@@ -509,23 +520,69 @@ func TestRunManagedDoltScopeWatchdogUsage(t *testing.T) {
 	}
 }
 
+func startManagedDoltScopeWatchdogTestChild(t *testing.T) (*exec.Cmd, io.WriteCloser) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestManagedDoltScopeWatchdogHelper$")
+	cmd.Env = sanitizedBaseEnv("GC_TEST_MANAGED_DOLT_HELPER=scope-watchdog-termination-child")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		_ = input.Close()
+		t.Fatalf("start controlled child: %v", err)
+	}
+	return cmd, input
+}
+
 func TestFinishManagedDoltScopeWatchdogTerminationReturnsOnError(t *testing.T) {
-	done := make(chan error)
+	cmd, input := startManagedDoltScopeWatchdogTestChild(t)
+	pid := cmd.Process.Pid
+	done := make(chan error, 1)
+	reaped := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = cmd.Wait()
+		done <- waitErr
+		close(reaped)
+	}()
 	var log bytes.Buffer
 	result := make(chan int, 1)
+	finished := make(chan struct{})
+	t.Cleanup(func() {
+		_ = input.Close()
+		_ = cmd.Process.Kill()
+		<-reaped
+		<-finished
+	})
+	deadline := time.After(2 * time.Second)
 	go func() {
-		result <- finishManagedDoltScopeWatchdogTermination(done, errors.New("lock ownership unavailable"), &log, 4242)
+		defer close(finished)
+		result <- finishManagedDoltScopeWatchdogTermination(done, errors.New("lock ownership unavailable"), &log, pid)
 	}()
 	select {
 	case code := <-result:
 		if code != 1 {
 			t.Fatalf("exit = %d, want 1", code)
 		}
-	case <-time.After(2 * time.Second):
+	case <-deadline:
 		t.Fatal("termination error blocked waiting for a child that may never exit")
 	}
-	if got := log.String(); !strings.Contains(got, "lock ownership unavailable") || !strings.Contains(got, "4242") {
+	if got := log.String(); !strings.Contains(got, "lock ownership unavailable") || !strings.Contains(got, strconv.Itoa(pid)) {
 		t.Fatalf("log = %q, want pid and termination error", got)
+	}
+	if _, err := input.Write([]byte("release\n")); err != nil {
+		t.Fatalf("child did not survive the termination refusal: %v", err)
+	}
+	select {
+	case <-reaped:
+		if waitErr != nil {
+			t.Fatalf("child did not exit normally after release: %v", waitErr)
+		}
+	case <-deadline:
+		t.Fatal("controlled child did not exit after release")
 	}
 }
 
@@ -553,11 +610,8 @@ func TestTerminateManagedDoltScopeWatchdogChildSkipsReusedPID(t *testing.T) {
 	})
 
 	// Matching snapshot (3333 == mocked re-read): the child is signaled and a
-	// sleep dies on SIGTERM (a zombie reads as not-alive).
-	matching := exec.Command("sleep", "60")
-	if err := matching.Start(); err != nil {
-		t.Fatalf("start matching child: %v", err)
-	}
+	// child dies on SIGTERM (a zombie reads as not-alive).
+	matching, _ := startManagedDoltScopeWatchdogTestChild(t)
 	matchingPID := matching.Process.Pid
 	t.Cleanup(func() {
 		_ = matching.Process.Kill()
@@ -572,10 +626,7 @@ func TestTerminateManagedDoltScopeWatchdogChildSkipsReusedPID(t *testing.T) {
 
 	// Reused snapshot (1111 != mocked re-read 3333): the PID was reaped and the
 	// number reused, so the guard must leave the live process untouched.
-	reused := exec.Command("sleep", "60")
-	if err := reused.Start(); err != nil {
-		t.Fatalf("start reused child: %v", err)
-	}
+	reused, _ := startManagedDoltScopeWatchdogTestChild(t)
 	reusedPID := reused.Process.Pid
 	t.Cleanup(func() {
 		_ = reused.Process.Kill()

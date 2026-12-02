@@ -161,6 +161,8 @@ func TestGcBdSplitAllowlistDecidesEveryCommand(t *testing.T) {
 		refuse bool
 	}{
 		{"blocked listing", []string{"blocked"}, false},
+		{"blocked parent", []string{"blocked", "--parent", "demo-1"}, false},
+		{"blocked parent inline", []string{"blocked", "--parent=demo-1"}, false},
 		{"blocked stdin IDs", []string{"blocked", "--flags"}, true},
 		{"blocked raw stdin IDs", []string{"blocked", "--flags", "--raw"}, true},
 		{"blocked raw qualifier", []string{"blocked", "--raw"}, true},

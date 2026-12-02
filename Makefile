@@ -192,7 +192,8 @@ if [ "$$parentage_rc" -ne 0 ]; then \
 			printf 'linux-sandbox probe exit: %s\nstderr bytes: %s; truncated: %s\nlinux-sandbox stderr: %.2048s\n' \
 				"$$sandbox_rc" "$$sandbox_bytes" "$$sandbox_truncated" "$$sandbox_stderr"; \
 		fi; \
-	) > "$$parentage_dir/sandbox-support.log" || printf 'parentage: cannot write sandbox support diagnostic\n' >&2; \
+	) > "$$parentage_dir/sandbox-support.log" && \
+		cat "$$parentage_dir/sandbox-support.log" || printf 'parentage: cannot emit sandbox support diagnostic\n' >&2; \
 fi; \
 receipt_rc=0; \
 for name in test.xml test.log; do \
