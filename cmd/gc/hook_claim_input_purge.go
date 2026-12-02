@@ -12,6 +12,7 @@ import (
 	"github.com/gastownhall/gascity/internal/convoy"
 	"github.com/gastownhall/gascity/internal/sling"
 	"github.com/gastownhall/gascity/internal/sourceworkflow"
+	"github.com/gastownhall/gascity/internal/storeref"
 )
 
 // workflowInputState is what the claim-time input check concluded about the
@@ -167,7 +168,7 @@ func workflowInputHeldInCity(ctx context.Context, cityPath string, cfg *config.C
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	_, owned, err := cliByIDBindingOwner(cityPath, id)
+	_, owned, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: id})
 	if err != nil {
 		return false, fmt.Errorf("resolving binding owner of %s: %w", id, err)
 	}

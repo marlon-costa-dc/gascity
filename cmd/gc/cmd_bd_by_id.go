@@ -895,7 +895,7 @@ func openBdByIDClassFrontDoor(cityPath string) (bdByIDClassDoor, bool, error) {
 // than proof of absence.
 func (d bdByIDClassDoor) resolve(id string) (bdByIDResolution, error) {
 	resolution := bdByIDResolution{Graph: d.Graph}
-	owner, owned, err := cliByIDBindingOwnerIntent(d.CityPath, storeref.ByID{ID: id, LiteralID: d.LiteralID})
+	owner, owned, err := cliByIDBindingOwner(d.CityPath, storeref.ByID{ID: id, LiteralID: d.LiteralID})
 	if err != nil {
 		return bdByIDResolution{}, d.readFailure(id, err)
 	}

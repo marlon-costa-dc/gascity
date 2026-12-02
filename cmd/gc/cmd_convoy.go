@@ -985,7 +985,7 @@ func resolveConvoyStore(convoyID string, cfg *config.City, cityPath string, open
 // them; a binding is not a rig and has no ref of its own, and inventing one
 // would strand every root recorded before the move.
 func resolveOwningStoreDir(beadID string, cfg *config.City, cityPath string, openStore func(string) (beads.Store, error)) (beads.Store, string, error) {
-	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, beadID)
+	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: beadID})
 	if err != nil {
 		return nil, "", err
 	}

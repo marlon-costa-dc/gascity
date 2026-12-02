@@ -1564,7 +1564,7 @@ func (p beadEventRelicProbe) residentStore(id string) (beads.Store, bool) {
 	if refused != nil || len(bindings) == 0 {
 		return nil, false
 	}
-	owner, ok, err := byIDBindingOwnerForTopology(claimRouteTopology(bindings, nil), id)
+	owner, ok, err := byIDBindingOwnerForTopology(claimRouteTopology(bindings, nil), storeref.ByID{ID: id})
 	if err != nil || !ok || owner.Store == nil {
 		return nil, false
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/config"
 	sessionpkg "github.com/gastownhall/gascity/internal/session"
+	"github.com/gastownhall/gascity/internal/storeref"
 	"github.com/gastownhall/gascity/internal/suspensionstate"
 )
 
@@ -103,7 +104,11 @@ func sessionOwnsLiveClaim(
 	if err := legs.unusable(); err != nil {
 		return true, claimID, fmt.Errorf("reading claimed bead %s: %w", claimID, err)
 	}
-	owner, err := byIDOwnerRowForTopology(byIDResidencyTopology(cityPath, cfg, legs.workStore(), legs.rigs, claimID), claimID)
+	topo, err := byIDResidencyTopology(cityPath, cfg, legs.workStore(), legs.rigs, storeref.ByID{ID: claimID})
+	if err != nil {
+		return true, claimID, fmt.Errorf("reading claimed bead %s: %w", claimID, err)
+	}
+	owner, err := byIDOwnerRowForTopology(topo, claimID)
 	if errors.Is(err, beads.ErrNotFound) {
 		return false, claimID, nil
 	}

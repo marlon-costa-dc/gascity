@@ -1237,7 +1237,7 @@ func TestBdByIDDoorProvesResidenceOnTheHandleItWritesThrough(t *testing.T) {
 		{name: "reserved id", id: reserved.ID, leg: "the authority leg"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			owner, owned, err := cliByIDBindingOwner(door.CityPath, tc.id)
+			owner, owned, err := cliByIDBindingOwner(door.CityPath, storeref.ByID{ID: tc.id})
 			if err != nil {
 				t.Fatalf("planning %s over %s: %v", tc.id, door.CityPath, err)
 			}

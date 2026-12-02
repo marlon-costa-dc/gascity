@@ -67,7 +67,11 @@ import (
 // falls through to — so the refusal is surfaced there too, wrapped by
 // withProvenRelicRemedy with the move that clears it.
 func cliByIDOwner(cityPath, id string, work beads.Store) (storeref.Owner, error) {
-	return byIDOwnerForTopology(byIDResidencyTopology(cityPath, nil, work, nil, id), id, work)
+	topo, err := byIDResidencyTopology(cityPath, nil, work, nil, storeref.ByID{ID: id})
+	if err != nil {
+		return storeref.Owner{}, err
+	}
+	return byIDOwnerForTopology(topo, id, work)
 }
 
 // byIDOwnerForTopology is cliByIDOwner over a topology the caller already holds.
@@ -126,16 +130,17 @@ func byIDOwnerForTopology(topo storeref.Topology, id string, work beads.Store) (
 // byIDPlanForTopology, so the pin cannot drift from the executed path without
 // one of those two changing under both.
 func cliByIDPlan(cityPath, id string, work beads.Store) (storeref.ResolvedPlan, error) {
-	return byIDPlanForTopology(byIDResidencyTopology(cityPath, nil, work, nil, id), id)
+	in := storeref.ByID{ID: id}
+	topo, err := byIDResidencyTopology(cityPath, nil, work, nil, in)
+	if err != nil {
+		return storeref.ResolvedPlan{}, err
+	}
+	return byIDPlanForTopology(topo, in)
 }
 
 // byIDPlanForTopology is the ByID plan itself, the one line both the cityPath
 // and the captured-topology forms go through.
-func byIDPlanForTopology(topo storeref.Topology, id string) (storeref.ResolvedPlan, error) {
-	return byIDIntentPlanForTopology(topo, storeref.ByID{ID: id})
-}
-
-func byIDIntentPlanForTopology(topo storeref.Topology, in storeref.ByID) (storeref.ResolvedPlan, error) {
+func byIDPlanForTopology(topo storeref.Topology, in storeref.ByID) (storeref.ResolvedPlan, error) {
 	return storeref.Plan(in, topo)
 }
 
@@ -150,7 +155,7 @@ func byIDIntentPlanForTopology(topo storeref.Topology, in storeref.ByID) (storer
 // one who hit it through `gc bd`, and a remedy attached at two of three doors
 // is the drift this file exists to close.
 func byIDOwnerRowForTopology(topo storeref.Topology, id string) (storeref.Owner, error) {
-	plan, err := byIDPlanForTopology(topo, id)
+	plan, err := byIDPlanForTopology(topo, storeref.ByID{ID: id})
 	if err != nil {
 		return storeref.Owner{}, err
 	}
@@ -195,16 +200,12 @@ func byIDBeadForTopology(topo storeref.Topology, id string) (beads.Bead, error) 
 // walks the binding legs and stops at the work axis. ok=true is a binding that
 // owns the id, with the row it already read; ok=false is "no binding answered,
 // run your own scan", and the caller then does exactly what it did before.
-func cliByIDBindingOwner(cityPath, id string) (storeref.Owner, bool, error) {
-	return cliByIDBindingOwnerIntent(cityPath, storeref.ByID{ID: id})
-}
-
-func cliByIDBindingOwnerIntent(cityPath string, in storeref.ByID) (storeref.Owner, bool, error) {
-	topo, err := byIDResidencyTopologyForIntent(cityPath, nil, newUnprobedWorkResidual(), nil, in)
+func cliByIDBindingOwner(cityPath string, in storeref.ByID) (storeref.Owner, bool, error) {
+	topo, err := byIDResidencyTopology(cityPath, nil, newUnprobedWorkResidual(), nil, in)
 	if err != nil {
 		return storeref.Owner{}, false, err
 	}
-	owner, owned, err := byIDBindingOwnerForIntent(topo, in)
+	owner, owned, err := byIDBindingOwnerForTopology(topo, in)
 	if err == nil && !owned && in.LiteralID && len(topo.Bindings) > 0 {
 		err = literalManifestReadError(cityPath, in.ID)
 	}
@@ -220,12 +221,8 @@ func cliByIDBindingOwnerIntent(cityPath string, in storeref.ByID) (storeref.Owne
 // unprobedWorkResidual sentinel, which turns a resolver that started probing
 // the work leg into a loud error here rather than a silent "the work ledger
 // owns it" on every convoy command of every relocated city.
-func byIDBindingOwnerForTopology(topo storeref.Topology, id string) (storeref.Owner, bool, error) {
-	return byIDBindingOwnerForIntent(topo, storeref.ByID{ID: id})
-}
-
-func byIDBindingOwnerForIntent(topo storeref.Topology, in storeref.ByID) (storeref.Owner, bool, error) {
-	plan, err := byIDIntentPlanForTopology(topo, in)
+func byIDBindingOwnerForTopology(topo storeref.Topology, in storeref.ByID) (storeref.Owner, bool, error) {
+	plan, err := byIDPlanForTopology(topo, in)
 	if err != nil {
 		return storeref.Owner{}, false, err
 	}

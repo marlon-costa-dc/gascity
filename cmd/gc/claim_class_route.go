@@ -434,7 +434,7 @@ func (r *hookClaimClassRoute) holds(id string) (bool, error) {
 	if known, ok := r.resident[id]; ok {
 		return known, nil
 	}
-	_, resident, err := byIDBindingOwnerForTopology(r.topology, id)
+	_, resident, err := byIDBindingOwnerForTopology(r.topology, storeref.ByID{ID: id})
 	if err != nil {
 		return false, fmt.Errorf("reading %q from the relocated class binding: %w", id, err)
 	}

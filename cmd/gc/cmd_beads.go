@@ -9,6 +9,7 @@ import (
 
 	"github.com/gastownhall/gascity/internal/api"
 	"github.com/gastownhall/gascity/internal/beads"
+	"github.com/gastownhall/gascity/internal/storeref"
 	"github.com/spf13/cobra"
 )
 
@@ -363,7 +364,7 @@ func renderBeadsShowFromAPI(cr api.CachedRead[beads.Bead], format string, remote
 // `gc storage migrate` retained in the city store, frozen at migration time and
 // reported as though it were current.
 func doBeadsShowFallback(cityPath, beadID, format string, stdout, stderr io.Writer) int {
-	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, beadID)
+	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: beadID})
 	if err != nil {
 		fmt.Fprintf(stderr, "gc beads show: %v\n", err) //nolint:errcheck // best-effort stderr
 		return 1
