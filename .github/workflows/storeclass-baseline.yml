@@ -36,7 +36,8 @@ name: storeclass baseline
 #
 # Label events do not start this workflow. It takes the same four pull request
 # types as the other required workflows, so every head pushed to a pull
-# request into main, hotfix/** or release/** gets a run. Status labels change
+# request into main, dc-use, hotfix/** or release/** gets a run, and a push to
+# main or dc-use gets one too. Status labels change
 # all day and carry no code: as triggers they would cancel and restart this
 # required check and hold a ready pull request BLOCKED at the merge handoff.
 # The job reads the pull request's labels through the API when it runs, so
