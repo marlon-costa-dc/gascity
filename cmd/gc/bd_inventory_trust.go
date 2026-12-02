@@ -24,6 +24,7 @@ import (
 	"github.com/gastownhall/gascity/internal/dispatch"
 	"github.com/gastownhall/gascity/internal/events"
 	"github.com/gastownhall/gascity/internal/fsys"
+	"github.com/gastownhall/gascity/internal/storeref"
 )
 
 // The bd trust policy for split cities: gc bd's allowlist is pinned to bd
@@ -631,9 +632,13 @@ func bdHeldByBinding(cityPath string, ids []string) (map[string]bool, error) {
 	for _, id := range ids {
 		topo := base
 		if base.Refused != nil {
-			topo = byIDResidencyTopology(cityPath, nil, newUnprobedWorkResidual(), nil, id)
+			var err error
+			topo, err = byIDResidencyTopology(cityPath, nil, newUnprobedWorkResidual(), nil, storeref.ByID{ID: id})
+			if err != nil {
+				return nil, err
+			}
 		}
-		_, owned, err := byIDBindingOwnerForTopology(topo, id)
+		_, owned, err := byIDBindingOwnerForTopology(topo, storeref.ByID{ID: id})
 		if err != nil {
 			return nil, err
 		}

@@ -227,12 +227,7 @@ import (
 // constraint: every caller plans it straight into Plan(ByID{ID: id}), and a
 // by-id plan is already id-specific (resolveByID refuses one executed for a
 // different id).
-func byIDResidencyTopology(cityPath string, cfg *config.City, work beads.Store, rigs map[string]beads.Store, id string) storeref.Topology {
-	topo, _ := byIDResidencyTopologyForIntent(cityPath, cfg, work, rigs, storeref.ByID{ID: id})
-	return topo
-}
-
-func byIDResidencyTopologyForIntent(cityPath string, cfg *config.City, work beads.Store, rigs map[string]beads.Store, in storeref.ByID) (storeref.Topology, error) {
+func byIDResidencyTopology(cityPath string, cfg *config.City, work beads.Store, rigs map[string]beads.Store, in storeref.ByID) (storeref.Topology, error) {
 	topo := residencyTopologyForCity(cityPath, cfg, work, rigs)
 	if topo.Refused == nil || len(topo.Bindings) == 0 || cityPath == "" {
 		return topo, nil
@@ -535,11 +530,7 @@ func censusCityBindingTwinsForMode(cityPath string, ids []string, literal bool) 
 	}
 	bindings, _ := residencyBindingsFromRoutes(routes)
 	for _, id := range ids {
-		if literal {
-			out[id] = bindingsTwinProofForIntent(bindings, storeref.ByID{ID: id, LiteralID: true}, manifest)
-		} else {
-			out[id] = bindingsTwinProof(bindings, id, manifest.ids, manifest.read)
-		}
+		out[id] = bindingsTwinProof(bindings, storeref.ByID{ID: id, LiteralID: literal}, manifest)
 	}
 	return out
 }
@@ -548,18 +539,14 @@ func censusCityBindingTwinsForMode(cityPath string, ids []string, literal bool) 
 // proof. Any binding denying the id denies it; the id is twinNone only when
 // there was at least one binding and EVERY one of them answered absence and
 // proved no twin.
-func bindingsTwinProof(bindings []storeref.ClassBinding, id string, manifest map[string]bool, manifestRead bool) byIDTwinProof {
-	return bindingsTwinProofForIntent(bindings, storeref.ByID{ID: id}, byIDCopyManifest{ids: manifest, read: manifestRead})
-}
-
-func bindingsTwinProofForIntent(bindings []storeref.ClassBinding, in storeref.ByID, manifest byIDCopyManifest) byIDTwinProof {
+func bindingsTwinProof(bindings []storeref.ClassBinding, in storeref.ByID, manifest byIDCopyManifest) byIDTwinProof {
 	proof := byIDTwinProof{verdict: twinUndecided}
 	if len(bindings) == 0 {
 		return proof
 	}
 	allNone := true
 	for _, b := range bindings {
-		verdict, err := bindingTwinVerdictForIntent(b, in, manifest)
+		verdict, err := bindingTwinVerdict(b, in, manifest)
 		if err != nil {
 			proof.err = err
 			return proof
@@ -627,7 +614,8 @@ func bindingsTwinProofForIntent(bindings []storeref.ClassBinding, in storeref.By
 // binding reports a fault verbatim. Carrying the fault to the refused path is
 // tracked as ga-b43fe5.
 func bindingGivesIDATwin(b storeref.ClassBinding, id string, manifest map[string]bool, manifestRead bool) bool {
-	return bindingTwinVerdict(b, id, manifest, manifestRead) == twinDeny
+	verdict, _ := bindingTwinVerdict(b, storeref.ByID{ID: id}, byIDCopyManifest{ids: manifest, read: manifestRead})
+	return verdict == twinDeny
 }
 
 // bindingTwinVerdict is bindingGivesIDATwin's decision with the one bit the
@@ -636,12 +624,12 @@ func bindingGivesIDATwin(b storeref.ClassBinding, id string, manifest map[string
 // probe of the same binding falls through too. A binding with no store decides
 // nothing (twinUndecided); the refused path reads that as no twin, as it always
 // has, and the skip reads it as "take the verdict".
-func bindingTwinVerdict(b storeref.ClassBinding, id string, manifest map[string]bool, manifestRead bool) byIDTwinVerdict {
-	verdict, _ := bindingTwinVerdictForIntent(b, storeref.ByID{ID: id}, byIDCopyManifest{ids: manifest, read: manifestRead})
-	return verdict
-}
-
-func bindingTwinVerdictForIntent(b storeref.ClassBinding, in storeref.ByID, manifest byIDCopyManifest) (byIDTwinVerdict, error) {
+//
+// The error is the literal-selector arm's alone: a literal id whose identity the
+// copy manifest cannot prove is a failure to decide, and the caller that can act
+// on it (the by-id door) surfaces it, while bindingGivesIDATwin discards it and
+// keeps denying.
+func bindingTwinVerdict(b storeref.ClassBinding, in storeref.ByID, manifest byIDCopyManifest) (byIDTwinVerdict, error) {
 	read := storeref.BindingHoldsID
 	if in.LiteralID {
 		read = storeref.BindingHoldsLiteralID

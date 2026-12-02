@@ -11567,7 +11567,7 @@ func relocatedSourceBead(t *testing.T, cityPath string, work, binding beads.Stor
 			t.Fatalf("stamping the source bead's workflow_id: %v", err)
 		}
 	}
-	if _, ownedByBinding, err := cliByIDBindingOwner(cityPath, twin.ID); err != nil || !ownedByBinding {
+	if _, ownedByBinding, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: twin.ID}); err != nil || !ownedByBinding {
 		t.Fatalf("the residency contract answers %s from the work ledger (err=%v); this fixture says nothing about the owning copy", twin.ID, err)
 	}
 	return twin.ID

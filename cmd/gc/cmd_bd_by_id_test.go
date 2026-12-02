@@ -1155,8 +1155,15 @@ func TestBdByIDSurfaceResolvesOneStoreNotAProviderPerOperation(t *testing.T) {
 	// probing bindings the plan had retired. A raw count of Get calls cannot pin
 	// this (the claim and update paths legitimately re-read the resolved bead),
 	// so the pin is on the seam.
-	if counts["cliByIDBindingOwner"] != 1 {
-		t.Errorf("%s calls cliByIDBindingOwner %d time(s), want exactly 1: residence is decided by storeref's plan, once, not by a probe this file keeps of its own", file, counts["cliByIDBindingOwner"])
+	// The seam has two entry points and they are one answer: the plain wrapper
+	// when the selector normalizes, the intent-carrying form when the owning CLI
+	// flag must be preserved literally. Pinning only the name this file happens
+	// to call today is how the pin rots: a later caller can enter through the
+	// sibling and the count stays green. The invariant is one residence probe
+	// through the seam, whichever form carries it.
+	if residence := counts["cliByIDBindingOwner"] + counts["cliByIDBindingOwnerIntent"]; residence != 1 {
+		t.Errorf("%s calls the by-ID residence seam %d time(s) (cliByIDBindingOwner=%d, cliByIDBindingOwnerIntent=%d), want exactly 1: residence is decided by storeref's plan, once, not by a probe this file keeps of its own",
+			file, residence, counts["cliByIDBindingOwner"], counts["cliByIDBindingOwnerIntent"])
 	}
 }
 
@@ -1237,7 +1244,7 @@ func TestBdByIDDoorProvesResidenceOnTheHandleItWritesThrough(t *testing.T) {
 		{name: "reserved id", id: reserved.ID, leg: "the authority leg"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			owner, owned, err := cliByIDBindingOwner(door.CityPath, tc.id)
+			owner, owned, err := cliByIDBindingOwner(door.CityPath, storeref.ByID{ID: tc.id})
 			if err != nil {
 				t.Fatalf("planning %s over %s: %v", tc.id, door.CityPath, err)
 			}
