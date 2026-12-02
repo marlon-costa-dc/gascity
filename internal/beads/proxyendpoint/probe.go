@@ -141,11 +141,13 @@ type IgnoredSentinelFlooredTable struct {
 
 // ignoredSentinelFlooredTables are in the library's probing order. events is
 // created by ignored/0019 and bd_events_journal/bd_events_seq by ignored/0022,
-// hence floors 18 and 21.
+// hence floors 18 and 21. The retired-id tombstones are created by
+// ignored/0030, so their absence leaves only 29 believable.
 var ignoredSentinelFlooredTables = []IgnoredSentinelFlooredTable{
 	{Table: "events", Floor: 18},
 	{Table: "bd_events_journal", Floor: 21},
 	{Table: "bd_events_seq", Floor: 21},
+	{Table: "wisp_id_tombstones", Floor: 29},
 }
 
 // IgnoredSentinelFlooredTables returns the ignored lane's floored sentinel

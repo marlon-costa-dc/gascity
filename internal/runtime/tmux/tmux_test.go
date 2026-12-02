@@ -3229,15 +3229,8 @@ func TestMatchesPromptPrefix(t *testing.T) {
 		{"NBSP prefix matches NBSP line", "❯" + nbsp + "hello", "❯" + nbsp, true},
 		{"NBSP prefix matches regular space line", "❯ hello", "❯" + nbsp, true},
 
-		// A selection-menu cursor drawn with the prompt glyph is an
-		// unanswered dialog, not the ready prompt (gct-lv2pe item 2: codex
-		// "Hooks need review" was declared ready on "› 1. Review hooks").
-		{"codex hook review menu row is not ready", "› 1. Review hooks", "› ", false},
-		{"codex hook review selected option is not ready", "› 2. Trust all and continue", "› ", false},
 		{"codex prompt with input still ready", "› Ask Codex to do anything", "› ", true},
 		{"codex bare prompt still ready", "› ", "› ", true},
-		{"menu row with a spaceless prefix is not ready", "› 1. Review hooks", "›", false},
-		{"menu row with extra spacing is not ready", "›   2. Trust all and continue", "› ", false},
 
 		// Empty prefix never matches
 		{"empty prefix", "❯ ", "", false},
@@ -4540,5 +4533,22 @@ func TestNewSessionWithCommandAndEnvWithholdsEmptyVarFromPaneChild(t *testing.T)
 	}
 	if strings.Contains(string(got), token) {
 		t.Fatalf("pane child received the controller token: %s", got)
+	}
+}
+
+func TestHookReviewMenuIsNotReady(t *testing.T) {
+	for _, tc := range []struct {
+		name, selected, adjacent, prefix string
+	}{
+		{"review hooks", "› 1. Review hooks", "  2. Trust all and continue", "› "},
+		{"trust all", "› 2. Trust all and continue", "  1. Review hooks", "› "},
+		{"spaceless prefix", "› 1. Review hooks", "  2. Trust all and continue", "›"},
+		{"extra spacing", "›   2. Trust all and continue", "  1. Review hooks", "› "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if paneShowsReadyPrompt([]string{tc.selected, tc.adjacent}, tc.prefix) {
+				t.Fatal("a hook-review choice must not be reported as a ready prompt")
+			}
+		})
 	}
 }

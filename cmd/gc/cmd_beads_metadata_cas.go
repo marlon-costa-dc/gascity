@@ -269,6 +269,11 @@ func beadsMetadataCASClassFlipRefusal(store beads.Store, request beadsMetadataCA
 	before, err := store.Get(request.beadID)
 	switch {
 	case err == nil:
+		if before.Metadata[request.key] != request.expected {
+			// The CAS will report a conflict and write nothing, so the class
+			// cannot flip; refusing here would misreport a stale predicate.
+			return ""
+		}
 	case errors.Is(err, beads.ErrNotFound):
 		return ""
 	case strings.TrimSpace(request.next) == "":

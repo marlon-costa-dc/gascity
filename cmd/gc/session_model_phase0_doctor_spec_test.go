@@ -258,9 +258,8 @@ start_command = "true"
 		t.Fatalf("create work bead: %v", err)
 	}
 
-	t.Setenv("GC_CITY", cityPath)
 	var stdout, stderr bytes.Buffer
-	_ = doDoctor(doctorOpts{Verbose: true, Checks: []string{"session-model", "agent-sessions"}}, &stdout, &stderr)
+	_ = doDoctor(doctorOpts{CityPath: cityPath, Verbose: true, Checks: []string{"session-model", "agent-sessions"}}, &stdout, &stderr)
 
 	out := stdout.String() + stderr.String()
 	for _, want := range []string{

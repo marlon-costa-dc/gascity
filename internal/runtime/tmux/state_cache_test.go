@@ -347,6 +347,27 @@ func TestTmuxFetcher_NoServerMapsToRuntimeUnavailable(t *testing.T) {
 	}
 }
 
+func TestTmuxFetcher_NoServerObservesPinnedSocket(t *testing.T) {
+	pinned := pinnedSocketTestEnv(t)
+	live := errors.New("live socket")
+	observed := false
+	f := &tmuxFetcher{tm: &Tmux{
+		cfg:  Config{SocketName: "bright-lights"},
+		exec: &fakeExecutor{err: ErrNoServer},
+		serverSocketObserver: func(_ context.Context, path string) error {
+			observed = true
+			if path != pinned {
+				t.Errorf("observed socket = %q, want pinned server %q", path, pinned)
+			}
+			return live
+		},
+	}}
+	snapshot, err := f.FetchState(context.Background())
+	if !observed || !errors.Is(err, live) || !errors.Is(err, gcruntime.ErrRuntimeUnavailable) {
+		t.Fatalf("FetchState() = (%+v, %v), observed %v; want the pinned live socket to keep liveness unknown", snapshot, err, observed)
+	}
+}
+
 // End to end at the cache: after a good prime, an ErrNoServer refresh must
 // preserve last-known-good (within staleTTL) instead of collapsing to empty.
 func TestStateCache_NoServerRefreshPreservesLastKnownGood(t *testing.T) {

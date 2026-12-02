@@ -27,7 +27,7 @@ func TestPreCommitFormatterPreservesFileMode(t *testing.T) {
 			fakeLint := filepath.Join(binDir, "golangci-lint")
 			writeExecutable(t, fakeLint, `#!/usr/bin/env bash
 set -euo pipefail
-if [ "$#" -ne 2 ] || [ "$1" != "fmt" ] || [ "$2" != "--stdin" ]; then
+if [ "$#" -lt 2 ] || [ "$1" != "fmt" ]; then
   echo "unexpected golangci-lint args: $*" >&2
   exit 2
 fi
@@ -35,8 +35,10 @@ if [ "$FORMATTER_EXIT" != 0 ]; then
   printf 'formatter failure\n' >&2
   exit "$FORMATTER_EXIT"
 fi
-cat
-printf '\n'
+shift
+for file in "$@"; do
+  printf '\n' >>"$file"
+done
 `)
 
 			source := filepath.Join(t.TempDir(), "needs_format.go")

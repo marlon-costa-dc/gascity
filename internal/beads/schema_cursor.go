@@ -102,10 +102,10 @@ const (
 	// fork links the bd fork release named by go.mod's replace (deps.env
 	// BD_FORK_VERSION), so the cursors follow that library;
 	// TestSchemaCursorsMatchPinnedBeads enforces the equality.
-	SchemaCursorMain = 69
+	SchemaCursorMain = 74
 	// SchemaCursorIgnored is schema.LatestIgnoredVersion() for the pinned
 	// library.
-	SchemaCursorIgnored = 27
+	SchemaCursorIgnored = 31
 )
 
 // PinnedSchemaCursors returns the pair a proxied database must already be at

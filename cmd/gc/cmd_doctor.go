@@ -87,6 +87,10 @@ type doctorOpts struct {
 	Verbose      bool
 	JSON         bool
 	CheckTimeout time.Duration
+	// CityPath overrides city resolution (env/cwd) when set. Used by tests
+	// and by callers that already know the city root, so the process-global
+	// GC_CITY env var cannot race between parallel tests in one binary.
+	CityPath string
 	// Checks holds the raw --check values, still unsplit. Empty runs every
 	// registered check, which is what a plain `gc doctor` does.
 	Checks []string
@@ -368,6 +372,7 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 		registerCityStoreCheck(doctor.NewOrderFiringCurrentCheck(cfg, cityPath,
 			doctor.WithOrderFiringCurrentLastRunFunc(
 				storeGate.OrderLastRun(cityPath, cfg, doctorOrderFiringCurrentLastRunFunc(cityPath, cfg, opts.Stderr))),
+			doctor.WithOrderFiringCurrentCitySuspended(citySuspended),
 			doctor.WithOrderFiringCurrentInapplicableFunc(func(a orders.Order) (string, bool) {
 				return orderInapplicableBackend(cityPath, cfg, a)
 			}),
@@ -456,9 +461,9 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 				sessionSPErr = err
 			} else {
 				registry := doctorSessionRegistry(cityPath, cfg)
-				register(doctor.NewAgentSessionsCheck(cfg, cityName, st, sp, registry))
+				register(doctor.NewAgentSessionsCheck(cfg, cityName, st, sp, registry, citySuspended))
 				register(doctor.NewZombieSessionsCheck(cfg, cityName, st, sp))
-				register(doctor.NewOrphanSessionsCheck(cfg, cityName, st, sp, registry))
+				register(doctor.NewOrphanSessionsCheck(cfg, cityName, st, sp, registry, citySuspended))
 				sessionSP = sp
 			}
 		}
@@ -738,10 +743,16 @@ func gatherSupervisorUnitOwnership(pid int) doctor.SupervisorUnitOwnership {
 // doDoctor runs the health checks and prints results. With opts.Checks set it
 // runs only those checks and derives the exit code from them alone.
 func doDoctor(opts doctorOpts, stdout, stderr io.Writer) int {
-	cityPath, err := resolveCity()
-	if err != nil {
-		fmt.Fprintf(stderr, "gc doctor: %v\n", err) //nolint:errcheck // best-effort stderr
-		return 1
+	var cityPath string
+	var err error
+	if strings.TrimSpace(opts.CityPath) != "" {
+		cityPath = opts.CityPath
+	} else {
+		cityPath, err = resolveCity()
+		if err != nil {
+			fmt.Fprintf(stderr, "gc doctor: %v\n", err) //nolint:errcheck // best-effort stderr
+			return 1
+		}
 	}
 
 	// Deliberately no d.Wait() here: gc doctor's whole point in bounding a check

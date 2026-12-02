@@ -280,6 +280,13 @@ func launchPhase2RealTransportSession(t *testing.T, tc phase2ProviderCase, mater
 		errorDetail = startupDeliveredErr.Error()
 	}
 
+	if inputErr == nil && phase2ObservedNudgeText(observedInput) != materialized.Nudge {
+		currentInput, currentInputErr := os.ReadFile(inputPath)
+		pane, paneErr := sp.Peek(sessionName, 40)
+		t.Logf("nudge fixture observed=%q current=%q read_error=%v pane=%q pane_error=%v start_elapsed=%s",
+			phase2ObservedNudgeText(observedInput), currentInput, currentInputErr, pane, paneErr, startElapsed)
+	}
+
 	return phase2RealTransportRun{
 		Transport:                "tmux",
 		SocketName:               guard.SocketName(),

@@ -90,6 +90,9 @@ type Intent interface{ intent() }
 // ByID is one bead, read or write-after-read.
 type ByID struct {
 	ID string
+	// LiteralID keeps the caller's selector byte-for-byte. The default keeps
+	// the existing command-id behavior of trimming surrounding whitespace.
+	LiteralID bool
 
 	// WorkAxis, when set, supplies the work legs for an id NO binding namespace
 	// claims — and is consulted for nothing else.
@@ -264,11 +267,14 @@ func planFor(i Intent, t Topology) (ResolvedPlan, error) {
 
 // planByID builds the by-id probe list.
 func planByID(in ByID, t Topology) (ResolvedPlan, error) {
-	id := strings.TrimSpace(in.ID)
+	id := in.ID
+	if !in.LiteralID {
+		id = strings.TrimSpace(id)
+	}
 	if id == "" {
 		return ResolvedPlan{}, errors.New("storeref: ByID requires a bead id")
 	}
-	plan := ResolvedPlan{Mode: ModeFirstOwner, ID: id}
+	plan := ResolvedPlan{Mode: ModeFirstOwner, ID: id, LiteralID: in.LiteralID}
 
 	// The reserved namespaces are disjoint, so an id inside ONE binding's
 	// namespace is never resident in another: that binding alone leads. An id
@@ -736,6 +742,9 @@ func resolveByID(p ResolvedPlan, id string, bindingOnly bool) (Owner, bool, erro
 		// a relic one, where the plan declared it).
 		b, err := probeReader(leg).Get(id)
 		if err == nil {
+			if p.LiteralID && b.ID != id {
+				return Owner{Ref: leg.Leg.Ref}, false, fmt.Errorf("reading literal id %q from %s returned a different id %q", id, legName(leg.Leg.Ref), b.ID)
+			}
 			owner := ownerOf(leg.Leg)
 			owner.Bead, owner.Read = b, true
 			return owner, true, nil
@@ -759,12 +768,14 @@ func resolveByID(p ResolvedPlan, id string, bindingOnly bool) (Owner, bool, erro
 
 // checkFirstOwnerPlan refuses a plan a first-owner executor cannot run: another
 // mode, a by-id plan resolved for a different id, or no legs. It returns the
-// trimmed id.
+// id under the plan's declared normalization.
 func checkFirstOwnerPlan(p ResolvedPlan, id, executor string) (string, error) {
 	if p.Mode != ModeFirstOwner {
 		return "", fmt.Errorf("storeref: %s needs a %s plan, got %s", executor, ModeFirstOwner, p.Mode)
 	}
-	id = strings.TrimSpace(id)
+	if !p.LiteralID {
+		id = strings.TrimSpace(id)
+	}
 	if p.ID != "" && p.ID != id {
 		return "", fmt.Errorf("storeref: plan was resolved for %q, executed for %q — a by-id plan is id-specific", p.ID, id)
 	}

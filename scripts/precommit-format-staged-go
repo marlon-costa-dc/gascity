@@ -25,4 +25,6 @@ fi
 # minutes on an already loaded host, while the formatter itself rewrites only
 # the files whose content changes. The chunk keeps the argument list bounded
 # and the formatter's own config applies exactly as before.
-printf '%s\0' "${files[@]}" | xargs -0 -r -n 200 "$formatter" fmt
+for ((offset = 0; offset < ${#files[@]}; offset += 200)); do
+	"$formatter" fmt "${files[@]:offset:200}"
+done

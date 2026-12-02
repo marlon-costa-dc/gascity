@@ -66,64 +66,76 @@ func identifiersContain(ids []string, want string) bool {
 }
 
 func TestNamepoolAliasClaimKeepsSeatAwake(t *testing.T) {
-	cfg := namepoolPoolConfig()
-	holder := sessiontest.SeedBead(t, namepoolSessionBead("ga-furiosa", "polecat-ga-furiosa", "rig/furiosa"))
-	idle := sessiontest.SeedBead(t, namepoolSessionBead("ga-nux", "polecat-ga-nux", "rig/nux"))
-	work := []beads.Bead{{ID: "wb-1", Status: "in_progress", Assignee: "rig/furiosa"}}
+	for _, memberName := range []string{"furiosa", "polecat"} {
+		t.Run(memberName, func(t *testing.T) {
+			cfg := namepoolPoolConfig()
+			cfg.Agents[0].NamepoolNames[0] = memberName
+			alias := "rig/" + memberName
+			holder := sessiontest.SeedBead(t, namepoolSessionBead("ga-furiosa", "polecat-ga-furiosa", alias))
+			idle := sessiontest.SeedBead(t, namepoolSessionBead("ga-nux", "polecat-ga-nux", "rig/nux"))
+			work := []beads.Bead{{ID: "wb-1", Status: "in_progress", Assignee: alias}}
 
-	input := buildAwakeInputFromReconciler(cfg, t.TempDir(), []sessionpkg.Info{holder, idle},
-		map[string]int{"rig/polecat": 0}, nil, nil, nil, nil, work, []bool{false}, nil, nil, time.Now().UTC())
-	if got := input.SessionBeads[0].Alias; got != "rig/furiosa" {
-		t.Fatalf("awake input alias = %q, want the namepool alias %q", got, "rig/furiosa")
-	}
+			input := buildAwakeInputFromReconciler(cfg, t.TempDir(), []sessionpkg.Info{holder, idle},
+				map[string]int{"rig/polecat": 0}, nil, nil, nil, nil, work, []bool{false}, nil, nil, time.Now().UTC())
+			if got := input.SessionBeads[0].Alias; got != alias {
+				t.Fatalf("awake input alias = %q, want the namepool alias %q", got, alias)
+			}
 
-	result := ComputeAwakeSet(input)
-	got := result["polecat-ga-furiosa"]
-	if !got.ShouldWake || got.Reason != "assigned-work" {
-		t.Fatalf("namepool seat holding alias-form work: decision = %+v, want awake for assigned-work", got)
-	}
-	if !got.HasAssignedWork || !got.AssignedWorkClaimed || got.AssignedWorkBeadID != "wb-1" {
-		t.Fatalf("namepool seat holding alias-form work: decision = %+v, want claimed wb-1", got)
-	}
-	if other := result["polecat-ga-nux"]; other.ShouldWake || other.HasAssignedWork {
-		t.Fatalf("work-free namepool seat: decision = %+v, want not awake with zero demand", other)
+			result := ComputeAwakeSet(input)
+			got := result["polecat-ga-furiosa"]
+			if !got.ShouldWake || got.Reason != "assigned-work" {
+				t.Fatalf("namepool seat holding alias-form work: decision = %+v, want awake for assigned-work", got)
+			}
+			if !got.HasAssignedWork || !got.AssignedWorkClaimed || got.AssignedWorkBeadID != "wb-1" {
+				t.Fatalf("namepool seat holding alias-form work: decision = %+v, want claimed wb-1", got)
+			}
+			if other := result["polecat-ga-nux"]; other.ShouldWake || other.HasAssignedWork {
+				t.Fatalf("work-free namepool seat: decision = %+v, want not awake with zero demand", other)
+			}
+		})
 	}
 }
 
 func TestNamepoolAliasClaimBlocksDrainAndReuse(t *testing.T) {
-	cfg := namepoolPoolConfig()
-	bead := namepoolSessionBead("ga-furiosa", "polecat-ga-furiosa", "rig/furiosa")
-	info := sessiontest.SeedBead(t, bead)
+	for _, memberName := range []string{"furiosa", "polecat"} {
+		t.Run(memberName, func(t *testing.T) {
+			cfg := namepoolPoolConfig()
+			cfg.Agents[0].NamepoolNames[0] = memberName
+			alias := "rig/" + memberName
+			bead := namepoolSessionBead("ga-furiosa", "polecat-ga-furiosa", alias)
+			info := sessiontest.SeedBead(t, bead)
 
-	for name, ids := range map[string][]string{
-		"bead": sessionAssignmentIdentifiersForConfig(bead, cfg),
-		"info": sessionAssignmentIdentifiersForConfigInfo(info, cfg),
-	} {
-		if !identifiersContain(ids, "rig/furiosa") {
-			t.Fatalf("%s assignment identifiers %v omit the namepool alias", name, ids)
-		}
-	}
+			for name, ids := range map[string][]string{
+				"bead": sessionAssignmentIdentifiersForConfig(bead, cfg),
+				"info": sessionAssignmentIdentifiersForConfigInfo(info, cfg),
+			} {
+				if !identifiersContain(ids, alias) {
+					t.Fatalf("%s assignment identifiers %v omit the namepool alias", name, ids)
+				}
+			}
 
-	store := beads.NewMemStore()
-	mustCreateInProgressWork(t, store, "rig/furiosa")
-	has, err := sessionHasOpenAssignedWorkForConfigInfo(testSeatWork("", cfg, store, nil), info)
-	if err != nil {
-		t.Fatalf("sessionHasOpenAssignedWorkForConfigInfo: %v", err)
-	}
-	if !has {
-		t.Fatal("drain guard missed alias-form work held by a namepool seat")
-	}
-	closeGate, err := sessionHasOpenAssignedWorkForReachableStoreForCloseGate(testSeatWork("", cfg, store, nil), info)
-	if err != nil {
-		t.Fatalf("sessionHasOpenAssignedWorkForReachableStoreForCloseGate: %v", err)
-	}
-	if !closeGate {
-		t.Fatal("drain-ack close gate missed alias-form work held by a namepool seat")
-	}
+			store := beads.NewMemStore()
+			mustCreateInProgressWork(t, store, alias)
+			has, err := sessionHasOpenAssignedWorkForConfigInfo(testSeatWork("", cfg, store, nil), info)
+			if err != nil {
+				t.Fatalf("sessionHasOpenAssignedWorkForConfigInfo: %v", err)
+			}
+			if !has {
+				t.Fatal("drain guard missed alias-form work held by a namepool seat")
+			}
+			closeGate, err := sessionHasOpenAssignedWorkForReachableStoreForCloseGate(testSeatWork("", cfg, store, nil), info)
+			if err != nil {
+				t.Fatalf("sessionHasOpenAssignedWorkForReachableStoreForCloseGate: %v", err)
+			}
+			if !closeGate {
+				t.Fatal("drain-ack close gate missed alias-form work held by a namepool seat")
+			}
 
-	work := []beads.Bead{{ID: "wb-1", Status: "in_progress", Assignee: "rig/furiosa"}}
-	if !sessionBeadHasAssignedWorkInfo(work, info, cfg) {
-		t.Fatal("pool reuse guard missed alias-form work held by a namepool seat")
+			work := []beads.Bead{{ID: "wb-1", Status: "in_progress", Assignee: alias}}
+			if !sessionBeadHasAssignedWorkInfo(work, info, cfg) {
+				t.Fatal("pool reuse guard missed alias-form work held by a namepool seat")
+			}
+		})
 	}
 }
 

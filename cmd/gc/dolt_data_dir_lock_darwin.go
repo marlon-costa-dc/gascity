@@ -3,21 +3,40 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"fmt"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/gastownhall/gascity/internal/processgroup"
 )
+
+// lsofLockHoldersRunner runs lsof and keeps stderr, where lsof reports the
+// processes it could not inspect. Tests substitute it.
+var lsofLockHoldersRunner = func(args ...string) (stdout, stderr []byte, err error) {
+	return lsofOutputWithStderr(args...)
+}
 
 // managedDoltLsofLockHolders lists every process with lockPath open. The
 // listing is complete only for processes lsof can inspect (those running as
-// gc's uid, or every process when gc runs as root); -w suppresses the warning
-// for the rest. Combined with the caller's successful conflicting-flock probe,
-// a sole open target is then the sole possible holder: an flock holder must
-// retain an open descriptor. Any lsof failure remains indeterminate and
-// therefore fails closed.
+// gc's uid, or every process when gc runs as root). -w would hide the warning
+// that one could not be inspected, so lsof runs without it and any stderr
+// output makes the listing indeterminate: a sole open target is the sole
+// possible holder only on a complete listing, and an flock holder must retain
+// an open descriptor. Any lsof failure remains indeterminate and fails closed.
 var managedDoltLsofLockHolders = func(lockPath string) ([]byte, error) {
-	return lsofOutput("-w", "-F0p", lockPath)
+	out, warnings, err := lsofLockHoldersRunner("-F0p", lockPath)
+	if err != nil {
+		return nil, err
+	}
+	if msg := strings.TrimSpace(string(warnings)); msg != "" {
+		return nil, fmt.Errorf("lsof could not inspect every process (listing may be incomplete): %s", msg)
+	}
+	return out, nil
 }
 
 // managedDoltLockHolderPIDs resolves flock ownership on Darwin through lsof.
@@ -55,4 +74,28 @@ func parseManagedDoltLsofHolderPIDs(out []byte) ([]int, error) {
 	}
 	sort.Ints(pids)
 	return pids, nil
+}
+
+// lsofOutputWithStderr runs lsof under the shared timeout and returns stdout
+// and stderr separately, so the caller can refuse an incomplete listing.
+func lsofOutputWithStderr(args ...string) (stdout, stderr []byte, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), lsofCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "lsof", args...)
+	cmd.WaitDelay = 100 * time.Millisecond
+	processgroup.StartCommandInNewGroup(cmd)
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return processgroup.KillCommandGroup(cmd, 0, processgroup.Options{})
+	}
+	var out, errOut bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+	runErr := cmd.Run()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return out.Bytes(), errOut.Bytes(), fmt.Errorf("lsof: %w", ctxErr)
+	}
+	return out.Bytes(), errOut.Bytes(), runErr
 }

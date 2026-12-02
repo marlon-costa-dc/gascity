@@ -65,7 +65,8 @@ func snapshotProcRoot(t *testing.T, pids ...int) string {
 // duration of fn.
 func scanSnapshot(t *testing.T, fn func(), pids ...int) {
 	t.Helper()
-	proctable.SetScanRootForTesting(t, snapshotProcRoot(t, pids...))
+	root := snapshotProcRoot(t, pids...)
+	proctable.SetScanRootForTesting(t, root)
 	fn()
 }
 
@@ -566,15 +567,37 @@ func checkCrossSessionOrphanScan(t *testing.T) runtime.LiveRuntime {
 	}
 
 	// The empty-id scan is the orphan sweep's: only reparented roots
-	// (proctable.OrphanCandidate, mc-ygved), so the live agent, still this
-	// test's child, is not in it, and the dead session's escaped tool is.
+	// (proctable.OrphanCandidate, mc-ygved). Preserve the captured parent so
+	// the scan exercises the init or ancestor subreaper that adopted the tool,
+	// while the live session's parent edges remain excluded.
 	var found []runtime.LiveRuntime
-	scanSnapshot(t, func() { found = findOnly(t, p, "") }, liveAgent, liveTool, deadAgent, deadTool)
+	root := snapshotProcRoot(t, liveAgent, liveTool, deadAgent, deadTool)
+	proctable.SetScanRootForTesting(t, root)
+	found = findOnly(t, p, "")
 	byPID := make(map[int]runtime.LiveRuntime, len(found))
 	for _, r := range found {
 		byPID[r.PID] = r
 	}
 	if len(found) != 1 {
+		t.Logf("fixture scanner pid=%d parent=%d", os.Getpid(), os.Getppid())
+		for _, pid := range []int{liveAgent, liveTool, deadAgent, deadTool} {
+			dir := filepath.Join(root, strconv.Itoa(pid))
+			stat, statErr := os.ReadFile(filepath.Join(dir, "stat"))
+			comm, commErr := os.ReadFile(filepath.Join(dir, "comm"))
+			end := strings.LastIndexByte(string(stat), ')')
+			fields := strings.Fields(string(stat)[end+1:])
+			if statErr != nil || commErr != nil || end < 0 || len(fields) < 2 {
+				t.Logf("fixture pid=%d stat_error=%v comm_error=%v stat_fields=%d", pid, statErr, commErr, len(fields))
+				continue
+			}
+			t.Logf("fixture pid=%d executable=%q state=%s ppid=%s", pid, strings.TrimSpace(string(comm)), fields[0], fields[1])
+			if pid == deadTool {
+				parentDir := filepath.Join("/proc", fields[1])
+				parentStat, parentStatErr := os.ReadFile(filepath.Join(parentDir, "stat"))
+				parentComm, parentCommErr := os.ReadFile(filepath.Join(parentDir, "comm"))
+				t.Logf("fixture modeled parent pid=%s host_stat=%q stat_error=%v host_comm=%q comm_error=%v", fields[1], strings.TrimSpace(string(parentStat)), parentStatErr, strings.TrimSpace(string(parentComm)), parentCommErr)
+			}
+		}
 		t.Fatalf("found = %+v, want the dead session's tool root alone", found)
 	}
 	if r, ok := byPID[deadTool]; !ok || r.IsTracked || r.ProviderName != "" {

@@ -17,18 +17,15 @@
 # and `git apply --index` supplies the underlying escape guards, so a hostile
 # patch can at most rewrite generated doc files on its own PR branch.
 #
-# SECURITY MODEL (App token): the gastownhall-autofix GitHub App's private
-# key is a secret of this repo's `autofix` environment, whose deployment-
-# branch policy allows only `main`, so only a job running on main (this one,
-# via workflow_run) can read it; the minted token itself is scoped to this
-# one repo with contents:write only.
-#
 # TOKEN NOTE: pushes made with the default GITHUB_TOKEN do not retrigger PR
-# checks. On same-repo PRs the push step mints a short-lived installation
-# token for the gastownhall-autofix GitHub App (contents:write, scoped to
-# this repo only) and uses that instead. Fork PRs always get the apply-recipe
-# comment - no token we hold can push to a fork, so the mint step is skipped
-# for them.
+# checks; the fix still lands and the check needs a manual re-run. Upstream
+# mints a gastownhall-autofix App token for this push, but that App and its
+# `autofix` environment secrets belong to upstream's organisation and do not
+# exist in this fork: minting here failed the job outright (run 46665701726,
+# "The 'client-id' (or deprecated 'app-id') input must be set to a
+# non-empty string"). This fork therefore pushes with the workflow token,
+# which already carries `contents: write` above. Fork PRs always get the
+# apply-recipe comment - no token we hold can push to a fork.
 
 name: Docs Autofix
 
@@ -82,22 +79,6 @@ jobs:
           ls -la "${RUNNER_TEMP}/docs-patch"
           echo "found=true" >> "$GITHUB_OUTPUT"
 
-      # Same-repo PRs only: no token we hold can push to a fork, and a fork's
-      # head_repository can even be absent (deleted fork), so this mints
-      # nothing for it and the push script falls back to the apply-recipe
-      # comment. app-token outputs are empty (not failed) when the step is
-      # skipped, which is what the fallback below relies on.
-      - name: Mint autofix app token
-        id: app-token
-        if: github.event.workflow_run.head_repository.full_name == github.repository
-        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3 # v3
-        with:
-          app-id: ${{ secrets.AUTOFIX_APP_ID }}
-          private-key: ${{ secrets.AUTOFIX_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-
       - name: Push regen commit or leave apply recipe
         if: steps.patch.outputs.found == 'true'
         env:
@@ -110,9 +91,9 @@ jobs:
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           # Split tokens: gh api calls (PR lookup, comments) always use the
           # workflow token, which carries this job's pull-requests:write; the
-          # App token is used ONLY for the git push, so it needs no more
-          # than contents:write.
+          # push uses the same workflow token and therefore does not retrigger
+          # PR checks (see TOKEN NOTE above).
           GH_TOKEN: ${{ github.token }}
-          PUSH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
-          AUTOFIX_TOKEN_KIND: ${{ steps.app-token.outputs.token && 'app' || 'default' }}
+          PUSH_TOKEN: ${{ github.token }}
+          AUTOFIX_TOKEN_KIND: default
         run: ./scripts/docs-autofix-push.sh

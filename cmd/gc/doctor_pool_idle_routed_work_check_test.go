@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/config"
@@ -573,6 +574,110 @@ func TestPoolIdleRoutedWorkCheckStopsWhenAbandoned(t *testing.T) {
 	lists, routed := store.calls()
 	if opened != 0 || lists != 0 || len(routed) != 0 {
 		t.Fatalf("abandoned check kept issuing store calls: opened=%d sessionLists=%d routed=%v", opened, lists, routed)
+	}
+}
+
+func TestPoolIdleRoutedWorkCheckBudgetExhaustedReportsDeterministicPartial(t *testing.T) {
+	cityDir := t.TempDir()
+	// Enough suspended-agent-free templates that the scan must cross the
+	// (already expired) budget between scopes: two scopes worth of stores.
+	cfg := &config.City{
+		Agents: []config.Agent{{Name: "builder", Dir: "gascity"}},
+	}
+	store := beads.NewMemStoreFrom(0, []beads.Bead{
+		poolIdleWorkSessionBead("gascity/builder", "active", ""),
+		poolIdleWorkRoutedBead("gascity/builder", ""),
+	}, nil)
+
+	check := newPoolIdleRoutedWorkCheck(cfg, cityDir, func(_ string) (beads.Store, error) {
+		return store, nil
+	})
+	// A clock that jumps a minute per call: the first read seeds the
+	// deadline, the second (the first scope check) is already past it.
+	base := time.Now()
+	calls := 0
+	check.now = func() time.Time {
+		calls++
+		return base.Add(time.Duration(calls) * time.Minute)
+	}
+
+	result := check.Run(&doctor.CheckContext{})
+	if result.Status != doctor.StatusWarning {
+		t.Fatalf("status = %v, want warning (deterministic partial, not abandonment): %#v", result.Status, result)
+	}
+	if result.TimedOut {
+		t.Fatalf("TimedOut = true, want the check to settle its own outcome: %#v", result)
+	}
+	details := strings.Join(result.Details, "\n")
+	if !strings.Contains(details, "check budget exhausted") {
+		t.Fatalf("details missing the budget-exhausted note:\n%s", details)
+	}
+}
+
+func TestPoolIdleRoutedWorkCheckZeroBudgetUsesDefaultAndFinds(t *testing.T) {
+	cityDir := t.TempDir()
+	cfg := &config.City{
+		Agents: []config.Agent{{Name: "builder", Dir: "gascity"}},
+	}
+	store := beads.NewMemStoreFrom(0, []beads.Bead{
+		poolIdleWorkSessionBead("gascity/builder", "active", ""),
+		poolIdleWorkRoutedBead("gascity/builder", ""),
+	}, nil)
+
+	check := newPoolIdleRoutedWorkCheck(cfg, cityDir, func(_ string) (beads.Store, error) {
+		return store, nil
+	})
+	check.budget = 0 // default applies
+
+	result := check.Run(&doctor.CheckContext{})
+	if result.Status != doctor.StatusWarning {
+		t.Fatalf("status = %v, want warning: %#v", result.Status, result)
+	}
+	details := strings.Join(result.Details, "\n")
+	if !strings.Contains(details, "GA-1") {
+		t.Fatalf("details missing the routed bead under the default budget:\n%s", details)
+	}
+}
+
+// poolIdleSessionListCountingStore counts the session-ledger reads a scope
+// scan issues.
+type poolIdleSessionListCountingStore struct {
+	beads.Store
+	sessionLists int
+}
+
+func (s *poolIdleSessionListCountingStore) List(q beads.ListQuery) ([]beads.Bead, error) {
+	if q.Label == "gc:session" {
+		s.sessionLists++
+	}
+	return s.Store.List(q)
+}
+
+// The session ledger is read once per scope, not once per template: each
+// read returns every session bead (closed included), so a per-template read
+// multiplied the scan by the template count and abandoned whole scopes at
+// the budget on a city with dozens of pool templates (gct-qpvnr).
+func TestPoolIdleRoutedWorkCheckReadsSessionLedgerOncePerScope(t *testing.T) {
+	cityDir := t.TempDir()
+	cfg := &config.City{Agents: []config.Agent{
+		{Name: "builder", Dir: "gascity"},
+		{Name: "reviewer", Dir: "gascity"},
+		{Name: "tester", Dir: "gascity"},
+	}}
+	store := &poolIdleSessionListCountingStore{Store: beads.NewMemStoreFrom(0, []beads.Bead{
+		poolIdleWorkSessionBead("gascity/reviewer", "active", ""),
+		poolIdleWorkRoutedBead("gascity/reviewer", ""),
+	}, nil)}
+
+	result := newPoolIdleRoutedWorkCheck(cfg, cityDir, func(string) (beads.Store, error) {
+		return store, nil
+	}).Run(&doctor.CheckContext{})
+
+	if result.Status != doctor.StatusWarning || !strings.Contains(strings.Join(result.Details, "\n"), "gascity/reviewer") {
+		t.Fatalf("result = %#v, want the reviewer finding", result)
+	}
+	if store.sessionLists != 1 {
+		t.Fatalf("session ledger reads = %d, want 1 for 3 templates in one scope", store.sessionLists)
 	}
 }
 

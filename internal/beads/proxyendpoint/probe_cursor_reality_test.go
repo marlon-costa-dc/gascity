@@ -101,6 +101,33 @@ func TestProbeSessionReadsTheIgnoredLanesCursorReality(t *testing.T) {
 			wantEffective: 18,
 		},
 		{
+			name:          "missing retired-id tombstones contradict an at-latest cursor",
+			absentTables:  map[string]bool{"wisp_id_tombstones": true},
+			ignored:       31,
+			wantLimited:   true,
+			wantFloor:     29,
+			wantMissing:   "wisp_id_tombstones",
+			wantEffective: 29,
+		},
+		{
+			name:          "an older missing table lowers the tombstone replay floor",
+			absentTables:  map[string]bool{"wisp_id_tombstones": true, "events": true},
+			ignored:       31,
+			wantLimited:   true,
+			wantFloor:     18,
+			wantMissing:   "events",
+			wantEffective: 18,
+		},
+		{
+			name:          "missing tombstones do not raise a pre-tombstone cursor",
+			absentTables:  map[string]bool{"wisp_id_tombstones": true},
+			ignored:       27,
+			wantLimited:   true,
+			wantFloor:     29,
+			wantMissing:   "wisp_id_tombstones",
+			wantEffective: 27,
+		},
+		{
 			// Equal floors keep the first absent table the library probed.
 			name:          "an equal floor keeps the first absent floored table",
 			absentTables:  map[string]bool{"bd_events_journal": true, "bd_events_seq": true},

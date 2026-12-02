@@ -22,7 +22,8 @@ const (
 	// queue entry's merge-group commit. Reviewed delta: one trigger, no new
 	// job, step command or permission; scripts/ci_merge_queue_test.go pins
 	// what each event expression yields on it.
-	expectedCITriggersHash = "869922e05434e56d0b7fe8245e29529edc9616efac89ce4ba068edf7faa3f69b"
+	// Fork integration: also run the same checks on pushes to dc-use.
+	expectedCITriggersHash = "b572f51525d31589bf571fd14e650962d407698925c40ee5e1ca323542fb7547"
 	// Bumped for the beads-topology-acceptance job: the bd/dolt-backed topology
 	// shapes had never executed in CI — every job lacked a bd with
 	// --proxied-server, so each test skipped and a suite that ran nothing
@@ -360,7 +361,8 @@ const (
 	// file, a header) and two upload steps added; no new job, trigger, needs
 	// entry or permission (permissions stay contents: read), and the
 	// selectors, -count=1, filters and timeouts are unchanged.
-	expectedCIExecutionHash     = "417130401aea97981e2676f51e74186454a6fd4110a1adc94e8ecf96bc7b1795"
+	// Fork integration also retains its GitHub-hosted runner-policy bootstrap.
+	expectedCIExecutionHash     = "0082cbb21e216f8486ec944786537905f84f1f0222da874fc55875385d37d51b"
 	expectedNightlyTriggersHash = "0a4400a09ac567e90adf8be1232eef1f14e36efd8dba3e143aa6e36f5b7a36f5"
 	// Nightly: reviewed delta Beads v1.3.0-rc.2 -> v1.3.0, then (round3 review,
 	// completeness) one new job, beads-proxied-perf: ubuntu-latest,

@@ -15,7 +15,10 @@ sh_test(
     name = "check_gomod_replace_test",
     srcs = ["check-gomod-replace.sh"],
     args = ["$(rootpath //:go.mod)"],
-    data = ["//:go.mod"],
+    data = [
+        "//:deps.env",
+        "//:go.mod",
+    ],
 )
 
 # Scans every non-test Go file (the guard skips _test.go, testdata/ and
@@ -72,6 +75,8 @@ sh_test(
         "$(rootpath //cmd/gc)",
     ],
     data = [
+        "//:deps.env",
+        "//:go.mod",
         "//:go.sum",
         "//cmd/gc",
     ],
@@ -236,6 +241,12 @@ go_test(
         "//tools/bazel/rules:openapi_base_spec.bzl",
     ],
     shard_count = 6,
+    # These contracts invoke installed host tools and their filesystem caches.
+    tags = [
+        "external",
+        "no-remote",
+        "no-sandbox",
+    ],
     deps = [
         "//internal/bazeltest",
         "//internal/deps",

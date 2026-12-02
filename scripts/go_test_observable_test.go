@@ -160,6 +160,19 @@ func TestGoTestObservableRecordsValidFailureWithoutChangingProductStatus(t *test
 	}
 }
 
+func TestGoTestObservableRendersBuildDiagnostics(t *testing.T) {
+	const diagnostic = "fixture.go:3:2: undefined: missingSymbol"
+	events := strings.Join([]string{
+		`{"Action":"build-output","ImportPath":"example","Output":"` + diagnostic + `\n"}`,
+		`{"Action":"build-fail","ImportPath":"example"}`,
+		`{"Action":"fail","Package":"example","Elapsed":0,"FailedBuild":"example"}`,
+	}, "\n") + "\n"
+	_, status, output := runObservableCaptureFailure(t, events, 1)
+	if status != 1 || !strings.Contains(string(output), diagnostic) {
+		t.Fatalf("build failure exit = %d, want 1 with compiler diagnostic:\n%s", status, output)
+	}
+}
+
 func TestGoTestObservableSkipsTimingWhenModuleIdentityIsUnavailable(t *testing.T) {
 	t.Parallel()
 
@@ -308,15 +321,6 @@ exit 99
 
 func scriptCommand(repoRoot, name string, args ...string) *exec.Cmd {
 	return exec.Command(filepath.Join(repoRoot, "scripts", name), args...)
-}
-
-func goEnvValue(t *testing.T, key string) string {
-	t.Helper()
-	out, err := exec.Command("go", "env", key).Output()
-	if err != nil {
-		t.Fatalf("go env %s: %v", key, err)
-	}
-	return strings.TrimSpace(string(out))
 }
 
 func runObservableTestLogPath(t *testing.T, repoRoot, tmpDir string) string {

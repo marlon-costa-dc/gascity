@@ -114,6 +114,7 @@ def is_regular_file(path: str) -> bool:
 
 
 def main(argv: list[str]) -> int:
+    os.environ.pop("GOROOT", None)
     if len(argv) != 3 or argv[1] != "fmt-check-changed":
         print("usage: ci-static-select fmt-check-changed GOLANGCI_LINT", file=sys.stderr)
         return 2

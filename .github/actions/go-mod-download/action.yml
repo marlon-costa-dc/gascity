@@ -58,7 +58,11 @@ runs:
 
     - name: Download Go modules (retried)
       shell: bash
-      run: '"$GITHUB_ACTION_PATH/../../scripts/go-mod-download-retry.sh"'
+      run: |
+        script="$GITHUB_ACTION_PATH/../../scripts/go-mod-download-retry.sh"
+        # Windows hands GITHUB_ACTION_PATH as a drive path; normalize it for bash.
+        if command -v cygpath >/dev/null 2>&1; then script="$(cygpath -u "$script")"; fi
+        bash "$script"
 
     # The go command trusts a cached .ziphash without re-hashing its zip, so
     # verify every module against go.sum before any build step or save; a
@@ -66,7 +70,10 @@ runs:
     - name: Verify Go modules against go.sum
       id: verify
       shell: bash
-      run: '"$GITHUB_ACTION_PATH/../../scripts/go-mod-verify-cache.sh"'
+      run: |
+        script="$GITHUB_ACTION_PATH/../../scripts/go-mod-verify-cache.sh"
+        if command -v cygpath >/dev/null 2>&1; then script="$(cygpath -u "$script")"; fi
+        bash "$script"
 
     - name: Save Go module download cache
       if: >-

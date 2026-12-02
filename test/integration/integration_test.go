@@ -244,14 +244,14 @@ func TestMain(m *testing.M) {
 	} else if bazeltest.IsBazel() {
 		// Under bazel the pinned bd ships prebuilt in runfiles as a data dep
 		// (http_archive of the same release the go-test CI installs).
-		if bd := runfilesBinaryAt("bd_bin_v1_3_4", "bd"); bd != "" {
+		if bd := runfilesBinaryAt("bd_bin_fork", "bd"); bd != "" {
 			realBDBinary = bd
 		}
 	} else {
 		var err error
-		realBDBinary, err = buildPinnedIntegrationBDBinary(tmpDir)
+		realBDBinary, err = installPinnedIntegrationBDBinary(tmpDir)
 		if err != nil {
-			panic("integration: building pinned bd binary: " + err.Error())
+			panic("integration: installing pinned bd binary: " + err.Error())
 		}
 	}
 	// Every real bd this suite runs — directly, through the file-store shim, or
@@ -530,11 +530,11 @@ func binaryOverride(envName string) (string, bool, error) {
 	return path, true, nil
 }
 
-// buildPinnedIntegrationBDBinary builds bd from the exact Beads module that
-// the integration test binary and gc both import. Resolving PATH here lets an
-// older host bd open the database after gc has migrated it, producing a schema
-// skew that obscures the workflow under test.
-func buildPinnedIntegrationBDBinary(tmpDir string) (string, error) {
+// installPinnedIntegrationBDBinary installs the release paired with the Beads
+// module that the integration test binary and gc both import. Resolving PATH
+// here lets an older host bd open the database after gc has migrated it,
+// producing a schema skew that obscures the workflow under test.
+func installPinnedIntegrationBDBinary(tmpDir string) (string, error) {
 	version, err := pinnedIntegrationBeadsModuleVersion()
 	if err != nil {
 		return "", err
@@ -543,13 +543,13 @@ func buildPinnedIntegrationBDBinary(tmpDir string) (string, error) {
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return "", fmt.Errorf("create pinned bd directory: %w", err)
 	}
-	// CGO_ENABLED=1 + gms_pure_go is the embedded-capable bd build (per beads
-	// INSTALLING.md): the pinned bd's `bd init` defaults to embedded Dolt,
-	// which a CGO_ENABLED=0 binary refuses at runtime.
-	cmd := exec.Command("go", "install", "-tags", "gms_pure_go", "github.com/steveyegge/beads/cmd/bd@"+version)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=1", "GOBIN="+binDir)
+	// The canonical installer verifies the release checksum and resolves the
+	// fork pairing in deps.env; go install with @version ignores go.mod's replace.
+	installer := filepath.Join(findModuleRoot(), ".github", "scripts", "install-bd-archive.sh")
+	cmd := exec.Command("bash", installer, version)
+	cmd.Env = append(os.Environ(), "BD_INSTALL_BIN_DIR="+binDir)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("go install github.com/steveyegge/beads/cmd/bd@%s: %w\n%s", version, err, out)
+		return "", fmt.Errorf("install pinned bd %s: %w\n%s", version, err, out)
 	}
 	return filepath.Join(binDir, "bd"), nil
 }

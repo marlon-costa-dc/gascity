@@ -22,6 +22,7 @@ import (
 // flagged blocked although nothing blocks them.
 type blockedRepairFixture struct {
 	dir    string
+	db     string
 	run    beads.CommandRunner
 	hidden []string // over-blocked ids `bd ready` should list
 }
@@ -106,6 +107,7 @@ func newBlockedRepairFixture(t *testing.T, bdPath string, overBlock bool) blocke
 	must(db, "dolt", "sql", "-q", "UPDATE issues SET is_blocked = 1 WHERE id IN ('"+related+"', '"+found+"')")
 	must(db, "dolt", "add", "-A")
 	must(db, "dolt", "commit", "-m", "simulate beads#7037 over-blocking")
+	f.db = db
 	f.hidden = []string{related, found}
 	return f
 }
@@ -130,6 +132,36 @@ func (f blockedRepairFixture) ready(t *testing.T) []string {
 	return ids
 }
 
+func (f blockedRepairFixture) requireBlockedFlags(t *testing.T, want int) {
+	t.Helper()
+	query := "SELECT id, is_blocked FROM issues WHERE id IN ('" + strings.Join(f.hidden, "', '") + "')"
+	out, err := f.run(f.db, "dolt", "sql", "-r", "json", "-q", query)
+	if err != nil {
+		t.Fatalf("read stored blocked flags: %v\n%s", err, out)
+	}
+	var result struct {
+		Rows []struct {
+			ID      string `json:"id"`
+			Blocked int    `json:"is_blocked"`
+		} `json:"rows"`
+	}
+	if err := json.Unmarshal(out, &result); err != nil {
+		t.Fatalf("parse stored blocked flags: %v\n%s", err, out)
+	}
+	flags := make(map[string]int, len(result.Rows))
+	for _, row := range result.Rows {
+		flags[row.ID] = row.Blocked
+	}
+	if len(flags) != len(f.hidden) {
+		t.Fatalf("stored blocked flags = %v, want rows for %v", flags, f.hidden)
+	}
+	for _, id := range f.hidden {
+		if got, ok := flags[id]; !ok || got != want {
+			t.Fatalf("stored is_blocked for %s = %d (present %t), want %d", id, got, ok, want)
+		}
+	}
+}
+
 func (f blockedRepairFixture) repair(t *testing.T) (*events.Fake, string) {
 	t.Helper()
 	rec := events.NewFake()
@@ -142,15 +174,16 @@ func (f blockedRepairFixture) repair(t *testing.T) (*events.Fake, string) {
 }
 
 // TestBlockedRepairOnRealBdRestoresOverBlockedWork runs the upgrade repair
-// against the bd under test on a store carrying beads#7037's damage: the hidden
-// work reappears in `bd ready`, the marker records the bd version, and the next
-// start does nothing.
+// against the bd under test on a store carrying beads#7037's damage: stored
+// flags are repaired, work remains visible through ready's stale-flag filter,
+// the marker records the bd version, and the next start does nothing.
 func TestBlockedRepairOnRealBdRestoresOverBlockedWork(t *testing.T) {
 	f := newBlockedRepairFixture(t, requireBlockedRepairTools(t), true)
 	before := f.ready(t)
+	f.requireBlockedFlags(t, 1)
 	for _, id := range f.hidden {
-		if slices.Contains(before, id) {
-			t.Fatalf("fixture is not over-blocked: %s is ready before the repair (%v)", id, before)
+		if !slices.Contains(before, id) {
+			t.Fatalf("%s is hidden by a stale blocked flag before the repair: %v", id, before)
 		}
 	}
 
@@ -168,7 +201,11 @@ func TestBlockedRepairOnRealBdRestoresOverBlockedWork(t *testing.T) {
 	if payload.RowsCorrected != 2 || payload.Scope != "city" || payload.BDVersion == "" {
 		t.Fatalf("payload = %+v", payload)
 	}
+	f.requireBlockedFlags(t, 0)
 	after := f.ready(t)
+	if !slices.Equal(before, after) {
+		t.Fatalf("repair changed ready work: before %v after %v", before, after)
+	}
 	for _, id := range f.hidden {
 		if !slices.Contains(after, id) {
 			t.Fatalf("%s still hidden from bd ready after the repair: %v", id, after)

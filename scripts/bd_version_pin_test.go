@@ -196,6 +196,9 @@ func TestBDVersionPins(t *testing.T) {
 	if bdVersion != bdPrev {
 		requiredReleases = append(requiredReleases, bdVersion)
 	}
+	if forkVersion := env["BD_FORK_VERSION"]; forkVersion != "" {
+		requiredReleases = append(requiredReleases, forkVersion)
+	}
 	for _, release := range requiredReleases {
 		for _, tuple := range []string{"linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"} {
 			want := release + ":" + tuple

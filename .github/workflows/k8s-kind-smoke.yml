@@ -51,7 +51,10 @@ jobs:
   # pull request is path-routed, and the summary classifies that skip.
   route:
     name: Route kind smoke
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    # The route job selects the pool, so it cannot itself require that pool:
+    # a repository without Blacksmith (this fork) queued it forever and the
+    # smoke never started (run 46653090903).
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       runner_2vcpu: ${{ steps.policy.outputs.runner_2vcpu }}

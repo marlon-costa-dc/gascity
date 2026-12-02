@@ -860,22 +860,17 @@ func (f *tmuxFetcher) FetchState(ctx context.Context) (runtimeStateSnapshot, err
 			// the whole city not-running. See ga-jnavd.
 			return runtimeStateSnapshot{Sessions: make(map[string]sessionRuntimeState)}, nil
 		}
-		if isNoServerError(err) {
-			// An unreachable tmux server is an observation FAILURE, not the
-			// fact "no sessions exist". Returning an empty *success* here let
-			// refresh() overwrite the cache's last-known-good and instantly
-			// report every session as not-running, so a brief server blip (a
-			// supervisor restart, a transient socket stall) drove the
-			// reconciler to drain/close healthy pool slots. Surface it as
-			// runtime.ErrRuntimeUnavailable instead: refresh() then preserves
-			// last-known-good until the existing staleTTL cliff, bounding the
-			// trust window. Genuine session ends evict from the cache via
-			// Stop()/EvictSession, so they are not masked by this preservation
-			// (the only residual is an externally-killed LAST session, whose
-			// cleanup is delayed by at most staleTTL — the intended trade).
-			// isNoServerError still matches the wrapped error (it contains the
-			// original "no server running" cause), so downstream absorbers are
-			// unaffected.
+		if errors.Is(err, ErrNoServer) {
+			// A protocol failure alone cannot distinguish an absent server
+			// from a live server whose socket is inaccessible. Corroborate
+			// absence using the same socket owner used before session creation.
+			if f.tm.cfg.SocketName != "" {
+				observationErr := f.tm.observeServerSocket(ctx, f.tm.serverSocketPath())
+				if observationErr == nil {
+					return runtimeStateSnapshot{Sessions: make(map[string]sessionRuntimeState)}, nil
+				}
+				return runtimeStateSnapshot{}, fmt.Errorf("%w: %w: %w", runtime.ErrRuntimeUnavailable, err, observationErr)
+			}
 			return runtimeStateSnapshot{}, fmt.Errorf("%w: %w", runtime.ErrRuntimeUnavailable, err)
 		}
 		return runtimeStateSnapshot{}, err

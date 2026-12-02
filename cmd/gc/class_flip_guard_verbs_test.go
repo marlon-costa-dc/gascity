@@ -150,6 +150,38 @@ func TestGcBdSplitAllowlistDecidesEveryCommand(t *testing.T) {
 			t.Errorf("refused alias %q is not in any inventory", alias)
 		}
 	}
+
+	fork := bdflags.InventoryByName("bd-1.3.4-dc.1")
+	if fork == nil {
+		t.Fatal("missing pinned fork inventory bd-1.3.4-dc.1")
+	}
+	for _, tc := range []struct {
+		name   string
+		argv   []string
+		refuse bool
+	}{
+		{"blocked listing", []string{"blocked"}, false},
+		{"blocked stdin IDs", []string{"blocked", "--flags"}, true},
+		{"blocked raw stdin IDs", []string{"blocked", "--flags", "--raw"}, true},
+		{"blocked raw qualifier", []string{"blocked", "--raw"}, true},
+		{"count status", []string{"count", "--status", "open"}, false},
+		{"count parent", []string{"count", "--parent", "demo-1"}, true},
+		{"count parent inline", []string{"count", "--parent=demo-1"}, true},
+		{"label remove exact", []string{"label", "remove", "demo-1", "triaged"}, false},
+		{"label remove prefix", []string{"label", "remove", "demo-1", "--prefix", "gc:"}, true},
+		{"label remove prefix multiple IDs", []string{"label", "remove", "demo-1", "demo-2", "--prefix", "gc:"}, true},
+	} {
+		t.Run("fork/"+tc.name, func(t *testing.T) {
+			res := resolveBdSplitCommand(fork, tc.argv, "/scope")
+			if tc.refuse {
+				if !strings.Contains(res.refusal, "not vetted for this command") {
+					t.Errorf("gc bd %s: want unvetted-flag refusal, got %q", strings.Join(tc.argv, " "), res.refusal)
+				}
+			} else if res.refusal != "" {
+				t.Errorf("gc bd %s: prior command shape was refused: %s", strings.Join(tc.argv, " "), res.refusal)
+			}
+		})
+	}
 }
 
 // declaredInSomeInventory reports whether some inventory declares long on path.

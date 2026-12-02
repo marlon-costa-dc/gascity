@@ -635,3 +635,35 @@ func TestTheVerdictScansThroughAWrapperWhoseBackingCannotAnswer(t *testing.T) {
 		})
 	}
 }
+
+func TestBindingHoldsLiteralIDPreservesSelectorAndRejectsAnotherRow(t *testing.T) {
+	const id = " ga-9 "
+	f := newT1()
+	store := &literalIDStore{namedStore: f.legStore(ClassRef(infraClasses)), rows: map[string]beads.Bead{"ga-9": {ID: "ga-9"}}}
+	binding := censusBinding(store)
+	if held, err := BindingHoldsLiteralID(binding, id); err != nil || held {
+		t.Fatalf("normalized neighbor answered literal selector: held=%v err=%v", held, err)
+	}
+	if !slices.Equal(store.seen, []string{id}) {
+		t.Fatalf("Get selectors = %q, want exact %q", store.seen, id)
+	}
+	store.rows[id] = beads.Bead{ID: id}
+	if held, err := BindingHoldsLiteralID(binding, id); err != nil || !held {
+		t.Fatalf("exact row: held=%v err=%v", held, err)
+	}
+	store.rows[id] = beads.Bead{ID: "ga-9"}
+	if held, err := BindingHoldsLiteralID(binding, id); err == nil || held {
+		t.Fatalf("a different returned id proved literal presence: held=%v err=%v", held, err)
+	}
+	if held, err := BindingHoldsID(binding, id); err != nil || !held {
+		t.Fatalf("legacy point-read contract changed: held=%v err=%v", held, err)
+	}
+	fault := errors.New("binding read failed")
+	store.err = fault
+	if _, err := BindingHoldsLiteralID(binding, id); !errors.Is(err, fault) {
+		t.Fatalf("read error = %v, want the original fault", err)
+	}
+	if _, err := BindingHoldsLiteralID(ClassBinding{}, id); !errors.Is(err, ErrBindingHasNoStore) {
+		t.Fatalf("missing store error = %v", err)
+	}
+}

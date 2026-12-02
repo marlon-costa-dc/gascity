@@ -126,9 +126,8 @@ func TestNativeDoltStoreApplyGraphPlanMidPlanFailureLeavesZeroRows(t *testing.T)
 
 // TestNativeDoltStoreApplyGraphPlanOverCapSucceedsAtomicallyOnEmbeddedDolt is
 // the reviewer's G3 HIGH-2 probe: a plan whose batch representation exceeds
-// issueops.MaxApplyBatchItems (41 nodes, 40 of them carrying both a
-// ParentKey and AssignAfterCreate, expanding to 41 creates + 40 parent-child
-// dep_adds + 40 deferred assignee updates = 121 items) used to hard-fail with
+// issueops.MaxApplyBatchItems (one root create plus a create, parent-child
+// dep_add and deferred assignee update per child) used to hard-fail with
 // *GraphApplyTooLargeError on EVERY backend, including this real embedded
 // one that has a working beadslib.RunInTransaction and therefore never
 // needed BatchApplier's cap at all. It must now succeed, atomically, through
@@ -136,7 +135,7 @@ func TestNativeDoltStoreApplyGraphPlanMidPlanFailureLeavesZeroRows(t *testing.T)
 func TestNativeDoltStoreApplyGraphPlanOverCapSucceedsAtomicallyOnEmbeddedDolt(t *testing.T) {
 	store := openRealNativeDoltStoreForFacade(t, "graph-apply-over-cap")
 
-	const childCount = 40
+	const childCount = issueops.MaxApplyBatchItems/3 + 1
 	nodes := make([]GraphApplyNode, 0, childCount+1)
 	nodes = append(nodes, GraphApplyNode{Key: "root", Title: "Root"})
 	for i := 0; i < childCount; i++ {
@@ -151,8 +150,12 @@ func TestNativeDoltStoreApplyGraphPlanOverCapSucceedsAtomicallyOnEmbeddedDolt(t 
 	plan := &GraphApplyPlan{CommitMessage: "gc: over-cap graph apply", Nodes: nodes}
 
 	wantItems := (childCount + 1) + childCount + childCount // creates + parent links + assigns
-	if wantItems != 121 {
-		t.Fatalf("test construction error: wantItems = %d, want 121", wantItems)
+	req, err := nativeGraphApplyBatchRequest(plan, store.actor, false, false)
+	if err != nil {
+		t.Fatalf("nativeGraphApplyBatchRequest: %v", err)
+	}
+	if len(req.Items) != wantItems {
+		t.Fatalf("test construction error: batch has %d items, want %d", len(req.Items), wantItems)
 	}
 	if wantItems <= issueops.MaxApplyBatchItems {
 		t.Fatalf("test construction error: %d items does not exceed the %d-item cap", wantItems, issueops.MaxApplyBatchItems)

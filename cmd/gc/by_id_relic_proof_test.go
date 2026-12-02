@@ -820,3 +820,181 @@ func TestRelicProofByIDRefusesAClassOwnedRelicPrecisely(t *testing.T) {
 		}
 	}
 }
+
+func TestLiteralRelicProofKeepsManifestIdentityAndSeparateMemoEntries(t *testing.T) {
+	for _, literalFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("literal first=%v", literalFirst), func(t *testing.T) {
+			cityPath, _ := refusedSQLiteBindingCity(t, nil, []string{" gc-collected "})
+			normal := func() {
+				proof := byIDTwinProofsFor(cityPath, []string{"gc-collected"})["gc-collected"]
+				if proof.verdict != twinDeny || proof.err != nil {
+					t.Fatalf("legacy manifest proof changed: %+v", proof)
+				}
+			}
+			literal := func() {
+				proofs := byIDTwinProofsForMode(cityPath, []string{"gc-collected", " gc-collected ", " gc-work "}, true)
+				if got := proofs["gc-collected"]; got.verdict != twinUndecided || got.err == nil {
+					t.Fatalf("normalized memo or record answered the literal collision: %+v", got)
+				}
+				if got := proofs[" gc-collected "]; got.verdict != twinDeny || got.err != nil {
+					t.Fatalf("exact manifest record lost its proof: %+v", got)
+				}
+				if got := proofs[" gc-work "]; got.verdict != twinNone || got.err != nil {
+					t.Fatalf("absence from both projections did not remain a clean miss: %+v", got)
+				}
+			}
+			if literalFirst {
+				literal()
+				normal()
+			} else {
+				normal()
+				literal()
+			}
+			if _, owned, err := cliByIDBindingOwnerIntent(cityPath, storeref.ByID{ID: " gc-collected ", LiteralID: true}); owned || !errors.Is(err, storeref.ErrProvenRelicRefusal) {
+				t.Fatalf("collected literal relic: owned=%v err=%v", owned, err)
+			}
+			if _, owned, err := cliByIDBindingOwnerIntent(cityPath, storeref.ByID{ID: "gc-collected", LiteralID: true}); owned || err == nil || errors.Is(err, storeref.ErrProvenRelicRefusal) {
+				t.Fatalf("literal collision was treated as absence or exact proof: owned=%v err=%v", owned, err)
+			}
+			if _, owned, err := cliByIDBindingOwnerIntent(cityPath, storeref.ByID{ID: " gc-work ", LiteralID: true}); owned || err != nil {
+				t.Fatalf("unrelated literal work id did not remain a clean miss: owned=%v err=%v", owned, err)
+			}
+		})
+	}
+}
+
+func TestLiteralRelicProofDoesNotLoseACollectedIDAfterManifestRewrite(t *testing.T) {
+	const id = " gc-collected "
+	cityPath, target := refusedSQLiteBindingCity(t, []string{id}, []string{id})
+	manifest, recorded, err := readInfraCopyManifestRecord(target)
+	if err != nil || !recorded || !manifest.LiteralIDs[id] || !manifest.IDs[strings.TrimSpace(id)] {
+		t.Fatalf("reading the original copy: recorded=%v manifest=%+v err=%v", recorded, manifest, err)
+	}
+	// recover-stranded extends this normalized set, then uses the rewrite owner.
+	extended := append(sortedMapKeys(manifest.IDs), "gc-recovered")
+	if err := rewriteInfraCopyManifest(target, manifest, extended, manifest.Created); err != nil {
+		t.Fatal(err)
+	}
+	rewritten, recorded, err := readInfraCopyManifestRecord(target)
+	if err != nil || !recorded || rewritten.LiteralIDs[id] || !rewritten.LiteralIDs[strings.TrimSpace(id)] {
+		t.Fatalf("rewrite did not reproduce the lost spelling: recorded=%v manifest=%+v err=%v", recorded, rewritten, err)
+	}
+	binding, err := openInfraDestination(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := binding.Delete(id); err != nil {
+		_ = closeBeadStoreHandle(binding)
+		t.Fatalf("collecting the original literal row: %v", err)
+	}
+	if err := closeBeadStoreHandle(binding); err != nil {
+		t.Fatal(err)
+	}
+	// The metadata-only path must refuse the ambiguity even before a census
+	// has populated the memo; a served funnel must not open another binding.
+	if err := literalManifestReadError(cityPath, id); err == nil {
+		t.Fatal("a rewritten spelling became literal absence without a prior census")
+	}
+	if proof := byIDTwinProofForIntent(cityPath, storeref.ByID{ID: id, LiteralID: true}); proof.verdict != twinUndecided || proof.err == nil {
+		t.Fatalf("the rewritten, collected literal id became absence: %+v", proof)
+	}
+	var stdout, stderr bytes.Buffer
+	args := []string{"blocked", "--parent", id}
+	if code, handled := maybeRouteBdByID(cityPath, "", args, &stdout, &stderr); code != 1 || !handled || !strings.Contains(stderr.String(), "cannot distinguish literal id") {
+		t.Fatalf("the collected parent reached the work fallback: code=%d handled=%v stderr=%q", code, handled, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	args = []string{"blocked", "--parent", " gc-work "}
+	if code, handled := maybeRouteBdByID(cityPath, "", args, &stdout, &stderr); code != 0 || handled || stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Fatalf("an unrelated literal work parent was refused: code=%d handled=%v stdout=%q stderr=%q", code, handled, stdout.String(), stderr.String())
+	}
+}
+
+func TestLiteralRelicProofCannotTreatAmbiguousRecordsAsAbsence(t *testing.T) {
+	for _, id := range []string{"#gc-comment", " \t", "gc-line\nbreak", "gc-return\r"} {
+		t.Run(fmt.Sprintf("%q", id), func(t *testing.T) {
+			var held []string
+			if strings.TrimSpace(id) != "" {
+				held = []string{id}
+			}
+			cityPath, target := refusedSQLiteBindingCity(t, held, []string{id})
+			if len(held) > 0 {
+				binding, err := openInfraDestination(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				row, err := binding.Get(id)
+				if err != nil || row.ID != id {
+					_ = closeBeadStoreHandle(binding)
+					t.Fatalf("the store did not admit and preserve the literal id: row=%+v err=%v", row, err)
+				}
+				if err := binding.Delete(id); err != nil {
+					_ = closeBeadStoreHandle(binding)
+					t.Fatal(err)
+				}
+				if err := closeBeadStoreHandle(binding); err != nil {
+					t.Fatal(err)
+				}
+			}
+			proof := byIDTwinProofForIntent(cityPath, storeref.ByID{ID: id, LiteralID: true})
+			if proof.verdict != twinUndecided || proof.err == nil {
+				t.Fatalf("unrepresentable literal id became absence: %+v", proof)
+			}
+			if _, owned, err := cliByIDBindingOwnerIntent(cityPath, storeref.ByID{ID: id, LiteralID: true}); owned || err == nil {
+				t.Fatalf("ambiguous identity fell through: owned=%v err=%v", owned, err)
+			}
+			if !strings.ContainsRune(id, '\r') {
+				if proof := byIDTwinProofForIntent(cityPath, storeref.ByID{ID: "gc-work", LiteralID: true}); proof.verdict != twinNone || proof.err != nil {
+					t.Fatalf("an unrelated, representable work id was refused: %+v", proof)
+				}
+			}
+		})
+	}
+	cityPath, target := refusedSQLiteBindingCity(t, nil, []string{"gc-other"})
+	if err := os.WriteFile(target.ManifestPath(), []byte("gc-other\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if proof := byIDTwinProofForIntent(cityPath, storeref.ByID{ID: "gc-work", LiteralID: true}); proof.verdict != twinUndecided || proof.err == nil {
+		t.Fatalf("CRLF manifest became literal absence proof: %+v", proof)
+	}
+	if proof := byIDTwinProofsFor(cityPath, []string{"gc-work"})["gc-work"]; proof.verdict != twinNone || proof.err != nil {
+		t.Fatalf("legacy CRLF proof changed: %+v", proof)
+	}
+}
+
+func TestLiteralRelicProofUnionsRigRecordsWithoutTrimming(t *testing.T) {
+	cityPath := t.TempDir()
+	target := infraBindingTarget{Root: t.TempDir()}
+	cfg := &config.City{Rigs: []config.Rig{{Name: "packs"}}}
+	location := newRigImportLocation(target, cityPath, "packs")
+	if err := os.WriteFile(location.MarkerPath(), []byte("imported\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(location.ManifestPath(), []byte(" gp-imported \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	city := byIDCopyManifest{ids: map[string]bool{" gc-city ": true}, normalized: map[string]bool{"gc-city": true}, read: true}
+	literal := unionRigImportManifestsForMode(city, cityPath, cfg, target, true)
+	if literal.err != nil || !literal.read || !literal.ids[" gc-city "] || !literal.ids[" gp-imported "] || literal.ids["gp-imported"] {
+		t.Fatalf("literal rig union lost identity: %+v", literal)
+	}
+	for _, id := range []string{"gc-city", "gp-imported", "\tgp-imported\t"} {
+		if err := literal.literalIdentityError(id); err == nil {
+			t.Fatalf("the union lost a normalized collision for %q", id)
+		}
+	}
+	if err := literal.literalIdentityError(" gc-work "); err != nil {
+		t.Fatalf("the union refused an unrelated literal work id: %v", err)
+	}
+	legacy := unionRigImportManifests(map[string]bool{"gc-city": true}, cityPath, cfg, target)
+	if !legacy["gc-city"] || !legacy["gp-imported"] {
+		t.Fatalf("legacy rig union changed: %v", legacy)
+	}
+	if err := os.WriteFile(location.ManifestPath(), []byte("gp-imported\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if proof := unionRigImportManifestsForMode(city, cityPath, cfg, target, true); proof.err == nil {
+		t.Fatalf("ambiguous rig record supplied literal evidence: %+v", proof)
+	}
+}

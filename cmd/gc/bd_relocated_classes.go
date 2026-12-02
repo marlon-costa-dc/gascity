@@ -165,15 +165,16 @@ func bdRelocatedClassOverrideEnabled() bool {
 //
 // The selector surface is COMPLETE, and that is checkable rather than hopeful:
 // --metadata-field — the only bd flag whose value side is a key=value predicate
-// on a read — is registered on exactly three subcommands (list.go, ready.go,
-// search.go in the pinned beads module), and every one of them is refused by
+// on a read — is registered on exactly four subcommands (list.go, count.go,
+// ready.go, search.go in the pinned beads module), and every one is refused by
 // this map or by bdRelocatedClassBlindVerbs.
 // TestBdRelocatedClassGuardCoversEverySelectorVerb pins that against bdflags so
-// a fourth cannot appear unguarded.
+// another selector verb cannot appear unguarded.
 var bdRelocatedClassGuardedVerbs = map[string]bdRelocatedClassScan{
 	"sql":    beads.RelocatedClassesInSQL,
 	"query":  beads.RelocatedClassesInQueryExpr,
 	"list":   beads.RelocatedClassesInSelector,
+	"count":  beads.RelocatedClassesInSelector,
 	"search": beads.RelocatedClassesInSelector,
 }
 

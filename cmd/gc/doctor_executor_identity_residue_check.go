@@ -151,8 +151,7 @@ func (c *executorIdentityResidueCheck) collect() (findings []executorIdentityRes
 			skipped = append(skipped, fmt.Sprintf("%s skipped: opening bead store: %v", sc.label, err))
 			continue
 		}
-		rigName := strings.TrimPrefix(sc.label, "rig ")
-		scopes = append(scopes, residueScope{label: sc.label, store: store, sessionless: splitRigGraphRelicFree(cliStorageRoutes(c.cityPath), rigName)})
+		scopes = append(scopes, residueScope{label: sc.label, store: store, sessionless: splitRigGraphRelicFree(cliStorageRoutes(c.cityPath), sc.rig)})
 	}
 	if len(scopes) == 0 {
 		return nil, skipped

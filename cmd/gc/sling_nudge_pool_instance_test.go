@@ -30,6 +30,7 @@ func namepoolAgentForNudgeTest() config.Agent {
 // running, the nudge resolves the live instance and is delivered instead of
 // failing the config lookup on the instance name.
 func TestDoSlingNudgeNamepoolInstanceReachesRunningSession(t *testing.T) {
+	t.Setenv("GC_BEADS", "file")
 	runner := newFakeRunner()
 	sp := runtime.NewFake()
 	const sessionName = "gastown__polecat-th-dpcg1"

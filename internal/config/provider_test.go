@@ -275,6 +275,18 @@ func TestBuiltinProvidersReturnsNewMap(t *testing.T) {
 	}
 }
 
+func TestBuiltinProviderLookupMatchesCatalog(t *testing.T) {
+	for name, want := range BuiltinProviders() {
+		got, ok := builtinProvider(name)
+		if !ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("builtinProvider(%q) = %+v, %v, want %+v, true", name, got, ok, want)
+		}
+	}
+	if got, ok := builtinProvider(""); ok || !reflect.DeepEqual(got, ProviderSpec{}) {
+		t.Errorf("builtinProvider(empty) = %+v, %v, want zero, false", got, ok)
+	}
+}
+
 // TestBuiltinProvidersOpenCode verifies the opencode provider keeps startup
 // instructions out of bare argv. OpenCode treats positional prompt payloads as
 // project paths in TUI mode, so tmux startup delivery must use --prompt.

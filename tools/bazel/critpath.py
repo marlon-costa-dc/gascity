@@ -30,33 +30,37 @@ THE OPTIMIZATION LOOP
   GOAL: T1 bazel test elapsed ≤ 60s.
 
 Usage:
-  critpath.py PROFILE [--budget SECONDS] [--tier NAME]
+  critpath.py PROFILE [PROFILE ...] [--budget SECONDS] [--tier NAME]
 Exit code 1 iff --budget given and elapsed exceeds it.
 """
 import json, sys, re, argparse
 
 def main():
     ap = argparse.ArgumentParser(add_help=False)
-    ap.add_argument("profile")
+    ap.add_argument("profiles", nargs="+")
     ap.add_argument("--budget", type=float, default=None)
     ap.add_argument("--tier", default="T1")
     args = ap.parse_args()
 
-    prof = json.load(open(args.profile))
-    ev = prof.get("traceEvents", [])
-    elapsed = max((e.get("dur", 0) for e in ev if e.get("name") == "buildTargets"), default=0) / 1e6
-    cps = sorted((e for e in ev if e.get("cat") == "critical path component" and e.get("dur", 0) > 1e6),
-                 key=lambda e: e["dur"], reverse=True)
-    cp = cps[0]["dur"] / 1e6 if cps else 0.0
+    elapsed = wall = gate = 0.0
+    cps = []
+    for profile in args.profiles:
+        prof = json.load(open(profile))
+        ev = prof.get("traceEvents", [])
+        phase_elapsed = max((e.get("dur", 0) for e in ev if e.get("name") == "buildTargets"), default=0) / 1e6
+        ts_list = [e.get("ts", 0) for e in ev if e.get("ts")]
+        phase_wall = (max(ts_list) - min(ts_list)) / 1e6 if ts_list else 0.0
+        elapsed += phase_elapsed
+        wall += phase_wall
+        gate += max(phase_elapsed, phase_wall)
+        cps.extend(e for e in ev if e.get("cat") == "critical path component" and e.get("dur", 0) > 0)
+        if len(args.profiles) > 1:
+            print(f"[{args.tier}] phase {profile}: build {phase_elapsed:.1f}s, wall {phase_wall:.1f}s")
+    cps.sort(key=lambda e: e["dur"], reverse=True)
+    cp = sum(e["dur"] for e in cps) / 1e6
     gap = elapsed - cp
     pct = (gap / elapsed * 100) if elapsed else 0.0
 
-    import time as _t
-    wall = 0.0
-    # wall clock: earliest-to-latest event timestamp span
-    ts_list = [e.get('ts', 0) for e in ev if e.get('ts')]
-    if ts_list:
-        wall = (max(ts_list) - min(ts_list)) / 1e6
     print(f"[{args.tier}] wall clock     {wall:7.1f}s   (server boot → last action)")
     print(f"[{args.tier}] elapsed        {elapsed:7.1f}s   (build graph)")
     print(f"[{args.tier}] critical path  {cp:7.1f}s   ({', '.join(e['name'].split('action ')[-1][:44] for e in cps[:2])})")
@@ -77,7 +81,6 @@ def main():
         print("      or add a runner disk cache so inputs are not re-hashed.")
 
     if args.budget is not None:
-        gate = max(elapsed, wall)
         if gate > args.budget:
             print(f"\nBUDGET: FAIL — {gate:.1f}s > {args.budget:.0f}s ({args.tier})")
             return 1

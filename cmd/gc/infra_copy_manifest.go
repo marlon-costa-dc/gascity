@@ -177,6 +177,11 @@ var infraManifestClockSlack = time.Second
 type infraCopyManifest struct {
 	// IDs is the set of ids the copy was proven to deliver.
 	IDs map[string]bool
+	// LiteralIDs preserves each bare record before the legacy reader trims it.
+	// LiteralIDsError records a spelling whose identity the format cannot prove;
+	// it does not change the interpretation used by existing manifest readers.
+	LiteralIDs      map[string]bool
+	LiteralIDsError error
 	// Created is each id's created_at when the manifest recorded one. A zero
 	// time records that the bead carries none (#gc:no-created-at). An id with
 	// no entry is a legacy entry.
@@ -495,9 +500,12 @@ func readInfraCopyManifestRecordAt(path, markerPath string) (infraCopyManifest, 
 		}
 		return infraCopyManifest{}, false, fmt.Errorf("reading the infra copy manifest %s: %w", path, err)
 	}
-	manifest := infraCopyManifest{IDs: make(map[string]bool), Created: make(map[string]time.Time), Generation: coordclass.GenerationLegacy}
+	manifest := infraCopyManifest{IDs: make(map[string]bool), LiteralIDs: make(map[string]bool), Created: make(map[string]time.Time), Generation: coordclass.GenerationLegacy}
 	annotated := false
 	for _, raw := range strings.Split(string(contents), "\n") {
+		if strings.ContainsRune(raw, '\r') {
+			manifest.LiteralIDsError = fmt.Errorf("reading literal ids from the infra copy manifest %s: a carriage return is ambiguous with a line ending", path)
+		}
 		line := strings.TrimSpace(raw)
 		switch {
 		case line == "":
@@ -566,6 +574,7 @@ func readInfraCopyManifestRecordAt(path, markerPath string) (infraCopyManifest, 
 			// An annotation this build does not know: never an id.
 		default:
 			manifest.IDs[line] = true
+			manifest.LiteralIDs[raw] = true
 		}
 	}
 	// The file's modification time is never read: see "Legacy entries". A

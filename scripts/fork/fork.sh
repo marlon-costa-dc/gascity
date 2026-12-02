@@ -156,6 +156,7 @@ cmd_pair() {
 	[[ -f deps.env ]] || die "pair needs deps.env"
 	local module="github.com/steveyegge/beads" required fork_repo tag
 	required=$(go list -m -f '{{.Version}}' "$module") || die "go.mod does not require $module"
+	[[ "$required" =~ $release_re ]] || die "linked beads version must be a release, got: $required"
 	# The bd fork is this fork owner's fork of the repository the module lives in.
 	local module_repo owner
 	module_repo=$(gh api "repos/${module#github.com/}" --jq .full_name)
@@ -164,22 +165,35 @@ cmd_pair() {
 	[[ -n "$fork_repo" ]] || die "$owner has no fork of $module_repo"
 	tag="${1:-}"
 	if [[ -z "$tag" ]]; then
-		tag=$(gh release list -R "$fork_repo" --limit 100 --json tagName --jq '.[].tagName' | grep -E "^${required}-[a-z]{2,3}\.[0-9]+$" | sort -rV | head -n 1)
+		local releases candidate
+		releases=$(gh api "repos/${fork_repo}/releases" --paginate --slurp |
+			jq -r 'add | sort_by(.published_at) | reverse | .[] | select(.draft == false and ((.published_at // "") != "")) | .tag_name') ||
+			die "could not list published releases of $fork_repo"
+		while IFS= read -r candidate; do
+			if [[ "$candidate" == "$required"-* && "${candidate#"$required"-}" =~ ^(dc|f[a-z])\.[0-9]+$ ]]; then
+				tag=$candidate
+				break
+			fi
+		done <<<"$releases"
 	fi
-	# The label is the fork's own, not this script's: gc pairs with whatever
-	# release the linked module's fork published (dc for beads, fc here). The
-	# check is that the tag names the required upstream version, carries a
-	# fork label, and exists as a published release on the fork repository.
-	[[ "$tag" =~ ^${required}-[a-z]{2,3}\.[0-9]+$ ]] || die "bd fork tag must be ${required}-<label>.N naming the linked version, got: ${tag:-none}"
-	gh release view "$tag" -R "$fork_repo" --json tagName >/dev/null 2>&1 ||
-		die "bd fork tag ${tag@Q} is not a published release on ${fork_repo}"
+	[[ "$tag" == "$required"-* && "${tag#"$required"-}" =~ ^(dc|f[a-z])\.[0-9]+$ ]] ||
+		die "bd fork tag must be ${required}-dc.N or ${required}-f<letter>.N (the linked version), got: ${tag:-none}"
+	local release
+	release=$(gh release view "$tag" -R "$fork_repo" --json tagName,isDraft,publishedAt) ||
+		die "$fork_repo $tag must be a published release"
+	jq -e --arg tag "$tag" '.tagName == $tag and .isDraft == false and ((.publishedAt // "") != "")' <<<"$release" >/dev/null ||
+		die "$fork_repo $tag must be a published release"
 	go mod edit -replace "${module}=github.com/${fork_repo}@${tag}"
 	go mod tidy
-	local key
-	for key in BD_FORK_MODULE BD_FORK_VERSION; do
-		sed -i "/^${key}=/d" deps.env
-	done
-	printf 'BD_FORK_MODULE=github.com/%s\nBD_FORK_VERSION=%s\n' "$fork_repo" "$tag" >>deps.env
+	local deps_tmp cleanup
+	deps_tmp=$(mktemp "${repo_root}/.deps.env.XXXXXX")
+	printf -v cleanup 'rm -f -- %q' "$deps_tmp"
+	trap "$cleanup" EXIT
+	cp -p deps.env "$deps_tmp"
+	sed '/^BD_FORK_MODULE=/d; /^BD_FORK_VERSION=/d' deps.env >"$deps_tmp"
+	printf 'BD_FORK_MODULE=github.com/%s\nBD_FORK_VERSION=%s\n' "$fork_repo" "$tag" >>"$deps_tmp"
+	mv -f "$deps_tmp" deps.env
+	trap - EXIT
 	go list -m "$module"
 	make check-gomod-replace
 }
