@@ -156,6 +156,32 @@ func (e *FieldError) Unwrap() error { return e.Class }
 // PIDPath returns the record path inside a proxy root.
 func PIDPath(root string) string { return filepath.Join(root, PIDFileName) }
 
+// ChildPIDFileName is the record bd writes for the Dolt child its proxy
+// fronts: kind "dolt-backend", with the child's own port. It is published once
+// the child is ready and removed when the proxy exits.
+const ChildPIDFileName = "proxy-child.pid"
+
+// ChildPIDPath returns the Dolt child's record path inside a proxy root.
+func ChildPIDPath(root string) string { return filepath.Join(root, ChildPIDFileName) }
+
+// ReadChild decodes the Dolt child's record in root. An absent record is
+// ErrNoProxy and an undecodable one is ErrMalformed, as Read reports the
+// proxy's own.
+func ReadChild(root string) (Record, error) {
+	var rec Record
+	data, err := os.ReadFile(ChildPIDPath(root)) // #nosec G304 -- root is a resolved bd proxy root
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return rec, fmt.Errorf("%w at %s", ErrNoProxy, ChildPIDPath(root))
+		}
+		return rec, fmt.Errorf("read %s: %w", ChildPIDPath(root), err)
+	}
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return rec, fmt.Errorf("%w at %s: %w", ErrMalformed, ChildPIDPath(root), err)
+	}
+	return rec, nil
+}
+
 // ProviderRoot resolves the directory bd roots a proxied scope's proxy at, with
 // bd's own precedence (beads internal/doltserver/physical_root.go
 // ResolveProxiedServerRootPath): BEADS_PROXIED_SERVER_ROOT_PATH, then the
