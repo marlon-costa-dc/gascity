@@ -26,6 +26,7 @@ DOCS_DIR="docs"
 DOCS_CONFIG="$DOCS_DIR/docs.json"
 BASE_REF="${1:-origin/main}"
 MINT_CMD="${MINT_CMD:-npx --yes mint@latest}"
+export MINTLIFY_TELEMETRY_DISABLED=1
 
 WORK_TMP="$(mktemp -d)"
 trap 'rm -rf "$WORK_TMP"' EXIT

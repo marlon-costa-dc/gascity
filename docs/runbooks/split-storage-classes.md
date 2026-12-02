@@ -3,7 +3,7 @@ title: Move a City's Infrastructure Classes onto Their Own Store
 description: Config swap, one operator command, and the boot refusal that stands between them — plus what to check before, during, and after the cutover, and how to roll back while rolling back is still free.
 ---
 
-<!-- Revision 2026-12-01.1; native build proof and conservative burn protection; Marlon Costa <marlon.costa@datacosmos.com.br>; Datacosmos. -->
+{/* Revision 2026-12-01.2; native build proof and conservative burn protection; Marlon Costa <marlon.costa@datacosmos.com.br>; Datacosmos. */}
 
 Every city stores six kinds of state. One is the **work ledger** — the tasks,
 epics, bugs, and convoys people and agents actually reason about. The other
