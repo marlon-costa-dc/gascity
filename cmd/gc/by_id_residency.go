@@ -130,11 +130,12 @@ func byIDOwnerForTopology(topo storeref.Topology, id string, work beads.Store) (
 // byIDPlanForTopology, so the pin cannot drift from the executed path without
 // one of those two changing under both.
 func cliByIDPlan(cityPath, id string, work beads.Store) (storeref.ResolvedPlan, error) {
-	topo, err := byIDResidencyTopology(cityPath, nil, work, nil, storeref.ByID{ID: id})
+	in := storeref.ByID{ID: id}
+	topo, err := byIDResidencyTopology(cityPath, nil, work, nil, in)
 	if err != nil {
 		return storeref.ResolvedPlan{}, err
 	}
-	return byIDPlanForTopology(topo, storeref.ByID{ID: id})
+	return byIDPlanForTopology(topo, in)
 }
 
 // byIDPlanForTopology is the ByID plan itself, the one line both the cityPath

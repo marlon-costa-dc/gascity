@@ -215,7 +215,7 @@ func TestReaperPurgeAgeStaysAboveTheGateSweep(t *testing.T) {
 	for _, inv := range bdflags.Inventories() {
 		deps := splitTestDeps(nil, func(string) (beads.Bead, bdReadResult) { return beads.Bead{}, bdReadFailed })
 		pinned := inv
-		deps.inventory = func() (*bdflags.Inventory, error) { return pinned, nil }
+		deps.inventory = func() (bdTrustVerdict, error) { return bdTrustVerdict{Inventory: pinned.Name}, nil }
 		for _, argv := range calls {
 			if g := bdClassFlipGuard(splitGuardTestCity(), t.TempDir(), argv, deps); g.refusal != "" {
 				t.Errorf("%s: the reaper's gc bd %s is refused on a split city: %s", inv.Name, strings.Join(argv, " "), g.refusal)

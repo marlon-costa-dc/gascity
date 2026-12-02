@@ -634,7 +634,7 @@ func doBd(args []string, stdout, stderr io.Writer) int {
 	var classGuardStore beads.Store
 	classGuard := bdClassFlipGuard(cfg, target.ScopeRoot, bdArgs, bdClassGuardDeps{
 		stdin: os.Stdin,
-		inventory: func() (*bdflags.Inventory, error) {
+		inventory: func() (bdTrustVerdict, error) {
 			return bdSplitInventoryResolver(cityPath, cfg, target)
 		},
 		held: func(ids []string) (map[string]bool, error) {

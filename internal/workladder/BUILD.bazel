@@ -45,6 +45,7 @@ go_test(
     # positions: scripts/workladder_shards_test.go fails when two share a shard
     # and prints the counts that keep them apart.
     shard_count = 9,
+    tags = ["cpu:8"],
     deps = ["//internal/testenv"],
 )
 

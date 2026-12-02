@@ -830,6 +830,9 @@ func TestLiteralRelicProofKeepsManifestIdentityAndSeparateMemoEntries(t *testing
 				if proof.verdict != twinDeny || proof.err != nil {
 					t.Fatalf("legacy manifest proof changed: %+v", proof)
 				}
+				if _, owned, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: "\tgc-collected \t"}); owned || !errors.Is(err, storeref.ErrProvenRelicRefusal) {
+					t.Fatalf("normalized selector lost its refusal: owned=%v err=%v", owned, err)
+				}
 			}
 			literal := func() {
 				proofs := byIDTwinProofsForMode(cityPath, []string{"gc-collected", " gc-collected ", " gc-work "}, true)

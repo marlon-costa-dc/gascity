@@ -180,6 +180,76 @@ func TestGcBdSplitMolBurnJudgesWhatAPersistentBurnCascadesTo(t *testing.T) {
 	}
 }
 
+func TestGcBdSplitMolBurnUsesTheAdmittedBuildProof(t *testing.T) {
+	bin := fakeGoBinary(t, "go1.27.4", reviewedBurnModuleInfo)
+	inv := bdflags.InventoryByName("bd-1.3.4-dc.1")
+	build, err := bdBuildInfoCheck(bin, inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := fileSHA256(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := bdTrustVerdict{Inventory: inv.Name, SHA256: sum, Build: build}
+	dirtyBuild := *build
+	dirtyBuild.Modified = "true"
+	dirty := known
+	dirty.Build = &dirtyBuild
+	for _, tc := range []struct {
+		name    string
+		trust   bdTrustVerdict
+		members bool
+	}{
+		{"reviewed native build", known, true},
+		{"inventory without build proof", bdTrustVerdict{Inventory: inv.Name, SHA256: sum}, false},
+		{"dirty native build", dirty, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := splitTestDeps(nil, func(id string) (beads.Bead, bdReadResult) {
+				return beads.Bead{ID: id, Type: "molecule"}, bdReadFound
+			})
+			deps.inventory = func() (bdTrustVerdict, error) { return tc.trust, nil }
+			children := map[string][]string{"demo-1": {"demo-1.1"}}
+			dependents := map[string][]string{"demo-1.1": {"demo-2"}, "demo-2": {"demo-3"}}
+			wideReads := 0
+			deps.bdRead = func(args ...string) ([]byte, error) {
+				if args[0] == "dep" {
+					wideReads++
+				}
+				return fakeBdRead(children, dependents, nil)(args...)
+			}
+			bindingTarget := "demo-3"
+			var checked []string
+			deps.bindingDependents = func(ids []string) (map[string][]string, error) {
+				checked = append(checked, ids...)
+				return map[string][]string{bindingTarget: {"gcg-gate"}}, nil
+			}
+			judge := func() bdClassGuard {
+				return bdClassFlipGuard(splitGuardTestCity(), t.TempDir(), []string{"mol", "burn", "demo-1", "--force"}, deps)
+			}
+			g := judge()
+			if tc.members {
+				if g.refusal != "" || wideReads != 0 || !slices.Equal(checked, []string{"demo-1", "demo-1.1"}) {
+					t.Fatalf("reviewed burn: refusal %q, wide reads %d, checked %v", g.refusal, wideReads, checked)
+				}
+			} else if !strings.Contains(g.refusal, "demo-3") || !strings.Contains(g.refusal, "gcg-gate") || wideReads == 0 {
+				t.Fatalf("unproved burn lost the conservative guard: refusal %q, wide reads %d", g.refusal, wideReads)
+			}
+			bindingTarget = "demo-1.1"
+			if g := judge(); !strings.Contains(g.refusal, "demo-1.1") || !strings.Contains(g.refusal, "gcg-gate") {
+				t.Fatalf("the member guard was lost: %q", g.refusal)
+			}
+			deps.bindingDependents = func([]string) (map[string][]string, error) {
+				return nil, errors.New("binding unavailable")
+			}
+			if g := judge(); !strings.Contains(g.refusal, "binding unavailable") {
+				t.Fatalf("a failed binding read was lost: %q", g.refusal)
+			}
+		})
+	}
+}
+
 // TestBdDependentsArgsListEveryDependent: the dependents read is bd's dep
 // list read upward, unfiltered by edge type, for every id at once; every
 // pinned build resolves it to dep list.

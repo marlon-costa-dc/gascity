@@ -624,11 +624,6 @@ func bindingGivesIDATwin(b storeref.ClassBinding, id string, manifest map[string
 // probe of the same binding falls through too. A binding with no store decides
 // nothing (twinUndecided); the refused path reads that as no twin, as it always
 // has, and the skip reads it as "take the verdict".
-//
-// The error is the literal-selector arm's alone: a literal id whose identity the
-// copy manifest cannot prove is a failure to decide, and the caller that can act
-// on it (the by-id door) surfaces it, while bindingGivesIDATwin discards it and
-// keeps denying.
 func bindingTwinVerdict(b storeref.ClassBinding, in storeref.ByID, manifest byIDCopyManifest) (byIDTwinVerdict, error) {
 	read := storeref.BindingHoldsID
 	if in.LiteralID {

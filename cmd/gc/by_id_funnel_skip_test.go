@@ -345,29 +345,27 @@ func compareFunnelSkipRow(t *testing.T, cityPath string, argv []string, bootStde
 // leg with no store decided nothing, so it must not be twinNone either. Only a
 // not-found the rule does not deny is.
 func TestByIDFunnelSkipNeverReadsABindingFaultAsAbsence(t *testing.T) {
-	in := storeref.ByID{ID: "gc-work1"}
-	manifest := byIDCopyManifest{ids: map[string]bool{}, read: true}
 	faulting := storeref.ClassBinding{Leg: storeref.Leg{Store: faultingGetStore{beads.NewMemStore()}}}
-	if got, err := bindingTwinVerdict(faulting, in, manifest); err != nil || got != twinDeny {
-		t.Fatalf("a binding Get fault answered verdict %d (err %v), want twinDeny", got, err)
+	if got, err := bindingTwinVerdict(faulting, storeref.ByID{ID: "gc-work1"}, byIDCopyManifest{ids: map[string]bool{}, read: true}); got != twinDeny || err != nil {
+		t.Fatalf("a binding Get fault answered verdict %d, err=%v, want twinDeny without error", got, err)
 	}
-	if got, err := bindingTwinVerdict(storeref.ClassBinding{}, in, manifest); err != nil || got != twinUndecided {
-		t.Fatalf("a binding leg with no store answered verdict %d (err %v), want twinUndecided", got, err)
+	if got, err := bindingTwinVerdict(storeref.ClassBinding{}, storeref.ByID{ID: "gc-work1"}, byIDCopyManifest{ids: map[string]bool{}, read: true}); got != twinUndecided || err != nil {
+		t.Fatalf("a binding leg with no store answered verdict %d, err=%v, want twinUndecided without error", got, err)
 	}
 	clean := storeref.ClassBinding{Leg: storeref.Leg{Store: beads.NewMemStore()}}
-	if got, err := bindingTwinVerdict(clean, in, manifest); err != nil || got != twinNone {
-		t.Fatalf("a clean not-found with a read manifest that does not list the id answered verdict %d (err %v), want twinNone", got, err)
+	if got, err := bindingTwinVerdict(clean, storeref.ByID{ID: "gc-work1"}, byIDCopyManifest{ids: map[string]bool{}, read: true}); got != twinNone || err != nil {
+		t.Fatalf("a clean not-found with a read manifest that does not list the id answered verdict %d, err=%v, want twinNone without error", got, err)
 	}
-	proof := bindingsTwinProof([]storeref.ClassBinding{clean, faulting}, in, manifest)
+	proof := bindingsTwinProof([]storeref.ClassBinding{clean, faulting}, storeref.ByID{ID: "gc-work1"}, byIDCopyManifest{ids: map[string]bool{}, read: true})
 	if proof.verdict != twinDeny {
 		t.Fatalf("one clean miss and one faulting binding folded to verdict %d, want twinDeny", proof.verdict)
 	}
-	if proof := bindingsTwinProof(nil, in, manifest); proof.verdict != twinUndecided {
+	if proof := bindingsTwinProof(nil, storeref.ByID{ID: "gc-work1"}, byIDCopyManifest{ids: map[string]bool{}, read: true}); proof.verdict != twinUndecided {
 		t.Fatalf("no bindings at all folded to verdict %d, want twinUndecided", proof.verdict)
 	}
 	// One binding answered absence and one decided nothing: absence is not
 	// proven for the binding that never answered, so the fold is not twinNone.
-	if proof := bindingsTwinProof([]storeref.ClassBinding{clean, {}}, in, manifest); proof.verdict != twinUndecided {
+	if proof := bindingsTwinProof([]storeref.ClassBinding{clean, {}}, storeref.ByID{ID: "gc-work1"}, byIDCopyManifest{ids: map[string]bool{}, read: true}); proof.verdict != twinUndecided {
 		t.Fatalf("one clean miss and one storeless binding folded to verdict %d, want twinUndecided", proof.verdict)
 	}
 }
