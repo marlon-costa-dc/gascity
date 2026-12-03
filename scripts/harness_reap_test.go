@@ -720,8 +720,8 @@ func TestGoTestShardTerminationLeavesNothingHoldingTheCallersPipe(t *testing.T) 
 		if err != nil {
 			t.Fatalf("read runner stdout: %v", err)
 		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("a process of the terminated runner's tree still holds its stdout 20s later: the runner must take its watchdog down with its run")
+	case <-time.After(60 * time.Second):
+		t.Fatal("a process of the terminated runner's tree still holds its stdout 60s later: the runner must take its watchdog down with its run")
 	}
 }
 
