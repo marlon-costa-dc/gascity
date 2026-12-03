@@ -844,15 +844,15 @@ func (in bdClassGuardInput) bindingDependentOf(ids []string) (string, []string, 
 // judgeBdMolBurn judges `gc bd mol burn`, which deletes each molecule it
 // names at once: bd resolves the id (a short or partial one to whatever bead
 // it prefixes) and deletes the root and the members its molecule loader finds
-// below it (for a wisp, the ephemeral ones). On a proxied-server store bd
-// deletes a persistent molecule with Cascade, which also deletes every bead
-// that depends on one of its beads, transitively and through any edge; its
-// direct route orphans those beads instead. Like delete, every id must name
+// below it (for a wisp, the ephemeral ones). Older proxied-server builds
+// delete a persistent molecule with a cascade through every dependency edge.
+// Only an admitted native build with a reviewed members-only burn contract
+// can omit that wider footprint. Like delete, every id must name
 // exactly one bead of this work store, and the burn is refused when a
 // class-binding bead depends on, or an open cross-store drain gate waits on,
 // any bead it could delete: the molecules' beads (bdBurnMembers) and, for a
-// persistent molecule, whatever route bd takes, every bead that depends on
-// them (bdBurnDependents). --dry-run deletes nothing.
+// persistent molecule without that proof, every bead that depends on them
+// (bdBurnDependents). --dry-run deletes nothing.
 func judgeBdMolBurn(in bdClassGuardInput) bdClassGuard {
 	if in.args.Bool("--dry-run") {
 		return in.pass()
@@ -877,9 +877,12 @@ func judgeBdMolBurn(in bdClassGuardInput) bdClassGuard {
 	if err != nil {
 		return in.refuse("gc bd mol burn: refused on this split city: gc could not list the beads the burn would delete (%v). Nothing was written.", err)
 	}
-	cascade, err := in.bdBurnDependents(molecules)
-	if err != nil {
-		return in.refuse("gc bd mol burn: refused on this split city: gc could not list the beads that depend on the molecule, which bd's burn of a persistent molecule can delete with it (%v). Nothing was written.", err)
+	var cascade []string
+	if !in.trust.molBurnMembersOnly() {
+		cascade, err = in.bdBurnDependents(molecules)
+		if err != nil {
+			return in.refuse("gc bd mol burn: refused on this split city: gc could not list the beads that depend on the molecule, which bd's burn of a persistent molecule can delete with it (%v). Nothing was written.", err)
+		}
 	}
 	members := append(slices.Clone(molecules), wispMembers...)
 	id, dependents, err := in.bindingDependentOf(members)

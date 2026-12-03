@@ -121,7 +121,7 @@ jobs:
             reason="manual dispatch"
           elif [[ "$EVENT_NAME" == "push" ]]; then
             run_shard=true
-            reason="push to main safety net"
+            reason="push to $GITHUB_REF_NAME safety net"
           elif [[ "$PR_DRAFT" != "true" ]]; then
             if [[ "$NEEDS_LABEL" == "true" ]]; then
               run_shard=true

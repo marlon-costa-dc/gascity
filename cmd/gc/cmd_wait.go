@@ -1067,7 +1067,7 @@ func loadWaitDependencyBead(cityPath string, cityStore beads.Store, depID string
 		}
 		return cityStore.Get(depID)
 	}
-	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, depID)
+	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: depID})
 	if err != nil {
 		return beads.Bead{}, err
 	}

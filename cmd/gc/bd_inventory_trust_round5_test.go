@@ -112,7 +112,9 @@ func TestBdVouchRunsTheBuildInfoCheck(t *testing.T) {
 	if err := writeBdVouch(f.city, bdVouch{BinaryPath: id.Path, SHA256: sum, Inventory: oss.Name, InventorySet: bdflags.InventorySetFingerprint()}); err != nil {
 		t.Fatal(err)
 	}
-	bdBuildInfoCheck = func(string, *bdflags.Inventory) error { return errors.New("built with pflag v9") }
+	bdBuildInfoCheck = func(string, *bdflags.Inventory) (*bdBuildProvenance, error) {
+		return nil, errors.New("built with pflag v9")
+	}
 	v, err := resolveBdInventory(f.city, f.bin, bdTrustOpts{})
 	if err != nil || v.Inventory != "" || v.Vouched || !strings.Contains(strings.Join(v.Diffs, ";"), "pflag v9") {
 		t.Fatalf("a vouched binary failing the build-info check = %+v, %v; want refused", v, err)

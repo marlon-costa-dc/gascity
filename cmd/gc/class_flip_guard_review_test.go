@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gastownhall/gascity/internal/bdflags"
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/config"
 )
@@ -37,7 +36,7 @@ func runGuardCases(t *testing.T, cases []guardCase) {
 		t.Run(c.name, func(t *testing.T) {
 			deps := splitTestDeps(nil, func(string) (beads.Bead, bdReadResult) { return c.before, c.read })
 			if c.enterprise {
-				deps.inventory = func() (*bdflags.Inventory, error) { return bdflags.InventoryByName(bdEnterpriseInventory), nil }
+				deps.inventory = func() (bdTrustVerdict, error) { return bdTrustVerdict{Inventory: bdEnterpriseInventory}, nil }
 			}
 			g := bdClassFlipGuard(splitGuardTestCity(), t.TempDir(), c.argv, deps)
 			if c.refuse != (g.refusal != "") {

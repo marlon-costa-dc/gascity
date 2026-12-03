@@ -24,6 +24,7 @@ import (
 	"github.com/gastownhall/gascity/internal/dispatch"
 	"github.com/gastownhall/gascity/internal/events"
 	"github.com/gastownhall/gascity/internal/fsys"
+	"github.com/gastownhall/gascity/internal/storeref"
 )
 
 // The bd trust policy for split cities: gc bd's allowlist is pinned to bd
@@ -66,11 +67,37 @@ type bdTrustVerdict struct {
 	Inventory string   `json:"inventory,omitempty"`
 	Diffs     []string `json:"diffs,omitempty"`
 	SHA256    string   `json:"sha256"`
+	// Build is read from this binary, not from the matched inventory. Older
+	// cache entries have no build proof and retain conservative burn checks.
+	Build *bdBuildProvenance `json:"build,omitempty"`
 	// Vouched reports that the city's vouch file, not a walk,
 	// admitted the binary. The doctor re-walks vouched binaries.
 	Vouched bool `json:"vouched,omitempty"`
 	// Source is how the verdict was reached: vouched, cache, walk.
 	Source string `json:"-"`
+}
+
+// bdBuildProvenance records the native build metadata whose bytes the
+// verdict's SHA256 identifies. It does not change command-tree admission.
+type bdBuildProvenance struct {
+	Package  string `json:"package"`
+	Module   string `json:"module"`
+	Version  string `json:"version"`
+	VCS      string `json:"vcs"`
+	Revision string `json:"revision"`
+	Modified string `json:"modified"`
+}
+
+// molBurnMembersOnly is the reviewed build contract: this bd passes the
+// molecule loader's ids to Deleter with Cascade=false. A later fork release
+// must renew the source and native-binary proof during bd/gc pairing; sharing
+// an inventory, a version prefix or a source ancestor is not that proof.
+func (v bdTrustVerdict) molBurnMembersOnly() bool {
+	b := v.Build
+	return v.Inventory == "bd-1.3.4-dc.1" && v.SHA256 != "" && b != nil &&
+		b.Package == "github.com/steveyegge/beads/cmd/bd" &&
+		b.Module == "github.com/steveyegge/beads" && b.Version == "v1.3.4-dc.1" &&
+		b.VCS == "git" && b.Revision == "d202fffd7d349b675109db4eeed1572b29bb2df5" && b.Modified == "false"
 }
 
 // bdBinaryID identifies one bd binary file for the verdict cache. Every
@@ -228,12 +255,30 @@ var bdVouchUsedOnce sync.Map
 // with the cobra and pflag the matched inventory was dumped with (a mise or
 // asdf shim, a wrapper script, or a pflag bump fails). Tests whose fake bd is
 // a shell script replace it.
-var bdBuildInfoCheck = func(path string, inv *bdflags.Inventory) error {
+var bdBuildInfoCheck = func(path string, inv *bdflags.Inventory) (*bdBuildProvenance, error) {
 	bi, err := readGoBuildInfo(path)
 	if err != nil {
-		return fmt.Errorf("gc could not read Go build info from %s (%w): it must be bd's own Go binary, as built (a shim, a wrapper script and a packed binary all hide it)", path, err)
+		return nil, fmt.Errorf("gc could not read Go build info from %s (%w): it must be bd's own Go binary, as built (a shim, a wrapper script and a packed binary all hide it)", path, err)
 	}
-	return checkBdBuildInfo(bi, inv)
+	if err := checkBdBuildInfo(bi, inv); err != nil {
+		return nil, err
+	}
+	if bi.Main.Replace != nil {
+		return nil, nil
+	}
+	build := &bdBuildProvenance{Package: bi.Path, Module: bi.Main.Path, Version: bi.Main.Version}
+	settings := map[string]*string{"vcs": &build.VCS, "vcs.revision": &build.Revision, "vcs.modified": &build.Modified}
+	seen := map[string]bool{}
+	for _, setting := range bi.Settings {
+		if field, ok := settings[setting.Key]; ok {
+			if seen[setting.Key] {
+				return nil, nil // ambiguous metadata cannot narrow a burn
+			}
+			seen[setting.Key] = true
+			*field = setting.Value
+		}
+	}
+	return build, nil
 }
 
 // checkBdBuildInfo is bdBuildInfoCheck's rule on decoded build info.
@@ -284,6 +329,16 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 	if err != nil {
 		return bdTrustVerdict{}, err
 	}
+	unchanged := func() error {
+		current, err := statBdBinary(bdPath)
+		if err != nil {
+			return err
+		}
+		if current != id {
+			return fmt.Errorf("bd binary %s changed while checking its inventory and build info", id.Path)
+		}
+		return nil
+	}
 	set := bdflags.InventorySetFingerprint()
 	bdTrustCacheMu.Lock()
 	defer bdTrustCacheMu.Unlock()
@@ -315,6 +370,9 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 			if e.Inventory != "" && bdflags.InventoryByName(e.Inventory) == nil {
 				continue
 			}
+			if err := unchanged(); err != nil {
+				return bdTrustVerdict{}, err
+			}
 			v := e.bdTrustVerdict
 			v.Source = "cache"
 			if v.Vouched {
@@ -345,12 +403,21 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 	if err != nil {
 		return bdTrustVerdict{}, err
 	}
+	if err := unchanged(); err != nil {
+		return bdTrustVerdict{}, err
+	}
 	if !opts.forceWalk {
 		if vouch, ok := findBdVouch(cityPath, id.Path, sum, set); ok {
 			inv := bdflags.InventoryByName(vouch.Inventory)
 			v := bdTrustVerdict{Inventory: vouch.Inventory, SHA256: sum, Vouched: true}
-			if err := bdBuildInfoCheck(id.Path, inv); err != nil {
+			build, err := bdBuildInfoCheck(id.Path, inv)
+			if err != nil {
 				v = bdTrustVerdict{SHA256: sum, Diffs: []string{"build info: " + err.Error()}}
+			} else {
+				v.Build = build
+			}
+			if err := unchanged(); err != nil {
+				return bdTrustVerdict{}, err
 			}
 			record(bdTrustCacheEntry{bdTrustVerdict: v})
 			if v.Vouched {
@@ -361,6 +428,9 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 		}
 		for _, e := range cache.Entries {
 			if e.InventorySet == set && e.WalkError == "" && e.SHA256 == sum && (e.Inventory == "" || bdflags.InventoryByName(e.Inventory) != nil) {
+				if err := unchanged(); err != nil {
+					return bdTrustVerdict{}, err
+				}
 				record(bdTrustCacheEntry{bdTrustVerdict: e.bdTrustVerdict})
 				v := e.bdTrustVerdict
 				v.Source = "cache"
@@ -389,10 +459,12 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 		inv, diffs = bdflags.MatchHelpTree(tree)
 	}
 	if inv != nil {
-		if err := bdBuildInfoCheck(id.Path, inv); err != nil {
+		build, err := bdBuildInfoCheck(id.Path, inv)
+		if err != nil {
 			v.Diffs = []string{"build info: " + err.Error()}
 		} else {
 			v.Inventory = inv.Name
+			v.Build = build
 		}
 	} else {
 		for _, name := range bdSortedDiffKeys(diffs) {
@@ -403,6 +475,9 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 				v.Diffs = append(v.Diffs, bdTruncateUTF8(name+": "+d, bdDiffDetailCap))
 			}
 		}
+	}
+	if err := unchanged(); err != nil {
+		return bdTrustVerdict{}, err
 	}
 	record(bdTrustCacheEntry{bdTrustVerdict: v})
 	v.Source = "walk"
@@ -536,22 +611,23 @@ var errBdUninventoried = errors.New("bd has no pinned gc bd inventory")
 // no real command tree pin it to an inventory (pinTestBdInventory).
 var bdSplitInventoryResolver = bdInventoryForScope
 
-// bdInventoryForScope returns the pinned inventory the scope's bd binary
-// matches, or an error wrapping errBdUninventoried that says what differed.
-func bdInventoryForScope(cityPath string, _ *config.City, target execStoreTarget) (*bdflags.Inventory, error) {
+// bdInventoryForScope returns the scope's admitted binary verdict, including
+// the matched inventory and any native build proof, or an error wrapping
+// errBdUninventoried that says what differed.
+func bdInventoryForScope(cityPath string, _ *config.City, target execStoreTarget) (bdTrustVerdict, error) {
 	bdPath, err := resolveBdBinaryForScope(cityPath, target.ScopeRoot)
 	if err != nil {
-		return nil, err
+		return bdTrustVerdict{}, err
 	}
 	v, err := resolveBdInventory(cityPath, bdPath, bdTrustOpts{})
 	if err != nil {
-		return nil, err
+		return bdTrustVerdict{}, err
 	}
 	inv := bdflags.InventoryByName(v.Inventory)
 	if v.Inventory == "" || inv == nil {
-		return nil, fmt.Errorf("%w: %s (sha256 %s) matches none (%s)", errBdUninventoried, bdPath, shortSHA(v.SHA256), strings.Join(v.Diffs, "; "))
+		return bdTrustVerdict{}, fmt.Errorf("%w: %s (sha256 %s) matches none (%s)", errBdUninventoried, bdPath, shortSHA(v.SHA256), strings.Join(v.Diffs, "; "))
 	}
-	return inv, nil
+	return v, nil
 }
 
 // bdVouchUsedEvent is recorded the first time a gc process admits a binary
@@ -629,11 +705,16 @@ func bdHeldByBinding(cityPath string, ids []string) (map[string]bool, error) {
 	base := residencyTopologyForCity(cityPath, nil, newUnprobedWorkResidual(), nil)
 	out := make(map[string]bool, len(ids))
 	for _, id := range ids {
+		in := storeref.ByID{ID: id}
 		topo := base
 		if base.Refused != nil {
-			topo = byIDResidencyTopology(cityPath, nil, newUnprobedWorkResidual(), nil, id)
+			var err error
+			topo, err = byIDResidencyTopology(cityPath, nil, newUnprobedWorkResidual(), nil, in)
+			if err != nil {
+				return nil, err
+			}
 		}
-		_, owned, err := byIDBindingOwnerForTopology(topo, id)
+		_, owned, err := byIDBindingOwnerForTopology(topo, in)
 		if err != nil {
 			return nil, err
 		}

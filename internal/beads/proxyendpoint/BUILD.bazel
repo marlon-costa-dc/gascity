@@ -30,6 +30,7 @@ go_test(
     srcs = [
         "birth_linux_test.go",
         "birth_test.go",
+        "child_test.go",
         "idle_test.go",
         "liveness_test.go",
         "poolkey_test.go",

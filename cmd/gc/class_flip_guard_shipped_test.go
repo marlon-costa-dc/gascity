@@ -57,7 +57,7 @@ func TestGcBdShippedInvocationsAreAllowedOnSplit(t *testing.T) {
 				return beads.Bead{ID: id, Type: "task"}, bdReadFound
 			})
 			pinned := inv
-			deps.inventory = func() (*bdflags.Inventory, error) { return pinned, nil }
+			deps.inventory = func() (bdTrustVerdict, error) { return bdTrustVerdict{Inventory: pinned.Name}, nil }
 			g := bdClassFlipGuard(splitGuardTestCity(), t.TempDir(), row.Argv, deps)
 			// A file the invocation names (--metadata @file, delete --from-file,
 			// batch -f) does not exist in this test's scope: that refusal is the

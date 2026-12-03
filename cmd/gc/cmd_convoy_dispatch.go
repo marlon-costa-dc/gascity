@@ -1514,7 +1514,7 @@ func findUniqueBeadAcrossStoresView(cityPath, beadID string) (convoyStoreView, b
 	if err != nil {
 		return convoyStoreView{}, beads.Bead{}, fmt.Errorf("loading city config for bead %q: %w", beadID, err)
 	}
-	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, beadID)
+	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: beadID})
 	if err != nil {
 		return convoyStoreView{}, beads.Bead{}, err
 	}
@@ -2986,7 +2986,7 @@ func deleteWorkflowBeads(store beads.Store, ids []string) (int, []error) {
 			errs = append(errs, err)
 			continue
 		}
-		if err := deleteWorkflowBeadUnguarded(store, id); err != nil {
+		if err := deleteWorkflowBeadUnguarded(store, id, false); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", id, err))
 			continue
 		}
@@ -3032,7 +3032,7 @@ func deleteWorkflowBeadsBatchGuarded(store beads.Store, ids []string) error {
 	for _, id := range ids {
 		// Already guarded at the set level above; the per-bead guard would
 		// re-walk the same closure once per member.
-		if err := deleteWorkflowBeadUnguarded(store, id); err != nil {
+		if err := deleteWorkflowBeadUnguarded(store, id, true); err != nil {
 			return err
 		}
 	}
@@ -3047,14 +3047,16 @@ func deleteWorkflowBead(store beads.Store, id string) error {
 	if err := assertWorkflowDeleteLeavesNothingStranded(store, id, nil); err != nil {
 		return err
 	}
-	return deleteWorkflowBeadUnguarded(store, id)
+	return deleteWorkflowBeadUnguarded(store, id, false)
 }
 
 // deleteWorkflowBeadUnguarded is the raw graph delete — dep unwind, then
 // Delete, with dep restoration on failure. It performs NO stranding check;
 // call it only after assertWorkflowDeleteLeavesNothingStranded (or its
 // set-level twin) has cleared the bead.
-func deleteWorkflowBeadUnguarded(store beads.Store, id string) error {
+// allowMissing applies only to the terminal Delete: a missing dependency or a
+// joined failure does not prove the target bead is gone.
+func deleteWorkflowBeadUnguarded(store beads.Store, id string, allowMissing bool) error {
 	downDeps, err := store.DepList(id, "down")
 	if err != nil {
 		return fmt.Errorf("list down deps: %w", err)
@@ -3084,12 +3086,39 @@ func deleteWorkflowBeadUnguarded(store beads.Store, id string) error {
 		removedUp = append(removedUp, dep)
 	}
 	if err := store.Delete(id); err != nil {
+		if allowMissing && workflowDeleteFailureIsOnlyNotFound(err) {
+			// The target is already gone, so its incident edges stay removed.
+			return nil
+		}
 		return withWorkflowDeleteRestoreError(
 			fmt.Errorf("delete bead: %w", err),
 			restoreWorkflowDeleteDeps(store, removedDown, removedUp),
 		)
 	}
 	return nil
+}
+
+func workflowDeleteFailureIsOnlyNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch wrapped := err.(type) { //nolint:errorlint // every joined failure must be absence; errors.Is alone accepts mixed failures
+	case interface{ Unwrap() []error }:
+		children := wrapped.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !workflowDeleteFailureIsOnlyNotFound(child) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return workflowDeleteFailureIsOnlyNotFound(wrapped.Unwrap())
+	default:
+		return errors.Is(err, beads.ErrNotFound)
+	}
 }
 
 func withWorkflowDeleteRestoreError(primary, restoreErr error) error {
@@ -3735,7 +3764,7 @@ func resolveSourceWorkflowWriteTarget(cfg *config.City, cityPath string, target 
 		}
 		selected = view
 	}
-	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, target.sourceBeadID)
+	owner, ownedByBinding, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: target.sourceBeadID})
 	if err != nil {
 		return sourceWorkflowWriteTarget{}, err
 	}
