@@ -73,6 +73,10 @@ version_no_v="${version#v}"
 platform_tuple="${os}_${arch}"
 expected_sha=""
 case "${version}:${platform_tuple}" in
+  v1.3.4-dc.3:linux_amd64) expected_sha="1985c5282b71cd1d8541ce58466e641e998d9e3f879135b4cc13b7b88d7a67c5" ;;
+  v1.3.4-dc.3:linux_arm64) expected_sha="22625b045ee2f97f223a4e1dca57991cffb54e346c74fa5e943ca8681d918b9e" ;;
+  v1.3.4-dc.3:darwin_arm64) expected_sha="3c739bd2358d478cb039d4bbaa7cc51899d8df6367056498edb67bff50b95891" ;;
+  v1.3.4-dc.3:darwin_amd64) expected_sha="dba2dc76bff77e8bb2aa8ed066ae32a24b971e01f2d7e5b1d099ee28658070cf" ;;
   v1.3.4-dc.1:linux_amd64) expected_sha="61c0d78e7b6912eb3dd3940f0df888a9433998c7fa75b2ea06dbe8191add15da" ;;
   v1.3.4-dc.1:linux_arm64) expected_sha="d33b0629106b98ee35d97fd73e17cb9674193144de55a3d32c7a10eec8177f85" ;;
   v1.3.4-dc.1:darwin_arm64) expected_sha="c84edd807298af0df5b9d470198ed8e5677bcb1dfc0cec3337f5ceac45e771dd" ;;
