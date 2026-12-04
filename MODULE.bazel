@@ -458,8 +458,8 @@ http_archive(
     build_file_content = """
 exports_files(["bd"])
 """,
-    sha256 = "61c0d78e7b6912eb3dd3940f0df888a9433998c7fa75b2ea06dbe8191add15da",
-    urls = ["https://github.com/marlon-costa-dc/beads/releases/download/v1.3.4-dc.1/beads_1.3.4-dc.1_linux_amd64.tar.gz"],
+    sha256 = "1985c5282b71cd1d8541ce58466e641e998d9e3f879135b4cc13b7b88d7a67c5",
+    urls = ["https://github.com/marlon-costa-dc/beads/releases/download/v1.3.4-dc.3/beads_1.3.4-dc.3_linux_amd64.tar.gz"],
 )
 
 http_archive(
