@@ -67,6 +67,14 @@ sh_test(
 # `gc runtime check` compile in, brings it to 218,018,960. main grew
 # 10,883,680 bytes in the 28 days since 9fdc52d82c, ~394KB/day, so
 # 230,000,000 keeps ~5.5% headroom, about 30 days of that growth.
+#
+# Re-baselined 2026-12-04: ICU now links statically from the pinned sysroot
+# (deb_sysroot drops libicu*.so*, so libicudata/libicui18n/libicuuc .a are
+# embedded). 2283bb904 (dynamic ICU) measured 225,867,888 bytes and
+# origin/dc-use 7e5993e9b (static ICU, MODULE.bazel the only change)
+# 257,996,968: +32,129,080 from ICU. fix/proxied-data-auth f4e09e46e
+# (beads v1.3.4-dc.3 pairing) measured 258,062,024, +65,056 more.
+# 272,000,000 keeps ~5.4% headroom over that.
 sh_test(
     name = "check_native_dependency_surface_test",
     srcs = ["check-native-dependency-surface.sh"],
@@ -80,7 +88,7 @@ sh_test(
         "//:go.sum",
         "//cmd/gc",
     ],
-    env = {"GC_NATIVE_DEP_MAX_BINARY_BYTES": "230000000"},
+    env = {"GC_NATIVE_DEP_MAX_BINARY_BYTES": "272000000"},
 )
 
 go_test(
