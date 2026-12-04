@@ -54,7 +54,7 @@ bazel_dep(name = "bazel_lib", version = "3.7.2")
 # installed, gcc-version-specific generated inputs) keys every Go action to
 # the machine that ran it. Instead: LLVM pinned by sha256, plus a sysroot of
 # pinned Ubuntu 24.04 packages (the RBE workers' release, so binaries load
-# the same glibc, libstdc++ and ICU sonames there), byte-identical on every
+# the same glibc and libstdc++ sonames there; ICU is linked statically), byte-identical on every
 # Linux x86_64 host. .bazelrc turns host detection off so nothing falls back
 # to the host compiler; scripts/bazel_hermetic_cc_test.go guards both.
 deb_sysroot = use_repo_rule("//third_party/cc_toolchain:deb_sysroot.bzl", "deb_sysroot")
@@ -95,7 +95,10 @@ deb_sysroot(
         "usr/sbin",
         "usr/share",
         "usr/lib/x86_64-linux-gnu/gconv",
-        "usr/lib/x86_64-linux-gnu/libicu*.a",
+        # ICU links statically: with only the archives left, cgo's
+        # -licui18n -licuuc -licudata resolve to them, so binaries carry
+        # ICU 74 instead of needing the host to provide that soname.
+        "usr/lib/x86_64-linux-gnu/libicu*.so*",
         "usr/lib/x86_64-linux-gnu/libicuio.*",
         "usr/lib/x86_64-linux-gnu/libicutest.*",
         "usr/lib/x86_64-linux-gnu/libicutu.*",
