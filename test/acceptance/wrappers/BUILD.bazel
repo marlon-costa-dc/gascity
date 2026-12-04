@@ -1,0 +1,3 @@
+# Wrappers for acceptance tests
+
+exports_files(["gc", "gc_wrapper.sh"])

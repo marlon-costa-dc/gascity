@@ -94,6 +94,7 @@ func NewEnv(gcBinary, gcHome, runtimeDir string) *Env {
 		"GOOGLE_CLOUD_PROJECT",
 		"GOOGLE_CLOUD_PROJECT_ID",
 		"GOOGLE_CLOUD_LOCATION",
+		"LD_LIBRARY_PATH",
 	} {
 		if v := os.Getenv(key); v != "" {
 			e.vars[key] = v

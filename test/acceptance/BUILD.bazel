@@ -33,6 +33,11 @@ ACCEPTANCE_ENV = {
     "GC_ACCEPTANCE_TOPOLOGY_MATRIX": "1",
     "GC_REQUIRE_ACCEPTANCE_TOOLING": "1",
     "GC_TEST_TOOL_PATHS": "$(rootpath @bd_bin_fork//:bd) $(rootpath @dolt_bin_v2_6_0//:dolt-linux-amd64/bin/dolt)",
+    "LD_LIBRARY_PATH": "$(execroot)/external/+deb_sysroot+cc_sysroot_noble_amd64/usr/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/usr/lib",
+    # Prepend gc wrapper directory to PATH so our gc wrapper is found first
+    "PATH": "$(execroot)/test/acceptance/wrappers:$(PATH)",
+    # Tell the wrapper where the real gc binary is
+    "GC_REAL_BIN": "$(rootpath //cmd/gc:gc_testhooks)",
 }
 
 # Tests that each run past the lane's ~120 s shard budget on rbe-west, by
@@ -148,6 +153,11 @@ REALTIME_TESTS = {
 
 go_test(
     name = "acceptance_test",
+    cgo = True,
+    # Add rpath to deb_sysroot ICU libraries for dynamic linking
+    gc_linkopts = [
+        "-extldflags=-Wl,-rpath,/home/marlonsc/.cache/bazel/_bazel_marlonsc/72634db266b4c559a358d3fe4f6172be/external/+deb_sysroot+cc_sysroot_noble_amd64/usr/lib/x86_64-linux-gnu",
+    ],
     srcs = [
         "agent_env_test.go",
         "agent_suspend_test.go",
@@ -210,6 +220,7 @@ go_test(
     args = ["-test.skip=^(%s)$$" % "|".join(SOLO_TESTS.values())],
     data = [
         "//cmd/gc",
+        "//cmd/gc:gc_testhooks",
         "//examples/bd",
         "//:go.mod",
         "//examples:all_examples",
@@ -217,6 +228,8 @@ go_test(
         # dolt, same versions the go-test CI installs.
         "@bd_bin_fork//:bd",
         "@dolt_bin_v2_6_0//:dolt-linux-amd64/bin/dolt",
+        # gc wrapper for deb_sysroot dynamic linker
+        "//test/acceptance/wrappers:gc",
     ],
     env = ACCEPTANCE_ENV,
     # rules_go assigns tests round-robin in source order; the lane is as slow
