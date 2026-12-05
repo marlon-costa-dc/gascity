@@ -10,42 +10,30 @@ import (
 
 // The real hook entry point composes staged-file detection, beads validation,
 // engine selection and validation failures. Only external tools are recorded.
-func TestPreCommitLocalRuntimeDocsSelection(t *testing.T) {
+func TestPreCommitDocsSelection(t *testing.T) {
 	for _, tc := range []struct {
-		name, mode, probe, staged  string
+		name, mode, staged         string
 		bazel                      bool
 		bdExit, makeExit, wantCode int
 		wantMake                   string
-		wantProbe, wantBanner      bool
+		wantBanner                 bool
 		wantText                   []string
 	}{
-		{
-			name: "missing ICU validates docs through Go", bazel: true, probe: "missing libicui18n.so.74 libicuuc.so.74 libicudata.so.74", wantMake: "check-docs-go", wantProbe: true, wantBanner: true,
-			wantText: []string{"libicui18n.so.74 libicuuc.so.74 libicudata.so.74", "GC_PRECOMMIT_DOCS=bazel", "BAZEL_FLAGS=--config=remote-exec"},
-		},
-		{name: "usable ICU retains Bazel", bazel: true, probe: "ok", wantMake: "check-docs", wantProbe: true},
-		{name: "other platform retains Bazel", bazel: true, probe: "n/a Darwin/arm64", wantMake: "check-docs", wantProbe: true},
-		{
-			name: "unknown probe validates docs through Go", bazel: true, probe: "unknown timeout tool is unavailable", wantMake: "check-docs-go", wantProbe: true, wantBanner: true,
-			wantText: []string{"could not verify", "timeout tool is unavailable"},
-		},
-		{name: "empty probe validates docs through Go", bazel: true, wantMake: "check-docs-go", wantProbe: true, wantBanner: true, wantText: []string{"could not verify", "probe produced no usable result"}},
-		{name: "malformed probe validates docs through Go", bazel: true, probe: "missing", wantMake: "check-docs-go", wantProbe: true, wantBanner: true, wantText: []string{"could not verify", "probe produced no usable result"}},
-		{name: "no bazel validates docs through Go", probe: "missing libicuuc.so.74", wantMake: "check-docs-go", wantBanner: true, wantText: []string{"bazel is not installed"}},
-		{name: "explicit auto probes", mode: "auto", bazel: true, probe: "ok", wantMake: "check-docs", wantProbe: true},
-		{name: "explicit Bazel ignores missing ICU", mode: "bazel", bazel: true, probe: "missing libicuuc.so.74", wantMake: "check-docs"},
+		{name: "bazel validates docs through Bazel", bazel: true, wantMake: "check-docs"},
+		{name: "no bazel validates docs through Go", wantMake: "check-docs-go", wantBanner: true, wantText: []string{"bazel is not installed"}},
+		{name: "explicit auto uses Bazel", mode: "auto", bazel: true, wantMake: "check-docs"},
+		{name: "explicit Bazel", mode: "bazel", bazel: true, wantMake: "check-docs"},
 		{name: "explicit Bazel delegates unavailable tool failure", mode: "bazel", makeExit: 7, wantMake: "check-docs", wantCode: 7},
-		{name: "explicit Go never probes", mode: "go", bazel: true, probe: "missing libicuuc.so.74", wantMake: "check-docs-go", wantBanner: true, wantText: []string{"why: GC_PRECOMMIT_DOCS=go"}},
-		{name: "unknown docs mode is fatal", mode: "skip", bazel: true, probe: "ok", wantCode: 2, wantText: []string{"GC_PRECOMMIT_DOCS"}},
-		{name: "beads rejection short circuits", bazel: true, probe: "missing libicuuc.so.74", bdExit: 9, wantCode: 9, wantText: []string{"beads-validation"}},
-		{name: "Go docs failure blocks commit", bazel: true, probe: "missing libicuuc.so.74", makeExit: 7, wantCode: 7, wantMake: "check-docs-go", wantProbe: true, wantBanner: true, wantText: []string{"docsync-validation-failed"}},
-		{name: "Bazel docs failure blocks commit", bazel: true, probe: "ok", makeExit: 7, wantCode: 7, wantMake: "check-docs", wantProbe: true, wantText: []string{"docsync-validation-failed"}},
-		{name: "unstaged docs do not trigger probe", bazel: true, probe: "missing libicuuc.so.74", staged: "fixture.txt"},
-		{name: "docs knob is lazy for unrelated files", mode: "skip", bazel: true, probe: "missing libicuuc.so.74", staged: "fixture.txt"},
+		{name: "explicit Go", mode: "go", bazel: true, wantMake: "check-docs-go", wantBanner: true, wantText: []string{"why: GC_PRECOMMIT_DOCS=go"}},
+		{name: "unknown docs mode is fatal", mode: "skip", bazel: true, wantCode: 2, wantText: []string{"GC_PRECOMMIT_DOCS"}},
+		{name: "beads rejection short circuits", bazel: true, bdExit: 9, wantCode: 9, wantText: []string{"beads-validation"}},
+		{name: "Go docs failure blocks commit", makeExit: 7, wantCode: 7, wantMake: "check-docs-go", wantBanner: true, wantText: []string{"docsync-validation-failed"}},
+		{name: "Bazel docs failure blocks commit", bazel: true, makeExit: 7, wantCode: 7, wantMake: "check-docs", wantText: []string{"docsync-validation-failed"}},
+		{name: "unstaged docs do not trigger docs validation", bazel: true, staged: "fixture.txt"},
+		{name: "docs knob is lazy for unrelated files", mode: "skip", bazel: true, staged: "fixture.txt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, record := newPreCommitDocsFixture(t, tc.bazel, tc.bdExit, tc.makeExit)
-			installLocalRuntimeProbe(t, repoRoot(t), f.repo, tc.probe, record)
+			f := newPreCommitDocsFixture(t, tc.bazel, tc.bdExit, tc.makeExit)
 			staged := tc.staged
 			if staged == "" {
 				staged = "README.md"
@@ -71,13 +59,6 @@ func TestPreCommitLocalRuntimeDocsSelection(t *testing.T) {
 			if got := strings.TrimSpace(f.read(t, f.makeRuns)); got != tc.wantMake {
 				t.Errorf("make = %q, want %q\n%s", got, tc.wantMake, out)
 			}
-			wantCalls := ""
-			if tc.wantProbe {
-				wantCalls = "probe\n"
-			}
-			if got := f.read(t, record); got != wantCalls {
-				t.Errorf("runtime probe calls = %q, want %q", got, wantCalls)
-			}
 			assertPreCommitDocsBanner(t, string(out), tc.wantBanner)
 			for _, text := range tc.wantText {
 				if !strings.Contains(string(out), text) {
@@ -88,7 +69,7 @@ func TestPreCommitLocalRuntimeDocsSelection(t *testing.T) {
 	}
 }
 
-func newPreCommitDocsFixture(t *testing.T, bazel bool, bdExit, makeExit int) (*prePushFixture, string) {
+func newPreCommitDocsFixture(t *testing.T, bazel bool, bdExit, makeExit int) *prePushFixture {
 	t.Helper()
 	repo, records := t.TempDir(), t.TempDir()
 	root := repoRoot(t)
@@ -120,7 +101,7 @@ exit "$DOCS_MAKE_EXIT"
 	if err := os.Mkdir(filepath.Join(repo, ".beads"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return f, filepath.Join(records, "runtime-probes")
+	return f
 }
 
 func assertPreCommitDocsBanner(t *testing.T, out string, want bool) {

@@ -86,7 +86,6 @@ deb_sysroot(
         "pool/main/g/glibc/libc6-dev_2.39-0ubuntu8.9_amd64.deb": "e13d5fcc1b2a86f75bca8e0026a8e39f24fe97ca86e92be79991f8697eb1306f",
         "pool/main/g/glibc/libc6_2.39-0ubuntu8.9_amd64.deb": "ff5557d99b51f761c4b7c92368b9cc45565eda17df9bf9eb4b134d09825008be",
         "pool/main/i/icu/libicu-dev_74.2-1ubuntu3.1_amd64.deb": "612b98f4fcfc6ebc57a1b21c2695174694db5a0b7ff760b5d41032076c792398",
-        "pool/main/i/icu/libicu74_74.2-1ubuntu3.1_amd64.deb": "c9a70989678660eed9a1e904c74fa043da8bec8e2036856fc16e31ced79b04f8",
         "pool/main/l/linux/linux-libc-dev_6.8.0-146.146_amd64.deb": "1a7bb04132d01cd14bea3d615e5861096ca1f70c4659902eb14b36c21993cadc",
     },
     remove = [
@@ -458,8 +457,8 @@ http_archive(
     build_file_content = """
 exports_files(["bd"])
 """,
-    sha256 = "61c0d78e7b6912eb3dd3940f0df888a9433998c7fa75b2ea06dbe8191add15da",
-    urls = ["https://github.com/marlon-costa-dc/beads/releases/download/v1.3.4-dc.1/beads_1.3.4-dc.1_linux_amd64.tar.gz"],
+    sha256 = "1985c5282b71cd1d8541ce58466e641e998d9e3f879135b4cc13b7b88d7a67c5",
+    urls = ["https://github.com/marlon-costa-dc/beads/releases/download/v1.3.4-dc.3/beads_1.3.4-dc.3_linux_amd64.tar.gz"],
 )
 
 http_archive(
