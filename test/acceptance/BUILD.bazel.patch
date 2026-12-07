@@ -1,0 +1,11 @@
+--- a/test/acceptance/BUILD.bazel
++++ b/test/acceptance/BUILD.bazel
+@@ -1,7 +1,8 @@
+ ACCEPTANCE_ENV = {
+     "GC_ACCEPTANCE_BD_BIN": "$(rootpath @bd_bin_fork//:bd)",
+     "GC_ACCEPTANCE_TOPOLOGY_MATRIX": "1",
+     "GC_REQUIRE_ACCEPTANCE_TOOLING": "1",
+     "GC_TEST_TOOL_PATHS": "$(rootpath @bd_bin_fork//:bd) $(rootpath @dolt_bin_v2_6_0//:dolt-linux-amd64/bin/dolt)",
+-    "LD_LIBRARY_PATH": "/home/marlonsc/tmp/icu74/usr/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/usr/lib",
++    "LD_LIBRARY_PATH": "$(execroot)/external/+deb_sysroot+cc_sysroot_noble_amd64/usr/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/usr/lib",
+ }

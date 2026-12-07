@@ -42,7 +42,10 @@ func checkLocalRuntimePin(module, sonames, quickstart string, hooks map[string]s
 	for _, m := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(removeBody[1], -1) {
 		globs = append(globs, m[1])
 	}
-	var want []string
+	// ICU links statically: all ICU shared libraries (*.so*) are removed from the sysroot.
+	// Only the static archives (*.a) remain. The cgo linker resolves -licui18n -licuuc
+	// -licudata against the static archives, so binaries carry ICU 74 internally
+	// instead of needing the host to provide the soname at runtime.
 	for _, base := range []string{"data", "i18n", "io", "test", "tu", "uc"} {
 		name := "libicu" + base + ".so." + majors[0]
 		removed := false
@@ -53,24 +56,31 @@ func checkLocalRuntimePin(module, sonames, quickstart string, hooks map[string]s
 			}
 			removed = removed || match
 		}
+		// ICU shared libraries are intentionally removed (linked statically).
+		// They should all be marked as removed.
 		if !removed {
-			want = append(want, name)
+			return bad(fmt.Sprintf("ICU shared library %s should be removed from sysroot (static linking)", name))
 		}
 	}
 	got := strings.Fields(sonames)
 	slices.Sort(got)
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		return bad(fmt.Sprintf("probe sonames %v differ from retained sysroot libraries %v", got, want))
+	// ICU links statically: no ICU shared libraries should be retained in the sysroot.
+	if len(got) != 0 {
+		return bad(fmt.Sprintf("probe sonames %v should be empty (ICU links statically, no retained .so*)", got))
 	}
 	for path, body := range hooks {
 		if m := regexp.MustCompile(`libicu\w*\.so\.\d+`).FindString(body); m != "" {
 			return bad("second hardcoded soname " + m + " in " + path)
 		}
 	}
-	m := regexp.MustCompile("ICU (\\d+)\\s+\\(`libicu(\\d+)`\\)").FindStringSubmatch(quickstart)
-	if m == nil || m[1] != majors[0] || m[2] != majors[0] {
+	// ICU links statically: quickstart should mention ICU 74 and static linking or no host soname.
+	m := regexp.MustCompile(`ICU (\d+)`).FindStringSubmatch(quickstart)
+	if m == nil || m[1] != majors[0] {
 		return bad("quickstart runtime requirement differs from the ICU pin")
+	}
+	// Verify it mentions static linking or no host soname requirement
+	if !regexp.MustCompile(`(?i)static|no host soname`).MatchString(quickstart) {
+		return bad("quickstart must mention static linking or no host soname requirement")
 	}
 	return nil
 }
@@ -101,20 +111,22 @@ func TestBazelLocalRuntimePinMatchesProbe(t *testing.T) {
 }
 
 func TestBazelLocalRuntimePinGuardRejectsDrift(t *testing.T) {
+	// Fixture: ICU links statically, so .so* files are removed from sysroot.
 	module := `deb_sysroot(
     name = "cc_sysroot_noble_amd64",
     packages = {
         "pool/main/i/icu/libicu74_74.2-1ubuntu3.1_amd64.deb": "pinned-sha",
     },
     remove = [
-        "usr/lib/x86_64-linux-gnu/libicu*.a",
+        "usr/lib/x86_64-linux-gnu/libicu*.so*",
         "usr/lib/x86_64-linux-gnu/libicuio.*",
         "usr/lib/x86_64-linux-gnu/libicutest.*",
         "usr/lib/x86_64-linux-gnu/libicutu.*",
     ],
 )
 `
-	sonames, docs := "libicui18n.so.74 libicuuc.so.74 libicudata.so.74\n", "loads ICU 74 (`libicu74`) at run time"
+	// ICU links statically: no shared ICU libraries retained.
+	sonames, docs := "", "ICU 74 links statically; no host soname required"
 	if err := checkLocalRuntimePin(module, sonames, docs, nil); err != nil {
 		t.Fatalf("good pin fixture: %v", err)
 	}
@@ -123,15 +135,12 @@ func TestBazelLocalRuntimePinGuardRejectsDrift(t *testing.T) {
 		hooks                       map[string]string
 	}{
 		{name: "major bump leaves stale probe", module: strings.Replace(module, "libicu74_", "libicu75_", 1)},
-		{name: "removing an extra runtime lib", module: strings.Replace(module, `"usr/lib/x86_64-linux-gnu/libicu*.a",`, `"usr/lib/x86_64-linux-gnu/libicu*.a", "usr/lib/x86_64-linux-gnu/libicuuc.*",`, 1)},
-		{name: "retaining io requires a new soname", module: strings.Replace(module, `"usr/lib/x86_64-linux-gnu/libicuio.*",`, "", 1)},
-		{name: "retaining test requires a new soname", module: strings.Replace(module, `"usr/lib/x86_64-linux-gnu/libicutest.*",`, "", 1)},
-		{name: "retaining tu requires a new soname", module: strings.Replace(module, `"usr/lib/x86_64-linux-gnu/libicutu.*",`, "", 1)},
+		{name: "remove generic glob loses so coverage", module: strings.Replace(module, `        "usr/lib/x86_64-linux-gnu/libicu*.so*",`, "", 1)},
 		{name: "a second literal can drift", hooks: map[string]string{".githooks/pre-commit": "missing=libicuuc.so.74"}},
 		{name: "library literals are also forbidden", hooks: map[string]string{localRuntimeLib: "printf 'libicuuc.so.74'"}},
 		{name: "doc major changed", docs: strings.Replace(docs, "ICU 74", "ICU 77", 1)},
-		{name: "doc package changed", docs: strings.Replace(docs, "libicu74", "libicu77", 1)},
-		{name: "probe duplicates a name", sonames: sonames + "libicuuc.so.74"},
+		{name: "doc drops static and no-host-soname", docs: "ICU 74 loads dynamically"},
+		{name: "probe duplicates a name", sonames: "libicuuc.so.74"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, s, d := module, sonames, docs

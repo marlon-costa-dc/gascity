@@ -153,11 +153,6 @@ REALTIME_TESTS = {
 
 go_test(
     name = "acceptance_test",
-    cgo = True,
-    # Add rpath to deb_sysroot ICU libraries for dynamic linking
-    gc_linkopts = [
-        "-extldflags=-Wl,-rpath,/home/marlonsc/.cache/bazel/_bazel_marlonsc/72634db266b4c559a358d3fe4f6172be/external/+deb_sysroot+cc_sysroot_noble_amd64/usr/lib/x86_64-linux-gnu",
-    ],
     srcs = [
         "agent_env_test.go",
         "agent_suspend_test.go",

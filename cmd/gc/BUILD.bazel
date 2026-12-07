@@ -1069,9 +1069,6 @@ go_binary(
     name = "gc",
     embed = [":gc_lib"],
     visibility = ["//visibility:public"],
-    gc_linkopts = [
-        "-extldflags=-Wl,-rpath,/home/marlonsc/.cache/bazel/_bazel_marlonsc/72634db266b4c559a358d3fe4f6172be/external/+deb_sysroot+cc_sysroot_noble_amd64/usr/lib/x86_64-linux-gnu",
-    ],
 )
 
 # gc linked with test hooks (internal/clock.testHooks): the only binary in
@@ -1086,15 +1083,15 @@ go_binary(
     name = "gc_testhooks",
     testonly = True,
     embed = [":gc_lib"],
+    gc_linkopts = [
+        "-extldflags=-Wl,-rpath,/home/marlonsc/.cache/bazel/_bazel_marlonsc/72634db266b4c559a358d3fe4f6172be/external/+deb_sysroot+cc_sysroot_noble_amd64/usr/lib/x86_64-linux-gnu",
+    ],
     tags = ["manual"],
     visibility = [
         "//test/acceptance:__pkg__",
         "//test/conversationlane:__pkg__",
     ],
     x_defs = {"github.com/gastownhall/gascity/internal/clock.testHooks": "enabled"},
-    gc_linkopts = [
-        "-extldflags=-Wl,-rpath,/home/marlonsc/.cache/bazel/_bazel_marlonsc/72634db266b4c559a358d3fe4f6172be/external/+deb_sysroot+cc_sysroot_noble_amd64/usr/lib/x86_64-linux-gnu",
-    ],
 )
 
 # Two gc links that differ only in their stamped build commit (what the
