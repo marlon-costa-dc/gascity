@@ -5,7 +5,9 @@
 // It is a READ contract. gc never writes, rotates or removes any file under a
 // bd proxy root, never reads `proxy.secret` and never speaks bd's IDENT control
 // protocol: those are bd-internal, and the epic's hard constraint is that bd
-// owns the proxy topology and lifecycle outright. What gc needs from the record
+// owns the proxy topology and lifecycle outright. A data-port session goes
+// through bd's own client (beads.DialProxyData), which makes the port's
+// handshake under the root's secret on gc's behalf. What gc needs from the record
 // is narrower — which loopback port a bd-supervised Dolt is reachable on, which
 // process generation published it, and whether that generation is still the one
 // running — and every one of those answers is derivable from files bd documents

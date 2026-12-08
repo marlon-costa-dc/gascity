@@ -242,12 +242,14 @@ func resolveLocalProxiedProjectIdentityTarget(scopeRoot string, target contract.
 		return contract.DoltConnectionTarget{}, fmt.Errorf("provider-owned proxy endpoint %s is not live (%s): %w", root, endpoint.Verdict, endpoint.Err)
 	}
 	// The proxy authenticates every data-port connection with the workspace
-	// secret before it dials its Dolt child (beads dbproxy handleConn), and
-	// gc does not speak that handshake. The child bd publishes beside the
-	// proxy is the same server the proxy fronts and answers plain MySQL, so
-	// the identity read goes to it — but only after the child's own record
-	// proves its PID is the dolt sql-server bd started for THIS root, with the
-	// same argv+birth evidence the proxy record above is held to.
+	// secret before it dials its Dolt child (beads dbproxy handleConn). The
+	// identity read is a plain MySQL session to a DoltConnectionTarget, which
+	// carries a host and port (or a socket) but no proxy root, so it cannot
+	// make that handshake. The child bd publishes beside the proxy is the
+	// same server the proxy fronts and answers plain MySQL, so the identity
+	// read goes to it, but only after the child's own record proves its PID
+	// is the dolt sql-server bd started for THIS root, with the same
+	// argv+birth evidence the proxy record above is held to.
 	child := proxyendpoint.InspectChild(root, processTable)
 	if !child.Verdict.Live() {
 		if child.Err == nil {

@@ -63,20 +63,23 @@ Markdown/docs/spec changes. The pre-push hook runs `bazel test //...` when a
 push changes Go sources.
 
 Both hooks fall back to a plain-Go twin (`make test-fast-parallel` for the
-push, `make check-docs-go` for docs) when this host cannot run Bazel-built
-test binaries: Bazel is not installed, there is no Go at `/usr/local/go` for
-the push's cache mode, or the host's dynamic loader cannot resolve the ICU 74
-runtime that `MODULE.bazel`'s sysroot pins (a host with only a newer ICU).
+push, `make check-docs-go` for docs) when this host cannot run the Bazel
+suite: Bazel is not installed, or there is no Go at `/usr/local/go` for the
+push's cache mode. ICU is linked statically into Bazel-built binaries from
+`MODULE.bazel`'s pinned sysroot, so the host's ICU version does not matter to
+Bazel; the plain-Go twins link the host's ICU through cgo.
 The fallback is announced before it runs, naming the reason, what CI still
 enforces and the knob that forces Bazel, because that run is not what CI
 gates on: nogo, formatting, generated-artifact and policy targets, and
 Bazel's hermetic view of the docs inputs, are CI-only until you can run
 Bazel. Two knobs choose the engine, `GC_PREPUSH_SUITE=auto|rbe|cache|go` and
 `GC_PRECOMMIT_DOCS=auto|bazel|go`; neither has a value that skips the check,
-and an explicit value is never replaced. To get Bazel back, use a remote
-executor or make `libicu74` resolvable to the loader (TESTING.md "Hosts that
-cannot load the pinned ICU runtime"). Do not reach for a blanket `git commit
---no-verify`, which skips the gates that do run on your host.
+and an explicit value is never replaced. To get Bazel back: without bazel,
+install bazelisk (engdocs/bazel-quickstart.md) or use a remote executor;
+without Go at `/usr/local/go`, link your GOROOT there (`sudo ln -s "$(go
+env GOROOT)" /usr/local/go`) or use a remote executor (TESTING.md "Hosts that
+cannot run Bazel"). Do not reach for a blanket `git commit --no-verify`,
+which skips the gates that do run on your host.
 
 **Dashboard SPA.** The dashboard at `internal/api/dashboardspa/web/` is a
 TypeScript SPA that talks directly to the supervisor's OpenAPI-typed

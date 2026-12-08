@@ -16,9 +16,9 @@ import (
 //	       executor (.bazelrc.local's build:remote-exec, or a machine rc
 //	       such as an agent host's ~/.bazelrc): --config=remote-exec; bazel
 //	       on PATH otherwise: --config=fork-cache (read-only cache, local
-//	       misses, nothing uploaded) if pinned Go and the local runtime
-//	       are usable; otherwise make test-fast-parallel. The runtime matrix
-//	       lives in githooks_pre_push_local_runtime_test.go.
+//	       misses, nothing uploaded) if pinned Go is usable; otherwise make
+//	       test-fast-parallel. The mode matrix lives in
+//	       githooks_pre_push_mode_test.go.
 //	rbe    --config=remote-exec.     cache  --config=fork-cache.
 //	go     make test-fast-parallel (the escape hatch).
 //
@@ -235,7 +235,7 @@ exit 2
 
 // TestPrePushSuiteFailsClosedOnSIGPIPE: a suite that dies of SIGPIPE (141)
 // fails the push with a named error under both engines, including the go
-// suite auto picks when the local-runtime probe rules out bazel. Exit 141 is
+// suite auto picks when bazel is not installed. Exit 141 is
 // "a writer hit a closed pipe", not a test verdict: it arrives after a
 // passing suite as readily as after a failing one, so it must never pass
 // through as the hook's only signal.
@@ -261,13 +261,9 @@ kill -PIPE $$
 		},
 		{name: "go", mode: "go", setup: sigpipeMake},
 		{
-			name: "auto go after a failed local-runtime probe",
-			mode: "",
-			setup: func(t *testing.T, f *prePushFixture) {
-				installLocalRuntimeProbe(t, repoRoot(t), f.repo, "missing libicuuc.so.74", filepath.Join(t.TempDir(), "runtime-probes"))
-				f.withFakeBazel(t, announceNone)
-				sigpipeMake(t, f)
-			},
+			name:  "auto go without bazel",
+			mode:  "",
+			setup: sigpipeMake,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
