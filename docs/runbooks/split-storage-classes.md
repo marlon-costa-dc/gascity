@@ -3,6 +3,8 @@ title: Move a City's Infrastructure Classes onto Their Own Store
 description: Config swap, one operator command, and the boot refusal that stands between them — plus what to check before, during, and after the cutover, and how to roll back while rolling back is still free.
 ---
 
+{/* Revision 2026-12-01.2; native build proof and conservative burn protection; Marlon Costa <marlon.costa@datacosmos.com.br>; Datacosmos. */}
+
 Every city stores six kinds of state. One is the **work ledger** — the tasks,
 epics, bugs, and convoys people and agents actually reason about. The other
 five are **infrastructure**: the execution graph, session lifecycle, messaging,
@@ -887,11 +889,16 @@ gc serves its own `release-if-current` itself.
   the work store, as for `delete`. The burn is refused when a class-binding
   bead depends on, or an open cross-store drain gate waits on, the molecule
   or any bead bd lists below it (`bd list --parent`, recursively), because
-  bd deletes all of them at once. For a persistent (non-wisp) molecule it is
-  also refused when one waits on a bead that depends on any of those,
-  through any edge (`bd dep list --direction=up`, transitively): on a
-  proxied-server store bd's burn deletes those beads too. `--dry-run`
-  deletes nothing.
+  bd deletes all of them at once. The reviewed `v1.3.4-dc.1` native build
+  leaves beads outside that set in place. Gas City uses that narrower
+  deletion contract only when the admitted binary's hash and clean build
+  metadata identify the exact reviewed release and source revision.
+  Otherwise, a persistent (non-wisp) burn is also refused when a binding
+  bead waits on any transitive dependent (`bd dep list --direction=up`,
+  through every edge), which older proxied-server builds can delete.
+  An inventory match or a version string alone does not narrow that guard.
+  Cached verdicts without build metadata keep the wider protection until
+  `gc doctor` rechecks the binary. `--dry-run` deletes nothing.
 - `mol wisp gc` (the deacon prompt): gc first asks bd which wisps the same
   command would delete (it runs it with `--dry-run --json`). It refuses when
   a class-binding bead depends on, or an open cross-store drain gate waits

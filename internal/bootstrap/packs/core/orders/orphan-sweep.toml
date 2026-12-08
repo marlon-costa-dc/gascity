@@ -26,7 +26,7 @@
 # by the next. 4m leaves at most two minutes after the gate budget, less the
 # claim collection that precedes it, and a minute of rest before the next run.
 [order]
-description = "Reset beads assigned to dead agents back to the work pool"
+description = "Reset in-progress beads whose gc session is dead back to the work pool; keep claims no gc session backs"
 trigger = "cooldown"
 interval = "5m"
 timeout = "4m"

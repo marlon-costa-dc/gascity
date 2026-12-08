@@ -4242,7 +4242,7 @@ run_bd_init_pinned() {
     local force_init="${5:-false}"
     set -- init
     if [ "$force_init" = "true" ]; then
-        set -- "$@" --force
+        set -- "$@" --reinit-local
     fi
     run_bd_pinned "$dir" "$@" --quiet --server -p "$prefix" --database "$dolt_database" --skip-hooks --skip-agents \
         --server-host "$host" --server-port "$DOLT_PORT" "$dir" 8>&- || {

@@ -56,7 +56,7 @@ cat > "$BD_STDIN_RECORD"
 printf '%s\n' "$*" >> "$MAKE_RECORD"
 `)
 
-	for _, dir := range []string{".githooks/lib", "scripts"} {
+	for _, dir := range []string{".githooks/lib", "scripts", ".beads"} {
 		if err := os.MkdirAll(filepath.Join(repo, dir), 0o755); err != nil {
 			t.Fatalf("mkdir %s: %v", dir, err)
 		}
@@ -68,8 +68,6 @@ printf '%s\n' "$*" >> "$MAKE_RECORD"
 		}
 		writeExecutable(t, filepath.Join(repo, rel), string(body))
 	}
-	// Hooks must be independent of the test host's installed ICU version.
-	installLocalRuntimeProbe(t, root, repo, "ok", "")
 	// The ownership guard talks to a live bead store; stub it so this test
 	// isolates the hook's stdin composition.
 	writeExecutable(t, filepath.Join(repo, "scripts", "push-ownership-guard.sh"), `#!/usr/bin/env bash
@@ -154,6 +152,24 @@ func (f *prePushFixture) read(t *testing.T, path string) string {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	return string(body)
+}
+
+func TestPrePushWithoutTrackerStillRunsNativeSuite(t *testing.T) {
+	f := newPrePushFixture(t)
+	if err := os.Remove(filepath.Join(f.repo, ".beads")); err != nil {
+		t.Fatal(err)
+	}
+	writeExecutable(t, filepath.Join(f.repo, "scripts", "push-ownership-guard.sh"), "#!/usr/bin/env bash\nexit 47\n")
+	refLine := "refs/heads/main " + f.commitNew + " refs/heads/main " + f.commitOld + "\n"
+	if code, out := f.run(t, refLine); code != 0 {
+		t.Fatalf("pre-push outside tracker boundary: exit %d\n%s", code, out)
+	}
+	if got := f.read(t, f.bdStdin); got != "" {
+		t.Fatalf("unconfigured checkout invoked beads: %q", got)
+	}
+	if got := f.read(t, f.makeRuns); !strings.Contains(got, "test-fast-parallel") {
+		t.Fatalf("native suite was not reached: %q", got)
+	}
 }
 
 // TestPrePushReplaysRefListToBeadsAndSuiteScan pins the composition introduced
@@ -338,6 +354,34 @@ func TestPrePushHandlesEmptyRefList(t *testing.T) {
 	}
 	if got := f.read(t, f.makeRuns); got != "" {
 		t.Fatalf("push-time suite ran with no refs pushed: %q", got)
+	}
+}
+
+// TestPrePushNewRefTestsOnlyCommitsTheRemoteLacks pins gct-p9ll8: a new
+// remote ref runs the suite only for Go files in commits the remote does not
+// already hold. A tag on an already-pushed commit adds no code.
+func TestPrePushNewRefTestsOnlyCommitsTheRemoteLacks(t *testing.T) {
+	zero := strings.Repeat("0", 40)
+	for _, tc := range []struct {
+		name      string
+		remoteTip func(f *prePushFixture) string
+		wantSuite bool
+	}{
+		{"tag on a published commit", func(f *prePushFixture) string { return f.commitNew }, false},
+		{"branch with an unpublished Go commit", func(f *prePushFixture) string { return f.commitOld }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPrePushFixture(t)
+			f.git(t, "update-ref", "refs/remotes/origin/main", tc.remoteTip(f))
+			code, out := f.run(t, "refs/tags/v1 "+f.commitNew+" refs/tags/v1 "+zero+"\n")
+			if code != 0 {
+				t.Fatalf("pre-push exit = %d, want 0\n%s", code, out)
+			}
+			ran := strings.Contains(f.read(t, f.makeRuns), "test-fast-parallel")
+			if ran != tc.wantSuite {
+				t.Fatalf("suite ran = %v, want %v\n%s", ran, tc.wantSuite, out)
+			}
+		})
 	}
 }
 

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,12 +15,13 @@ import (
 
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/config"
+	"github.com/gastownhall/gascity/internal/convergence"
 	"github.com/gastownhall/gascity/internal/doctor"
 )
 
-func mustGateSandboxEnv(t *testing.T, cityPath string) []string {
+func mustGateSandboxEnv(t *testing.T, cityPath, controllerPATH string) []string {
 	t.Helper()
-	env, err := gateSandboxEnv(cityPath)
+	env, err := gateSandboxEnv(cityPath, controllerPATH)
 	if err != nil {
 		t.Fatalf("gateSandboxEnv(%q): %v", cityPath, err)
 	}
@@ -28,7 +31,7 @@ func mustGateSandboxEnv(t *testing.T, cityPath string) []string {
 func gateSandboxEnvLookup(t *testing.T, cityPath string) map[string]string {
 	t.Helper()
 	lookup := make(map[string]string)
-	for _, v := range mustGateSandboxEnv(t, cityPath) {
+	for _, v := range mustGateSandboxEnv(t, cityPath, "") {
 		if name, value, ok := strings.Cut(v, "="); ok {
 			lookup[name] = value
 		}
@@ -138,7 +141,7 @@ func TestGateSandboxEnvOverridesAmbientDoltAutoStart(t *testing.T) {
 	t.Setenv("BEADS_DOLT_AUTO_START", "1")
 
 	occurrences := 0
-	for _, entry := range mustGateSandboxEnv(t, t.TempDir()) {
+	for _, entry := range mustGateSandboxEnv(t, t.TempDir(), "") {
 		if strings.HasPrefix(entry, "BEADS_DOLT_AUTO_START=") {
 			occurrences++
 			if entry != "BEADS_DOLT_AUTO_START=0" {
@@ -331,6 +334,66 @@ func TestGateSandboxRunnerIsTheExactEnvRunner(t *testing.T) {
 	}
 }
 
+func TestGateSandboxReadPinsBDAndKeepsItsLogicalRunnerName(t *testing.T) {
+	cityPath := t.TempDir()
+	binDir := t.TempDir()
+	bdPath := filepath.Join(binDir, "bd")
+	writeExecutable(t, bdPath, "#!/bin/sh\nexit 0\n")
+	old := gateSandboxCommandRunnerWithEnvContext
+	t.Cleanup(func() { gateSandboxCommandRunnerWithEnvContext = old })
+	called := false
+	gateSandboxCommandRunnerWithEnvContext = func(_ context.Context, env map[string]string) beads.CommandRunner {
+		if got := env["BD_BIN"]; got != bdPath {
+			t.Errorf("BD_BIN = %q, want controller-resolved %q", got, bdPath)
+		}
+		return func(dir, name string, args ...string) ([]byte, error) {
+			called = true
+			if dir != cityPath || name != "bd" || !slices.Equal(args, []string{"list", "--json", "--limit", "1"}) {
+				t.Errorf("runner(%q, %q, %v), want the logical bd read in %q", dir, name, args, cityPath)
+			}
+			return []byte("[]"), nil
+		}
+	}
+	if err := defaultGateSandboxRead(cityPath, []string{"PATH=" + binDir}); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("gate sandbox read did not use the bd runner")
+	}
+}
+
+func TestGateSandboxReadRejectsSilentFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fake requires POSIX sh")
+	}
+	for _, tc := range []struct {
+		name   string
+		stderr string
+	}{
+		{name: "healthy read"},
+		{name: "silent fallback", stderr: "auto-importing local records into empty database"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cityPath := t.TempDir()
+			binDir := t.TempDir()
+			writeExecutable(t, filepath.Join(binDir, "bd"), `#!/bin/sh
+if [ "$*" != "list --json --limit 1" ]; then exit 2; fi
+printf '[]\n'
+printf '%s\n' "$GATE_TEST_STDERR" >&2
+`)
+			t.Setenv("PATH", t.TempDir())
+			err := defaultGateSandboxRead(cityPath, []string{"PATH=" + binDir, "HOME=" + cityPath, "GATE_TEST_STDERR=" + tc.stderr})
+			if tc.stderr == "" {
+				if err != nil {
+					t.Fatalf("healthy read: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), beads.ErrBDSilentFallback.Error()) {
+				t.Fatalf("read error = %v, want the bd silent-fallback diagnostic", err)
+			}
+		})
+	}
+}
+
 func TestDoctorClipGateOutput(t *testing.T) {
 	t.Parallel()
 
@@ -376,7 +439,7 @@ func TestDoctorClipGateOutput(t *testing.T) {
 // the controller's read and the gate's, so a blind result must also name the
 // keys the gate env structurally cannot carry.
 func TestGateSandboxBlindDetailsNameTheControllerOnlyKeys(t *testing.T) {
-	env := mustGateSandboxEnv(t, t.TempDir())
+	env := mustGateSandboxEnv(t, t.TempDir(), "")
 	details := gateSandboxBlindDetails(env)
 
 	joined := strings.Join(details, "\n")
@@ -402,6 +465,9 @@ func TestGateSandboxBlindDetailsNameTheControllerOnlyKeys(t *testing.T) {
 		t.Errorf("healthy details %q must not carry the blind-result attribution line", healthy)
 	}
 }
+
+// The probe reproduces the controller's gates: the gate PATH is built from the
+// controller's PATH, not from the PATH of the gc process running doctor.
 
 // TestGateSandboxEnvPinsManagedDirectCityOverAmbientEnv is the managed-city
 // shape from gastownhall/gascity#8418: `gc init --beads-transport direct` writes
@@ -478,8 +544,36 @@ func TestGateSandboxEnvLegacyCityWithCityTomlDoltKeepsConfiguredEndpoint(t *test
 
 // TestGateSandboxEnvIsSorted pins a stable env order for the probe.
 func TestGateSandboxEnvIsSorted(t *testing.T) {
-	env := mustGateSandboxEnv(t, t.TempDir())
+	env := mustGateSandboxEnv(t, t.TempDir(), "")
 	if !slices.IsSorted(env) {
 		t.Errorf("gateSandboxEnv() = %v, want sorted entries", env)
+	}
+}
+
+func TestGateSandboxEnvBuildsPATHFromTheControllerPATH(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bd"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var gatePATH string
+	for _, entry := range mustGateSandboxEnv(t, t.TempDir(), dir) {
+		if value, ok := strings.CutPrefix(entry, "PATH="); ok {
+			gatePATH = value
+		}
+	}
+	resolved, ok := convergence.LookPathIn(gatePATH, "bd")
+	if !ok {
+		t.Fatalf("could not resolve bd in gate PATH %q", gatePATH)
+	}
+	got, err := os.Stat(resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(filepath.Join(dir, "bd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(got, want) {
+		t.Fatalf("gate PATH resolves bd to %q, want the controller's bd in %q", resolved, dir)
 	}
 }

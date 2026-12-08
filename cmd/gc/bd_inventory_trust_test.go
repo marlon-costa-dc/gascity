@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -235,7 +236,7 @@ func TestBdTrustVouchAndShaCache(t *testing.T) {
 func pinBdBuildInfoForTest(t *testing.T) {
 	t.Helper()
 	prev := bdBuildInfoCheck
-	bdBuildInfoCheck = func(string, *bdflags.Inventory) error { return nil }
+	bdBuildInfoCheck = func(string, *bdflags.Inventory) (*bdBuildProvenance, error) { return nil, nil }
 	t.Cleanup(func() { bdBuildInfoCheck = prev })
 }
 
@@ -413,8 +414,214 @@ func TestBdTrustBuildInfo(t *testing.T) {
 	}
 	script := filepath.Join(t.TempDir(), "bd")
 	writeScriptBd(t, script, "exec /usr/local/bin/bd \"$@\"\n")
-	if err := bdBuildInfoCheck(script, inv); err == nil || !strings.Contains(err.Error(), "could not read Go build info") {
+	if _, err := bdBuildInfoCheck(script, inv); err == nil || !strings.Contains(err.Error(), "could not read Go build info") {
 		t.Fatalf("a wrapper script: %v", err)
+	}
+}
+
+// reviewedBurnModuleInfo is the metadata read from the checksummed dc.1
+// release binary. The source of this exact build calls Deleter without a
+// cascade for mol burn; a future release must establish its own contract.
+const reviewedBurnModuleInfo = "path\tgithub.com/steveyegge/beads/cmd/bd\n" +
+	"mod\tgithub.com/steveyegge/beads\tv1.3.4-dc.1\t\n" +
+	"dep\tgithub.com/spf13/cobra\tv1.10.2\t\n" +
+	"dep\tgithub.com/spf13/pflag\tv1.0.10\t\n" +
+	"build\tvcs=git\n" +
+	"build\tvcs.revision=d202fffd7d349b675109db4eeed1572b29bb2df5\n" +
+	"build\tvcs.modified=false\n"
+
+func TestBdTrustBurnRequiresTheReviewedNativeBuild(t *testing.T) {
+	inv := bdflags.InventoryByName("bd-1.3.4-dc.1")
+	for _, tc := range []struct {
+		name, mod string
+		members   bool
+	}{
+		{"reviewed release", reviewedBurnModuleInfo, true},
+		{"no vcs metadata", strings.Split(reviewedBurnModuleInfo, "build\t")[0], false},
+		{"dirty source", strings.ReplaceAll(reviewedBurnModuleInfo, "vcs.modified=false", "vcs.modified=true"), false},
+		{"missing modified", strings.ReplaceAll(reviewedBurnModuleInfo, "build\tvcs.modified=false\n", ""), false},
+		{"missing revision", strings.ReplaceAll(reviewedBurnModuleInfo, "build\tvcs.revision=d202fffd7d349b675109db4eeed1572b29bb2df5\n", ""), false},
+		{"different revision", strings.ReplaceAll(reviewedBurnModuleInfo, "d202fffd7d349b675109db4eeed1572b29bb2df5", "7ef2fd05eb0cd3bdbde051f93cfc14ccf270cdde"), false},
+		{"different module", strings.ReplaceAll(reviewedBurnModuleInfo, "mod\tgithub.com/steveyegge/beads\t", "mod\texample.com/beads\t"), false},
+		{"different package", strings.ReplaceAll(reviewedBurnModuleInfo, "path\tgithub.com/steveyegge/beads/cmd/bd", "path\texample.com/beads/cmd/bd"), false},
+		{"future release", strings.ReplaceAll(reviewedBurnModuleInfo, "v1.3.4-dc.1", "v1.3.4-dc.2"), false},
+		{"different vcs", strings.ReplaceAll(reviewedBurnModuleInfo, "vcs=git", "vcs=hg"), false},
+		{"ambiguous modified", reviewedBurnModuleInfo + "build\tvcs.modified=true\n", false},
+		{"replaced module", strings.ReplaceAll(reviewedBurnModuleInfo, "mod\tgithub.com/steveyegge/beads\tv1.3.4-dc.1\t\n", "mod\tgithub.com/steveyegge/beads\tv1.3.4-dc.1\t\n=>\texample.com/beads\tv1.3.4-dc.1\t\n"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := fakeGoBinary(t, "go1.27.4", tc.mod)
+			build, err := bdBuildInfoCheck(bin, inv)
+			if err != nil {
+				t.Fatalf("the command-tree build check changed: %v", err)
+			}
+			sum, err := fileSHA256(bin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := bdTrustVerdict{Inventory: inv.Name, SHA256: sum, Build: build}
+			if got := v.molBurnMembersOnly(); got != tc.members {
+				t.Fatalf("members-only burn = %v, want %v; build %+v", got, tc.members, build)
+			}
+			v.Build = nil
+			if v.molBurnMembersOnly() {
+				t.Fatal("an inventory's known source commit substituted for the binary's build proof")
+			}
+			v.Build, v.SHA256 = build, ""
+			if v.molBurnMembersOnly() {
+				t.Fatal("build metadata without the admitted binary hash narrowed the burn")
+			}
+			v.SHA256, v.Inventory = sum, "bd-1.3.4"
+			if v.molBurnMembersOnly() {
+				t.Fatal("a different command-tree admission narrowed the burn")
+			}
+		})
+	}
+}
+
+func TestBdTrustKeepsBuildProofWithTheHashedVerdict(t *testing.T) {
+	city := t.TempDir()
+	bin := fakeGoBinary(t, "go1.27.4", reviewedBurnModuleInfo)
+	id, err := statBdBinary(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := fileSHA256(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBdVouch(city, bdVouch{BinaryPath: id.Path, SHA256: sum, Inventory: "bd-1.3.4-dc.1", InventorySet: bdflags.InventorySetFingerprint()}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := resolveBdInventory(city, bin, bdTrustOpts{})
+	if err != nil || v.Source != "vouched" || !v.Vouched || v.SHA256 != sum || !v.molBurnMembersOnly() {
+		t.Fatalf("native build proof through the existing vouch: %+v, %v", v, err)
+	}
+	for _, name := range []string{"same file", "same bytes at another path"} {
+		t.Run(name, func(t *testing.T) {
+			path := bin
+			if name != "same file" {
+				data, err := os.ReadFile(bin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				path = filepath.Join(t.TempDir(), "bd")
+				if err := os.WriteFile(path, data, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cached, err := resolveBdInventory(city, path, bdTrustOpts{})
+			if err != nil || cached.Source != "cache" || cached.SHA256 != sum || !cached.molBurnMembersOnly() || *cached.Build != *v.Build {
+				t.Fatalf("cached native build proof: %+v, %v", cached, err)
+			}
+		})
+	}
+	cache := loadBdTrustCache(city)
+	for i := range cache.Entries {
+		cache.Entries[i].Build = nil
+	}
+	saveBdTrustCache(city, cache)
+	legacy, err := resolveBdInventory(city, bin, bdTrustOpts{})
+	if err != nil || legacy.Source != "cache" || legacy.Inventory != v.Inventory || legacy.molBurnMembersOnly() {
+		t.Fatalf("a pre-build-proof cache must retain admission and the wide guard: %+v, %v", legacy, err)
+	}
+}
+
+func TestBdTrustNeverAttachesBuildProofToChangedBytes(t *testing.T) {
+	inv := bdflags.InventoryByName("bd-1.3.4-dc.1")
+	f := newTrustFixture(t, inv.HelpTree())
+	bdBuildInfoCheck = func(path string, _ *bdflags.Inventory) (*bdBuildProvenance, error) {
+		writeScriptBd(t, path, "exit 1\n")
+		return &bdBuildProvenance{Package: "github.com/steveyegge/beads/cmd/bd", Module: "github.com/steveyegge/beads", Version: "v1.3.4-dc.1", VCS: "git", Revision: "d202fffd7d349b675109db4eeed1572b29bb2df5", Modified: "false"}, nil
+	}
+	v, err := resolveBdInventory(f.city, f.bin, bdTrustOpts{})
+	if err == nil || !strings.Contains(err.Error(), "changed while checking") || v.molBurnMembersOnly() {
+		t.Fatalf("a binary replaced after hashing: %+v, %v", v, err)
+	}
+	if cache := loadBdTrustCache(f.city); len(cache.Entries) != 0 {
+		t.Fatalf("a changed binary left a cached verdict: %+v", cache)
+	}
+}
+
+func TestBdTrustRejectsCachedBuildProofAfterReplacementWhileLocked(t *testing.T) {
+	for _, symlink := range []bool{false, true} {
+		t.Run(fmt.Sprintf("symlink=%v", symlink), func(t *testing.T) {
+			city := t.TempDir()
+			original := fakeGoBinary(t, "go1.27.4", reviewedBurnModuleInfo)
+			replacement := fakeGoBinary(t, "go1.27.4", strings.ReplaceAll(reviewedBurnModuleInfo, "vcs.modified=false", "vcs.modified=true"))
+			input := original
+			if symlink {
+				input = filepath.Join(t.TempDir(), "bd")
+				if err := os.Symlink(original, input); err != nil {
+					t.Fatal(err)
+				}
+				next := filepath.Join(filepath.Dir(input), "bd-next")
+				if err := os.Symlink(replacement, next); err != nil {
+					t.Fatal(err)
+				}
+				replacement = next
+			}
+			id, err := statBdBinary(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum, err := fileSHA256(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := writeBdVouch(city, bdVouch{BinaryPath: id.Path, SHA256: sum, Inventory: "bd-1.3.4-dc.1", InventorySet: bdflags.InventorySetFingerprint()}); err != nil {
+				t.Fatal(err)
+			}
+			v, err := resolveBdInventory(city, input, bdTrustOpts{})
+			if err != nil || v.Source != "vouched" || !v.molBurnMembersOnly() {
+				t.Fatalf("preparing the clean cached build proof: %+v, %v", v, err)
+			}
+
+			unlock, err := lockBdTrustCache(city)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got bdTrustVerdict
+			var resolveErr error
+			done := make(chan struct{})
+			go func() {
+				got, resolveErr = resolveBdInventory(city, input, bdTrustOpts{cacheOnly: true})
+				close(done)
+			}()
+			// This non-parallel test owns the file lock. The resolution is the
+			// only mutex contender, so observing it held proves the initial stat
+			// finished and the resolution is waiting for our file lock.
+			waiting := false
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				if !bdTrustCacheMu.TryLock() {
+					waiting = true
+					break
+				}
+				bdTrustCacheMu.Unlock()
+				runtime.Gosched()
+			}
+			var replaceErr error
+			if waiting {
+				replaceErr = os.Rename(replacement, input)
+			}
+			unlock()
+			<-done
+			if !waiting {
+				t.Fatal("the resolution never reached the cache lock; replacement was not attempted")
+			}
+			if replaceErr != nil {
+				t.Fatal(replaceErr)
+			}
+			if resolveErr == nil || !strings.Contains(resolveErr.Error(), "changed while checking") || got.Source != "" || got.Inventory != "" || got.SHA256 != "" || got.Build != nil {
+				t.Fatalf("a cached proof survived replacement during the lock wait: %+v, %v", got, resolveErr)
+			}
+			if symlink {
+				if current, err := statBdBinary(original); err != nil || current != id {
+					t.Fatalf("the symlink test changed the original file: %+v, %v", current, err)
+				}
+			}
+		})
 	}
 }
 

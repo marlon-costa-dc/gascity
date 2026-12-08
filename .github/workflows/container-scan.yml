@@ -2,7 +2,7 @@ name: Container Scan
 
 on:
   push:
-    branches: [main]
+    branches: [main, dc-use]
     paths:
       - ".dockerignore"
       - ".trivyignore.yaml"
@@ -22,7 +22,7 @@ on:
       - "go.mod"
       - "go.sum"
   pull_request:
-    branches: [main, 'hotfix/**', 'release/**']
+    branches: [main, dc-use, 'hotfix/**', 'release/**']
     types:
       - opened
       - reopened
@@ -59,7 +59,7 @@ env:
 jobs:
   runner-policy:
     name: Runner policy
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     outputs:
       use_blacksmith: ${{ steps.policy.outputs.use_blacksmith }}
       reason: ${{ steps.policy.outputs.reason }}

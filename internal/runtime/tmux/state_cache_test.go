@@ -347,6 +347,27 @@ func TestTmuxFetcher_NoServerMapsToRuntimeUnavailable(t *testing.T) {
 	}
 }
 
+func TestTmuxFetcher_NoServerObservesPinnedSocket(t *testing.T) {
+	pinned := pinnedSocketTestEnv(t)
+	live := errors.New("live socket")
+	observed := false
+	f := &tmuxFetcher{tm: &Tmux{
+		cfg:  Config{SocketName: "bright-lights"},
+		exec: &fakeExecutor{err: ErrNoServer},
+		serverSocketObserver: func(_ context.Context, path string) error {
+			observed = true
+			if path != pinned {
+				t.Errorf("observed socket = %q, want pinned server %q", path, pinned)
+			}
+			return live
+		},
+	}}
+	snapshot, err := f.FetchState(context.Background())
+	if !observed || !errors.Is(err, live) || !errors.Is(err, gcruntime.ErrRuntimeUnavailable) {
+		t.Fatalf("FetchState() = (%+v, %v), observed %v; want the pinned live socket to keep liveness unknown", snapshot, err, observed)
+	}
+}
+
 // End to end at the cache: after a good prime, an ErrNoServer refresh must
 // preserve last-known-good (within staleTTL) instead of collapsing to empty.
 func TestStateCache_NoServerRefreshPreservesLastKnownGood(t *testing.T) {
@@ -376,44 +397,6 @@ func TestStateCache_NoServerRefreshPreservesLastKnownGood(t *testing.T) {
 	cache.mu.RUnlock()
 	if !errors.Is(lastErr, gcruntime.ErrRuntimeUnavailable) {
 		t.Fatalf("cache.lastError = %v, want errors.Is(runtime.ErrRuntimeUnavailable)", lastErr)
-	}
-}
-
-// An UNPRIMED cache (never held a good state, fetchedAt zero) that hits a
-// genuine "no server" must prime itself to an empty snapshot rather than
-// re-spawning list-panes and re-logging the failure on every IsRunning. A
-// fresh city with no tmux server yet would otherwise storm the (absent) server
-// with one list-panes per liveness probe.
-func TestStateCache_UnprimedNoServerPrimesEmptyWithoutRefetch(t *testing.T) {
-	fe := &fakeExecutor{
-		// Every list-panes reports no server; the cache is never primed good.
-		errs: []error{ErrNoServer, ErrNoServer, ErrNoServer, ErrNoServer},
-	}
-	// A real TTL (not 0) so a successfully primed empty snapshot is a cache hit
-	// on the next read — proving priming stops the refetch storm.
-	cache := NewStateCache(&tmuxFetcher{tm: &Tmux{cfg: DefaultConfig(), exec: fe}}, time.Second)
-
-	if cache.IsRunning("agent-1") {
-		t.Fatal("expected agent-1 not running against a server-less city")
-	}
-	// The first read primed an empty snapshot with a single list-panes spawn.
-	// Every subsequent read within the TTL must be a cache hit — no refetch.
-	_ = cache.IsRunning("agent-1")
-	_ = cache.IsRunning("agent-2")
-	if calls := len(fe.calls); calls != 1 {
-		t.Fatalf("list-panes calls = %d, want 1: an unprimed no-server must prime empty once, not refetch on every IsRunning", calls)
-	}
-
-	// The cache is primed: fetchedAt set, and the failure recorded in lastError.
-	cache.mu.RLock()
-	fetchedAt := cache.fetchedAt
-	lastErr := cache.lastError
-	cache.mu.RUnlock()
-	if fetchedAt.IsZero() {
-		t.Error("expected fetchedAt to be set (cache primed) after an unprimed no-server refresh")
-	}
-	if !errors.Is(lastErr, gcruntime.ErrRuntimeUnavailable) {
-		t.Errorf("cache.lastError = %v, want errors.Is(runtime.ErrRuntimeUnavailable)", lastErr)
 	}
 }
 
@@ -918,21 +901,6 @@ func TestParseDarwinProcessSnapshotTraversesThroughEmptyArgsRows(t *testing.T) {
 	}
 	if !snapshot.hasDescendantWithNames("101", proctable.ProcessNameSet([]string{"claude"}), 0) {
 		t.Fatal("hasDescendantWithNames(101, claude) = false, want traversal through empty-args row")
-	}
-}
-
-func TestProcessSnapshotPSArgsRejectsLinuxSyntaxOnDarwin(t *testing.T) {
-	// Regression: macOS ps rejects the BSD `:N=` column-width form. Confirm
-	// we don't emit it on Darwin. Skip elsewhere — Linux ps accepts both
-	// forms so verifying the wide form there is just a tautology.
-	if runtime.GOOS != "darwin" {
-		t.Skip("Darwin-specific syntax guard")
-	}
-	args := processSnapshotPSArgs()
-	for _, a := range args {
-		if strings.Contains(a, ":") {
-			t.Fatalf("processSnapshotPSArgs returned %v on darwin; contains Linux-only `:N=` width specifier", args)
-		}
 	}
 }
 

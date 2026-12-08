@@ -28,11 +28,7 @@ import (
 	"github.com/gastownhall/gascity/internal/coordclass"
 )
 
-// realBdWorkspace seeds a temporary bd workspace run by the pinned bd:
-// embedded Dolt, or what initArgs add to bd init (--proxied-server). It
-// returns the workspace, a bd runner, and the same runner failing the test on
-// an error.
-func realBdWorkspace(t *testing.T, initArgs ...string) (string, func(args ...string) ([]byte, error), func(args ...string) []byte) {
+func realBdBinary(t *testing.T) string {
 	t.Helper()
 	bd := bazeltest.DataPath(t, "GC_TEST_PINNED_BD_BIN")
 	if bd == "" {
@@ -42,6 +38,16 @@ func realBdWorkspace(t *testing.T, initArgs ...string) (string, func(args ...str
 		}
 		bd = found
 	}
+	return bd
+}
+
+// realBdWorkspace seeds a temporary bd workspace run by the pinned bd:
+// embedded Dolt, or what initArgs add to bd init (--proxied-server). It
+// returns the workspace, a bd runner, and the same runner failing the test on
+// an error.
+func realBdWorkspace(t *testing.T, initArgs ...string) (string, func(args ...string) ([]byte, error), func(args ...string) []byte) {
+	t.Helper()
+	bd := realBdBinary(t)
 	configureTestDoltIdentityEnv(t)
 	ws := t.TempDir()
 	run := beads.ExecCommandRunnerWithEnvWithoutAmbientBeads(map[string]string{
@@ -324,14 +330,14 @@ func TestGcBdBurnAndWispGCJudgesReadRealBd(t *testing.T) {
 }
 
 // TestGcBdBurnJudgeCoversAProxiedServerCascade pins the burn judge to bd's
-// proxied-server route, the default transport for a new rig scope. There bd
-// burns a persistent molecule with Cascade, which also deletes every bead
-// that depends on one of its beads, transitively and through any edge (a
-// convoy tracking a step, and whatever depends on the convoy). The beads the
-// judge checks (the member listing and bdBurnDependents) must cover
-// everything bd deletes, and a class-binding bead waiting on the outermost
-// one refuses the burn. The delete gc forwards in place of a judged wisp gc
-// deletes exactly the wisps it names on this route too.
+// proxied-server route, the default transport for a new rig scope. The real
+// admitted binary determines the expected deletion contract: the reviewed
+// clean dc.1 build deletes only the loaded molecule. A convoy tracking a step
+// and its own dependent must survive that build's burn. Without that proof,
+// the judge retains the wider footprint and must cover everything bd really
+// deletes; missing proof does not assert that bd deletes every dependent.
+// The judge refuses a binding edge into its deletion footprint. The delete
+// gc forwards in place of a judged wisp gc deletes exactly the named wisps too.
 func TestGcBdBurnJudgeCoversAProxiedServerCascade(t *testing.T) {
 	ws, read, must := realBdWorkspace(t, "--proxied-server")
 	t.Cleanup(func() {
@@ -367,27 +373,58 @@ func TestGcBdBurnJudgeCoversAProxiedServerCascade(t *testing.T) {
 		}
 		return b, bdReadFound
 	})
+	trust, err := resolveBdInventory(ws, realBdBinary(t), bdTrustOpts{})
+	if err != nil || trust.Inventory == "" {
+		t.Fatalf("admitting the actual bd binary: %+v, %v", trust, err)
+	}
+	deps.inventory = func() (bdTrustVerdict, error) { return trust, nil }
 	deps.bdRead = read
+	bindingTarget := further
+	var checked []string
 	deps.bindingDependents = func(ids []string) (map[string][]string, error) {
-		if slices.Contains(ids, further) {
-			return map[string][]string{further: {"gcg-gate"}}, nil
+		checked = append(checked, ids...)
+		if slices.Contains(ids, bindingTarget) {
+			return map[string][]string{bindingTarget: {"gcg-gate"}}, nil
 		}
 		return map[string][]string{}, nil
 	}
-	if g := bdClassFlipGuard(splitGuardTestCity(), ws, []string{"mol", "burn", root, "--force"}, deps); !strings.Contains(g.refusal, "gcg-gate") || !strings.Contains(g.refusal, further) {
-		t.Fatalf("a binding gate waiting on %s, which the burn cascades to: refusal %q", further, g.refusal)
+	membersOnly := trust.molBurnMembersOnly()
+	if g := bdClassFlipGuard(splitGuardTestCity(), ws, []string{"mol", "burn", root, "--force"}, deps); membersOnly {
+		if g.refusal != "" {
+			t.Fatalf("a gate waiting on surviving dependent %s refused the reviewed burn: %q", further, g.refusal)
+		}
+	} else if !strings.Contains(g.refusal, "gcg-gate") || !strings.Contains(g.refusal, further) {
+		t.Fatalf("a build without a members-only proof lost the wide guard: %q", g.refusal)
+	}
+	wantChecked := slices.Clone(members)
+	if !membersOnly {
+		wantChecked = append(wantChecked, cascade...)
+	}
+	sort.Strings(wantChecked)
+	sort.Strings(checked)
+	if !slices.Equal(checked, wantChecked) {
+		t.Fatalf("the judge checked %v; its admitted build proof requires %v", checked, wantChecked)
+	}
+	bindingTarget = members[1]
+	if g := bdClassFlipGuard(splitGuardTestCity(), ws, []string{"mol", "burn", root, "--force"}, deps); !strings.Contains(g.refusal, "gcg-gate") || !strings.Contains(g.refusal, bindingTarget) {
+		t.Fatalf("a binding gate waiting on deleted member %s: refusal %q", bindingTarget, g.refusal)
 	}
 
 	before := realBdAllIDs(t, must)
 	must("mol", "burn", root, "--force")
 	deleted := realBdGone(before, realBdAllIDs(t, must))
-	if !slices.Contains(deleted, convoy) || !slices.Contains(deleted, further) {
-		t.Fatalf("bd's proxied-server burn deleted %v, sparing what depends on the molecule; this test's premise no longer holds", deleted)
+	sort.Strings(deleted)
+	if membersOnly && !slices.Equal(deleted, wantChecked) {
+		t.Fatalf("the reviewed native build deleted %v; want exactly %v with %s and %s surviving (build=%+v)", deleted, wantChecked, convoy, further, trust.Build)
 	}
-	checked := append(slices.Clone(members), cascade...)
+	for _, id := range members {
+		if !slices.Contains(deleted, id) {
+			t.Errorf("bd mol burn left molecule member %s in place (deleted %v)", id, deleted)
+		}
+	}
 	for _, id := range deleted {
-		if !slices.Contains(checked, id) {
-			t.Errorf("bd mol burn deleted %s, which the judge did not check (%v)", id, checked)
+		if !slices.Contains(wantChecked, id) {
+			t.Errorf("bd mol burn deleted %s outside the judge's checked set %v", id, wantChecked)
 		}
 	}
 	if slices.Contains(deleted, unrelated) {

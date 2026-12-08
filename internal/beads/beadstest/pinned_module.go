@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -44,7 +45,37 @@ func PinnedBeadsModuleDir(t *testing.T) string {
 	if dir := bazelRunfilesBeadsModule(); dir != "" {
 		return dir
 	}
-	return pinnedBeadsModuleDirOrFatal(t, goModuleCache(t), PinnedBeadsVersion(t))
+	path, version := PinnedBeadsModuleSource(t)
+	return pinnedBeadsModuleDirOrFatal(t, goModuleCache(t), path, version)
+}
+
+// PinnedBeadsModuleSource reports the module path and version cmd/go actually
+// builds for the pinned library: the go.mod replacement when one is declared,
+// else the required version itself. A replaced module is unpacked in the cache
+// under its replacement path, so resolving the required path would read a tree
+// the build never used.
+func PinnedBeadsModuleSource(t *testing.T) (string, string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(RepositoryRoot(t), "go.mod"))
+	if err != nil {
+		t.Fatalf("read go.mod: %v", err)
+	}
+	if path, version, ok := pinnedBeadsReplacement(string(data)); ok {
+		return path, version
+	}
+	return PinnedBeadsModulePath, PinnedBeadsVersion(t)
+}
+
+// pinnedBeadsReplacement reads a single-line `replace <pinned> => <path> <version>`
+// directive for the pinned module out of go.mod text.
+func pinnedBeadsReplacement(goMod string) (string, string, bool) {
+	for _, line := range strings.Split(goMod, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) == 5 && fields[0] == "replace" && fields[1] == PinnedBeadsModulePath && fields[2] == "=>" {
+			return fields[3], fields[4], true
+		}
+	}
+	return "", "", false
 }
 
 // bazelRunfilesBeadsModule locates the pinned beads module inside the bazel
@@ -90,9 +121,9 @@ type moduleDirReporter interface {
 
 // pinnedBeadsModuleDirOrFatal reports an unresolved module cache as a test
 // failure. See PinnedBeadsModuleDir for why it cannot be a skip.
-func pinnedBeadsModuleDirOrFatal(t moduleDirReporter, cache, version string) string {
+func pinnedBeadsModuleDirOrFatal(t moduleDirReporter, cache, path, version string) string {
 	t.Helper()
-	dir, err := pinnedBeadsModuleDir(cache, version)
+	dir, err := pinnedBeadsModuleDir(cache, path, version)
 	if err != nil {
 		t.Fatalf("%v\n"+
 			"The test binary links %s, so the go command resolved it; this resolution did not. "+
@@ -106,8 +137,8 @@ func pinnedBeadsModuleDirOrFatal(t moduleDirReporter, cache, version string) str
 
 // pinnedBeadsModuleDir is the resolution itself, separated from the test so that
 // the failure path has a test of its own.
-func pinnedBeadsModuleDir(cache, version string) (string, error) {
-	dir := filepath.Join(cache, filepath.FromSlash(PinnedBeadsModulePath)+"@"+version)
+func pinnedBeadsModuleDir(cache, path, version string) (string, error) {
+	dir := filepath.Join(cache, filepath.FromSlash(path)+"@"+version)
 	info, err := os.Stat(dir)
 	switch {
 	case err != nil:
@@ -165,22 +196,72 @@ func RepositoryRoot(t *testing.T) string {
 // $HOME/go. Only the first element of a GOPATH list holds the module cache.
 func goModuleCache(t *testing.T) string {
 	t.Helper()
+	dir, err := resolveGoModuleCache()
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return dir
+}
+
+// resolveGoModuleCache is goModuleCache without a test handle.
+func resolveGoModuleCache() (string, error) {
 	if dir := goEnvValue("GOMODCACHE"); dir != "" {
-		return dir
+		return dir, nil
 	}
 	gopath := goEnvValue("GOPATH")
 	if gopath == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			t.Fatalf("resolve home directory to default GOPATH: %v", err)
+			return "", fmt.Errorf("resolve home directory to default GOPATH: %w", err)
 		}
 		gopath = filepath.Join(home, "go")
 	}
 	roots := filepath.SplitList(gopath)
 	if len(roots) == 0 || roots[0] == "" {
-		t.Fatalf("GOPATH %q has no usable first element", gopath)
+		return "", fmt.Errorf("GOPATH %q has no usable first element", gopath)
 	}
-	return filepath.Join(roots[0], "pkg", "mod")
+	return filepath.Join(roots[0], "pkg", "mod"), nil
+}
+
+// LinkedBeads describes the beads module linked into the running binary.
+type LinkedBeads struct {
+	// Version is the version this module's go.mod requires.
+	Version string
+	// SourcePath and SourceVersion name the module cmd/go actually built:
+	// the go.mod replacement when one applies, else the required module.
+	SourcePath, SourceVersion string
+	// Dir is SourcePath@SourceVersion unpacked in the module cache.
+	Dir string
+}
+
+// LinkedBeadsModule resolves the beads module linked into the running binary
+// from its embedded build info. It needs no *testing.T, so non-test helpers
+// such as a pinned bd builder share the same resolution, and it spawns nothing.
+func LinkedBeadsModule() (LinkedBeads, error) {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return LinkedBeads{}, fmt.Errorf("read build info: not available")
+	}
+	for _, dep := range bi.Deps {
+		if dep.Path != PinnedBeadsModulePath {
+			continue
+		}
+		linked := LinkedBeads{Version: dep.Version, SourcePath: dep.Path, SourceVersion: dep.Version}
+		if dep.Replace != nil {
+			linked.SourcePath, linked.SourceVersion = dep.Replace.Path, dep.Replace.Version
+		}
+		cache, err := resolveGoModuleCache()
+		if err != nil {
+			return LinkedBeads{}, err
+		}
+		dir, err := pinnedBeadsModuleDir(cache, linked.SourcePath, linked.SourceVersion)
+		if err != nil {
+			return LinkedBeads{}, err
+		}
+		linked.Dir = dir
+		return linked, nil
+	}
+	return LinkedBeads{}, fmt.Errorf("%s not found in build info deps", PinnedBeadsModulePath)
 }
 
 // goEnvValue reads one go environment variable: process environment, then the

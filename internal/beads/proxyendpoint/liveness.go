@@ -258,6 +258,52 @@ func Inspect(root string, pt ProcessTable) Endpoint {
 	return ep
 }
 
+// InspectChild classifies the bd-supervised Dolt child a proxied scope's proxy
+// fronts: it reads the child record bd publishes beside proxy.pid and applies
+// Inspect's rules with the child's own ownership proof (a dolt sql-server whose
+// --config lives in this root), so a recycled PID or a foreign listener on the
+// recorded port is refused exactly as it is for the proxy.
+func InspectChild(root string, pt ProcessTable) Endpoint {
+	ep := Endpoint{Root: root}
+	if id, err := RootID(root); err == nil {
+		ep.RootID = id
+	}
+
+	rec, err := ReadChild(root)
+	if err != nil {
+		ep.Err = err
+		switch {
+		case errors.Is(err, ErrNoProxy):
+			ep.Verdict = VerdictNoRecord
+		case errors.Is(err, ErrMalformed):
+			ep.Verdict = VerdictMalformed
+		default:
+			ep.Verdict = VerdictUndetermined
+		}
+		return ep
+	}
+	ep.Record = rec
+
+	if err := ValidateChild(rec, root); err != nil {
+		ep.Err = err
+		switch {
+		case errors.Is(err, ErrLegacyProxy):
+			ep.Verdict = VerdictLegacySchema
+		case errors.Is(err, ErrNotOurs):
+			ep.Verdict = VerdictNotOurs
+		default:
+			ep.Verdict = VerdictUndetermined
+		}
+		return ep
+	}
+
+	ep.Liveness, ep.Verdict = checkLivenessMatching(rec, pt, func(argv []string) bool {
+		return ArgvRunsProxiedDoltChild(argv) && ArgvConfiguresRoot(argv, root)
+	})
+	ep.Err = ep.Liveness.Err
+	return ep
+}
+
 // checkLiveness asks the process table whether the recorded PID is still the bd
 // proxy that published the record.
 //
@@ -267,6 +313,16 @@ func Inspect(root string, pt ProcessTable) Endpoint {
 // proof, and the birth token closes the remaining window where the recycled
 // process happens to be another bd proxy for the same root.
 func checkLiveness(rec Record, root string, pt ProcessTable) (Liveness, Verdict) {
+	return checkLivenessMatching(rec, pt, func(argv []string) bool {
+		return ArgvRunsChild(argv) && ArgvNamesRoot(argv, root)
+	})
+}
+
+// checkLivenessMatching is checkLiveness with the ownership predicate supplied
+// by the caller: the proxy's record is proved by bd's supervisor verb and
+// --root, the Dolt child's by its own argv. The liveness and birth rules are the
+// same for both and live here once.
+func checkLivenessMatching(rec Record, pt ProcessTable, owns func([]string) bool) (Liveness, Verdict) {
 	var live Liveness
 	if pt.Alive == nil || pt.Argv == nil {
 		live.Err = errors.New("proxyendpoint: no process table to check liveness against")
@@ -281,7 +337,7 @@ func checkLiveness(rec Record, root string, pt ProcessTable) (Liveness, Verdict)
 		return live, VerdictUndetermined
 	}
 	live.Argv = argv
-	if !ArgvRunsChild(argv) || !ArgvNamesRoot(argv, root) {
+	if !owns(argv) {
 		return live, VerdictForeignProcess
 	}
 	live.Evidence = EvidenceArgv
@@ -321,6 +377,43 @@ func checkLiveness(rec Record, root string, pt ProcessTable) (Liveness, Verdict)
 // "bd" would unrecognise every proxy of a versioned install.
 func ArgvRunsChild(argv []string) bool {
 	return len(argv) >= 2 && argv[1] == ChildVerb
+}
+
+// ArgvRunsProxiedDoltChild reports whether argv is the dolt sql-server bd
+// launches for a proxied scope: dolt's own binary followed by the server verb.
+// argv[0] is the full path bd passed, so a versioned install still matches.
+func ArgvRunsProxiedDoltChild(argv []string) bool {
+	if len(argv) < 2 {
+		return false
+	}
+	base := argv[0]
+	if i := strings.LastIndexByte(base, '/'); i >= 0 {
+		base = base[i+1:]
+	}
+	return base == "dolt" && argv[1] == "sql-server"
+}
+
+// ArgvConfiguresRoot reports whether argv carries a --config file inside root.
+// bd hands its Dolt child the config it rendered in the proxy root, which ties
+// the process to this scope without a secret.
+func ArgvConfiguresRoot(argv []string, root string) bool {
+	root = pathutil.NormalizePathForCompare(root)
+	if root == "" {
+		return false
+	}
+	for _, value := range argvFlagValues(argv, "--config") {
+		if value == "" {
+			continue
+		}
+		dir := value
+		if i := strings.LastIndexByte(dir, '/'); i >= 0 {
+			dir = dir[:i]
+		}
+		if pathutil.SamePath(dir, root) {
+			return true
+		}
+	}
+	return false
 }
 
 // ArgvNamesRoot reports whether argv carries `--root <root>` for this root,

@@ -472,6 +472,13 @@ func (c *BinaryCheck) Fix(_ *CheckContext) error { return nil }
 
 // --- Session checks (skipped when controller is running) ---
 
+// CitySuspendedByOperator opens the verdict of a check whose subject —
+// sessions or scheduled orders — is paused because the operator suspended
+// the city. That is the declared state, so the check reports it by name
+// instead of as a failure; a fault the suspension does not explain keeps
+// its normal status.
+const CitySuspendedByOperator = "city suspended by operator"
+
 // SessionRegistry reads the open session rows from the store the city keeps
 // its sessions in and returns each row's runtime session name mapped to the
 // qualified name of the agent it runs. It leaves out a row whose agent or
@@ -496,13 +503,14 @@ type AgentSessionsCheck struct {
 	sessionTemplate string
 	sp              runtime.Provider
 	registry        SessionRegistry
+	citySuspended   bool
 }
 
 // NewAgentSessionsCheck creates a check for agent session liveness. An agent
 // has a session when a registry session mapped to it is running, or when its
 // agent.SessionNameFor name is.
-func NewAgentSessionsCheck(cfg *config.City, cityName, sessionTemplate string, sp runtime.Provider, registry SessionRegistry) *AgentSessionsCheck {
-	return &AgentSessionsCheck{cfg: cfg, cityName: cityName, sessionTemplate: sessionTemplate, sp: sp, registry: registry}
+func NewAgentSessionsCheck(cfg *config.City, cityName, sessionTemplate string, sp runtime.Provider, registry SessionRegistry, citySuspended bool) *AgentSessionsCheck {
+	return &AgentSessionsCheck{cfg: cfg, cityName: cityName, sessionTemplate: sessionTemplate, sp: sp, registry: registry, citySuspended: citySuspended}
 }
 
 // Name returns the check identifier.
@@ -539,9 +547,14 @@ func (c *AgentSessionsCheck) Run(_ *CheckContext) *CheckResult {
 		r.Message = "all agent sessions running"
 		return r
 	}
+	r.Details = missing
+	if c.citySuspended {
+		r.Status = StatusOK
+		r.Message = fmt.Sprintf("%s; sessions paused (%d agent(s) without sessions)", CitySuspendedByOperator, len(missing))
+		return r
+	}
 	r.Status = StatusWarning
 	r.Message = fmt.Sprintf("%d agent(s) without sessions", len(missing))
-	r.Details = missing
 	r.FixHint = "run gc start to reconcile sessions"
 	return r
 }
@@ -659,13 +672,14 @@ type OrphanSessionsCheck struct {
 	sessionTemplate string
 	sp              runtime.Provider
 	registry        SessionRegistry
+	citySuspended   bool
 }
 
 // NewOrphanSessionsCheck creates a check for orphaned sessions. A running
 // session is accounted for when it carries a configured agent's
 // agent.SessionNameFor name or an open registry row's session name.
-func NewOrphanSessionsCheck(cfg *config.City, cityName, sessionTemplate string, sp runtime.Provider, registry SessionRegistry) *OrphanSessionsCheck {
-	return &OrphanSessionsCheck{cfg: cfg, cityName: cityName, sessionTemplate: sessionTemplate, sp: sp, registry: registry}
+func NewOrphanSessionsCheck(cfg *config.City, cityName, sessionTemplate string, sp runtime.Provider, registry SessionRegistry, citySuspended bool) *OrphanSessionsCheck {
+	return &OrphanSessionsCheck{cfg: cfg, cityName: cityName, sessionTemplate: sessionTemplate, sp: sp, registry: registry, citySuspended: citySuspended}
 }
 
 // expectedSessions returns every session name the city accounts for: each
@@ -720,6 +734,11 @@ func (c *OrphanSessionsCheck) Run(_ *CheckContext) *CheckResult {
 	}
 
 	if len(orphans) == 0 {
+		if partialList && c.citySuspended && runtime.IsRuntimeServerAbsent(err) {
+			r.Status = StatusOK
+			r.Message = fmt.Sprintf("%s; sessions paused (no orphaned sessions; listing: %v)", CitySuspendedByOperator, err)
+			return r
+		}
 		if partialList {
 			r.Status = StatusWarning
 			r.Message = fmt.Sprintf("listing sessions partially failed: %v", err)
@@ -2749,7 +2768,11 @@ func (c *DoltNomsSizeCheck) Run(_ *CheckContext) *CheckResult {
 		measureDir = duDirBytes
 	}
 	for _, target := range targets {
-		total, exists, err := measureDir(target.ScanRoot)
+		// Size noms, the table-file store bloat recovery compacts. ScanRoot is
+		// the whole .dolt directory, which also holds git-remote-cache, Dolt's
+		// local copy of a git+ssh/git+https remote; folding that in reported a
+		// 842M noms as "noms directory ... is 3.36 GB".
+		total, exists, err := measureDir(filepath.Join(target.ScanRoot, "noms"))
 		if err != nil {
 			r.Status = StatusWarning
 			r.Message = fmt.Sprintf("scan dolt data dir: %v", err)

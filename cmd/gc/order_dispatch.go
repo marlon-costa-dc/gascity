@@ -1021,9 +1021,12 @@ func (m *memoryOrderDispatcher) fireCandidate(ctx context.Context, cand *orderDi
 	cursorFn := orders.CursorAcross(orderFrontDoorsForStores(storesForGate))
 	var eventHead uint64
 	if a.Trigger == "event" {
-		cursor, _, err := bdCursorAcrossStores(a.ScopedName(), nil, storesForGate...)
+		cursor, stale, err := bdCursorAcrossStores(a.ScopedName(), m.ep, storesForGate...)
 		if err != nil {
 			logDispatchError(m.stderr, "gc: order dispatch: reading event cursor for %s: %v", a.ScopedName(), err)
+			return false
+		}
+		if stale {
 			return false
 		}
 		start, head, err := m.eventCheckStart(scoped, cursor)
@@ -3762,6 +3765,11 @@ func sweepClosedOrderTrackingRetentionAcrossStores(stores []beads.Store, now tim
 		result.deleted += n
 		if err != nil {
 			errs = append(errs, fmt.Errorf("pruning closed order-tracking %s: %w", orderTrackingSweepStoreLabel(store, i), err))
+			if limit > 0 {
+				// A failed batch can have committed without reporting a count.
+				// Do not spend that unknown allowance again in another store.
+				break
+			}
 			continue
 		}
 		result.storesSwept++
@@ -3794,6 +3802,8 @@ func sweepClosedOrderTrackingRetentionAcrossStoresBounded(stores []beads.Store, 
 		deleted += n
 		if err != nil {
 			errs = append(errs, fmt.Errorf("pruning closed order-tracking %s: %w", orderTrackingSweepStoreLabel(store, i), err))
+			// A failed batch can have committed part of this allowance.
+			break
 		}
 	}
 	return deleted, errors.Join(errs...)
@@ -3848,11 +3858,6 @@ func sweepClosedOrderTrackingRetention(store beads.Store, now time.Time, policy 
 			if err := assertWorkflowDeleteLeavesNothingStranded(store, run.ID, nil); err != nil {
 				if errors.Is(err, errWorkflowDeleteLiveDescendants) {
 					retained = append(retained, run.ID)
-					continue
-				}
-				if errors.Is(err, beads.ErrNotFound) {
-					// Already gone (an orphaned row, or another sweeper got
-					// there first): nothing is left to prune.
 					continue
 				}
 				deleteErr = errors.Join(deleteErr, fmt.Errorf("deleting closed order-tracking bead %q: %w", run.ID, err))
@@ -3937,11 +3942,6 @@ func sweepClosedOrderTrackingRetentionBounded(store beads.Store, now time.Time, 
 			if err := assertWorkflowDeleteLeavesNothingStranded(store, run.ID, nil); err != nil {
 				if errors.Is(err, errWorkflowDeleteLiveDescendants) {
 					retained = append(retained, run.ID)
-					continue
-				}
-				if errors.Is(err, beads.ErrNotFound) {
-					// Already gone (an orphaned row, or another sweeper got
-					// there first): nothing is left to prune.
 					continue
 				}
 				deleteErr = errors.Join(deleteErr, fmt.Errorf("deleting closed order-tracking bead %q: %w", run.ID, err))

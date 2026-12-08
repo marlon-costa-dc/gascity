@@ -54,11 +54,13 @@ func requireBD(t *testing.T, dir string, args ...string) string {
 }
 
 // initBeadsDir creates a temp directory and initializes a beads database.
-// Returns the directory path.
+// Returns the directory path. The directory is its own git root, so bd init's
+// upward workspace walk stops there instead of adopting a .beads above the
+// temp dir (BEADS_DIR alone does not stop bd v1.3.0 init from gating one).
 func initBeadsDir(t *testing.T) string {
 	t.Helper()
 	helpers.RequireBD(t)
-	dir := beadstest.GuardedTempDir(t)
+	dir := beadstest.GuardedBdWorkspaceDir(t)
 	requireBD(t, dir, "init", "-p", "ct", "--skip-hooks", "-q")
 	return dir
 }

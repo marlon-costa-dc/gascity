@@ -457,10 +457,13 @@ func TestSeamBackedPeekReadsADeadPane(t *testing.T) {
 		t.Fatal("the corpse reads running: the case is vacuous")
 	}
 	got, err := seamBacked.Peek("rl", 40)
+	raw, rawErr := p.Peek("rl", 40)
 	if err != nil || !strings.Contains(got, "/rate-limit-options") {
+		state, stateErr := p.tm.run("display-message", "-p", "-t", paneTarget("rl"), "version=#{version} pane=#{pane_id} dead=#{pane_dead} status=#{pane_dead_status} pid=#{pane_pid} size=#{pane_width}x#{pane_height} cursor=#{cursor_x},#{cursor_y} history=#{history_size}")
+		t.Logf("tmux corpse state=%q state_error=%v raw=%q raw_error=%v", state, stateErr, raw, rawErr)
 		t.Fatalf("seam-backed Peek of the corpse = (%q, %v), want its screen", got, err)
 	}
-	if raw, _ := p.Peek("rl", 40); raw != got {
+	if raw != got {
 		t.Fatalf("seam-backed Peek %q differs from the raw provider's %q", got, raw)
 	}
 }

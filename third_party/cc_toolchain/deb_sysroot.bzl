@@ -71,7 +71,7 @@ _FILES = glob(
 
 filegroup(
     name = "sysroot",
-    srcs = _FILES,
+    srcs = ["."],
     visibility = ["//visibility:public"],
 )
 

@@ -200,6 +200,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -226,20 +227,24 @@ import (
 // constraint: every caller plans it straight into Plan(ByID{ID: id}), and a
 // by-id plan is already id-specific (resolveByID refuses one executed for a
 // different id).
-func byIDResidencyTopology(cityPath string, cfg *config.City, work beads.Store, rigs map[string]beads.Store, id string) storeref.Topology {
+func byIDResidencyTopology(cityPath string, cfg *config.City, work beads.Store, rigs map[string]beads.Store, in storeref.ByID) (storeref.Topology, error) {
 	topo := residencyTopologyForCity(cityPath, cfg, work, rigs)
 	if topo.Refused == nil || len(topo.Bindings) == 0 || cityPath == "" {
-		return topo
+		return topo, nil
 	}
-	proven := provenTwinRefsForID(cityPath, id)
+	proof := byIDTwinProofForIntent(cityPath, in)
+	if proof.err != nil {
+		return topo, proof.err
+	}
+	proven := proof.proven
 	if len(proven) == 0 {
-		return topo
+		return topo, nil
 	}
 	bindings, refused := residencyBindingsFromRoutesWithProof(
 		residencyRoutesForCity(cityPath),
 		func(ref storeref.StoreRef) bool { return proven[ref] },
 	)
-	return assembleResidencyTopology(cfg, work, rigs, bindings, refused)
+	return assembleResidencyTopology(cfg, work, rigs, bindings, refused), nil
 }
 
 // bdByIDAnswerIsThePassthroughForEveryVerdict reports whether the by-id door
@@ -258,30 +263,38 @@ func byIDResidencyTopology(cityPath string, cfg *config.City, work beads.Store, 
 // a controller's registration) — there the census would open a second handle
 // on a binding root that is already open, and the routes answer cheaply anyway.
 func bdByIDAnswerIsThePassthroughForEveryVerdict(cityPath string, ids []string) bool {
+	passthrough, _ := bdByIDPassthroughForEveryVerdict(cityPath, ids, false)
+	return passthrough
+}
+
+func bdByIDPassthroughForEveryVerdict(cityPath string, ids []string, literal bool) (bool, error) {
 	if cityPath == "" || len(ids) == 0 {
-		return false
+		return false, nil
 	}
 	for _, id := range ids {
-		if strings.TrimSpace(id) == "" || bdIDIsClassReserved(id) { // residency:allow — a reserved id always takes the funnel (false is the safe answer); the prefix gates the skip and answers no residence
-			return false
+		if id == "" || (!literal && strings.TrimSpace(id) == "") || bdIDIsClassReserved(id) { // residency:allow — a reserved id always takes the funnel (false is the safe answer); the prefix gates the skip and answers no residence
+			return false, nil
 		}
 	}
 	if _, registered := registeredResidencyEntry(cityPath); registered {
-		return false
+		return false, nil
 	}
 	if cliStorageRoutesResolved(cityPath) {
-		return false
+		return false, nil
 	}
 	onASplit := false
-	for _, proof := range byIDTwinProofsFor(cityPath, ids) {
+	for _, proof := range byIDTwinProofsForMode(cityPath, ids, literal) {
+		if proof.err != nil {
+			return false, proof.err
+		}
 		if proof.verdict != twinNone && proof.verdict != twinNoSplit {
-			return false
+			return false, nil
 		}
 		onASplit = onASplit || proof.verdict == twinNone
 	}
 	// twinNone is a split's answer, and that split's served-binding note has
 	// one writer, the funnel this would skip.
-	return !onASplit || servedBindingNoteIsOnDisk(cityPath)
+	return !onASplit || servedBindingNoteIsOnDisk(cityPath), nil
 }
 
 // servedBindingNoteIsOnDisk reports whether this city's served-binding note
@@ -353,6 +366,7 @@ const (
 type byIDTwinProof struct {
 	verdict byIDTwinVerdict
 	proven  map[storeref.StoreRef]bool
+	err     error
 }
 
 // byIDTwinProofsFor answers the census for every id, memoized per (city, id),
@@ -361,19 +375,32 @@ type byIDTwinProof struct {
 // by-id argv (a maintenance close of a batch of stale wisps) therefore opens
 // the binding once, not once per id.
 func byIDTwinProofsFor(cityPath string, ids []string) map[string]byIDTwinProof {
+	return byIDTwinProofsForMode(cityPath, ids, false)
+}
+
+func byIDTwinProofForIntent(cityPath string, in storeref.ByID) byIDTwinProof {
+	if !in.LiteralID {
+		in.ID = strings.TrimSpace(in.ID)
+	}
+	return byIDTwinProofsForMode(cityPath, []string{in.ID}, in.LiteralID)[in.ID]
+}
+
+func byIDTwinProofsForMode(cityPath string, ids []string, literal bool) map[string]byIDTwinProof {
 	key := filepath.Clean(cityPath)
 	out := make(map[string]byIDTwinProof, len(ids))
 	var missing []string
 	provenRelicRefsMu.Lock()
 	if provenRelicRefsByCity == nil {
-		provenRelicRefsByCity = make(map[string]map[string]byIDTwinProof, 1)
+		provenRelicRefsByCity = make(map[string]map[storeref.ByID]byIDTwinProof, 1)
 	}
 	for _, id := range ids {
-		id = strings.TrimSpace(id)
+		if !literal {
+			id = strings.TrimSpace(id)
+		}
 		if id == "" {
 			continue
 		}
-		if cached, ok := provenRelicRefsByCity[key][id]; ok {
+		if cached, ok := provenRelicRefsByCity[key][storeref.ByID{ID: id, LiteralID: literal}]; ok {
 			out[id] = cached
 			continue
 		}
@@ -384,7 +411,12 @@ func byIDTwinProofsFor(cityPath string, ids []string) map[string]byIDTwinProof {
 		return out
 	}
 
-	read := censusCityBindingTwins(cityPath, missing)
+	var read map[string]byIDTwinProof
+	if literal {
+		read = censusCityBindingTwinsForMode(cityPath, missing, true)
+	} else {
+		read = censusCityBindingTwins(cityPath, missing)
+	}
 
 	provenRelicRefsMu.Lock()
 	defer provenRelicRefsMu.Unlock()
@@ -398,10 +430,10 @@ func byIDTwinProofsFor(cityPath string, ids []string) map[string]byIDTwinProof {
 		return out
 	}
 	if provenRelicRefsByCity[key] == nil {
-		provenRelicRefsByCity[key] = make(map[string]byIDTwinProof, len(missing))
+		provenRelicRefsByCity[key] = make(map[storeref.ByID]byIDTwinProof, len(missing))
 	}
 	for _, id := range missing {
-		provenRelicRefsByCity[key][id] = read[id]
+		provenRelicRefsByCity[key][storeref.ByID{ID: id, LiteralID: literal}] = read[id]
 	}
 	return out
 }
@@ -426,6 +458,10 @@ func byIDTwinProofsFor(cityPath string, ids []string) map[string]byIDTwinProof {
 // snapshot content-hashes every pack file, which on maintainer-city was most of
 // this function's CPU.
 func censusCityBindingTwins(cityPath string, ids []string) map[string]byIDTwinProof {
+	return censusCityBindingTwinsForMode(cityPath, ids, false)
+}
+
+func censusCityBindingTwinsForMode(cityPath string, ids []string, literal bool) map[string]byIDTwinProof {
 	out := make(map[string]byIDTwinProof, len(ids))
 	all := func(verdict byIDTwinVerdict) map[string]byIDTwinProof {
 		for _, id := range ids {
@@ -486,10 +522,15 @@ func censusCityBindingTwins(cityPath string, ids []string) map[string]byIDTwinPr
 	}
 	defer routes.close() //nolint:errcheck // a close failure cannot unsay what the census already read
 
-	manifest, manifestRead := migrationCopyManifest(cityPath, cfg)
+	var manifest byIDCopyManifest
+	if literal {
+		manifest = migrationCopyManifestForMode(cityPath, cfg, true)
+	} else {
+		manifest.ids, manifest.read = migrationCopyManifest(cityPath, cfg)
+	}
 	bindings, _ := residencyBindingsFromRoutes(routes)
 	for _, id := range ids {
-		out[id] = bindingsTwinProof(bindings, id, manifest, manifestRead)
+		out[id] = bindingsTwinProof(bindings, storeref.ByID{ID: id, LiteralID: literal}, manifest)
 	}
 	return out
 }
@@ -498,14 +539,19 @@ func censusCityBindingTwins(cityPath string, ids []string) map[string]byIDTwinPr
 // proof. Any binding denying the id denies it; the id is twinNone only when
 // there was at least one binding and EVERY one of them answered absence and
 // proved no twin.
-func bindingsTwinProof(bindings []storeref.ClassBinding, id string, manifest map[string]bool, manifestRead bool) byIDTwinProof {
+func bindingsTwinProof(bindings []storeref.ClassBinding, in storeref.ByID, manifest byIDCopyManifest) byIDTwinProof {
 	proof := byIDTwinProof{verdict: twinUndecided}
 	if len(bindings) == 0 {
 		return proof
 	}
 	allNone := true
 	for _, b := range bindings {
-		switch bindingTwinVerdict(b, id, manifest, manifestRead) {
+		verdict, err := bindingTwinVerdict(b, in, manifest)
+		if err != nil {
+			proof.err = err
+			return proof
+		}
+		switch verdict {
 		case twinDeny:
 			if proof.proven == nil {
 				proof.proven = make(map[storeref.StoreRef]bool, len(bindings))
@@ -568,7 +614,8 @@ func bindingsTwinProof(bindings []storeref.ClassBinding, id string, manifest map
 // binding reports a fault verbatim. Carrying the fault to the refused path is
 // tracked as ga-b43fe5.
 func bindingGivesIDATwin(b storeref.ClassBinding, id string, manifest map[string]bool, manifestRead bool) bool {
-	return bindingTwinVerdict(b, id, manifest, manifestRead) == twinDeny
+	verdict, _ := bindingTwinVerdict(b, storeref.ByID{ID: id}, byIDCopyManifest{ids: manifest, read: manifestRead})
+	return verdict == twinDeny
 }
 
 // bindingTwinVerdict is bindingGivesIDATwin's decision with the one bit the
@@ -577,28 +624,49 @@ func bindingGivesIDATwin(b storeref.ClassBinding, id string, manifest map[string
 // probe of the same binding falls through too. A binding with no store decides
 // nothing (twinUndecided); the refused path reads that as no twin, as it always
 // has, and the skip reads it as "take the verdict".
-func bindingTwinVerdict(b storeref.ClassBinding, id string, manifest map[string]bool, manifestRead bool) byIDTwinVerdict {
-	held, err := storeref.BindingHoldsID(b, id)
+func bindingTwinVerdict(b storeref.ClassBinding, in storeref.ByID, manifest byIDCopyManifest) (byIDTwinVerdict, error) {
+	read := storeref.BindingHoldsID
+	if in.LiteralID {
+		read = storeref.BindingHoldsLiteralID
+	}
+	held, err := read(b, in.ID)
+	if in.LiteralID {
+		if err != nil {
+			return twinUndecided, err
+		}
+		if !held {
+			if err := manifest.literalIdentityError(in.ID); err != nil {
+				return twinUndecided, err
+			}
+		}
+	}
 	switch {
 	case errors.Is(err, storeref.ErrBindingHasNoStore):
-		return twinUndecided
+		return twinUndecided, nil
 	case err != nil, held:
-		return twinDeny
-	case manifestRead:
-		if manifest[id] {
-			return twinDeny
+		return twinDeny, nil
+	case manifest.read:
+		if manifest.ids[in.ID] {
+			return twinDeny, nil
 		}
-		return twinNone
+		return twinNone, nil
 	case storeref.ProvenLegacyResidents(b):
 		// The city-wide fallback verdict: does the binding hold any id outside
 		// its reserved namespaces, closed rows and both tiers included. storeref
 		// asks the store's one-statement census when it has one and lists the
 		// binding only when it does not; a census that could not run proves
 		// nothing (false), exactly as the binding-keyed proof always answered.
-		return twinDeny
+		return twinDeny, nil
 	default:
-		return twinNone
+		return twinNone, nil
 	}
+}
+
+type byIDCopyManifest struct {
+	ids        map[string]bool
+	normalized map[string]bool
+	read       bool
+	err        error
 }
 
 // migrationCopyManifest reads the copy manifest the infra migration recorded
@@ -609,15 +677,36 @@ func bindingTwinVerdict(b storeref.ClassBinding, id string, manifest map[string]
 // not be read — and the caller then falls back to the binding-wide verdict
 // rather than reading the absence as "never delivered".
 func migrationCopyManifest(cityPath string, cfg *config.City) (manifest map[string]bool, read bool) {
+	proof := migrationCopyManifestForMode(cityPath, cfg, false)
+	return proof.ids, proof.read
+}
+
+func migrationCopyManifestForMode(cityPath string, cfg *config.City, literal bool) byIDCopyManifest {
 	target, configured, err := resolveInfraBindingTarget(cityPath, cfg)
 	if err != nil || !configured {
-		return nil, false
+		if literal {
+			return byIDCopyManifest{err: err}
+		}
+		return byIDCopyManifest{}
 	}
-	proven, recorded, err := readInfraCopyManifest(target)
+	manifest, recorded, err := readInfraCopyManifestRecord(target)
 	if err != nil || !recorded {
-		return nil, false
+		if literal {
+			return byIDCopyManifest{err: err}
+		}
+		return byIDCopyManifest{}
 	}
-	return unionRigImportManifests(proven, cityPath, cfg, target), true
+	proven := manifest.IDs
+	if literal {
+		if manifest.LiteralIDsError != nil {
+			return byIDCopyManifest{err: manifest.LiteralIDsError}
+		}
+		proven = manifest.LiteralIDs
+	}
+	if !literal {
+		return byIDCopyManifest{ids: unionRigImportManifests(proven, cityPath, cfg, target), read: true}
+	}
+	return unionRigImportManifestsForMode(byIDCopyManifest{ids: proven, normalized: manifest.IDs, read: true}, cityPath, cfg, target, true)
 }
 
 // unionRigImportManifests adds to the city manifest's ids every id a rig
@@ -627,32 +716,107 @@ func migrationCopyManifest(cityPath string, cfg *config.City) (manifest map[stri
 // that cannot be read adds nothing; its ids keep the binding-held half of the
 // proof.
 func unionRigImportManifests(proven map[string]bool, cityPath string, cfg *config.City, target infraBindingTarget) map[string]bool {
+	return unionRigImportManifestsForMode(byIDCopyManifest{ids: proven, read: true}, cityPath, cfg, target, false).ids
+}
+
+func unionRigImportManifestsForMode(proven byIDCopyManifest, cityPath string, cfg *config.City, target infraBindingTarget, literal bool) byIDCopyManifest {
 	if cfg == nil {
 		return proven
 	}
-	var union map[string]bool
+	var union, normalized map[string]bool
 	for _, rig := range cfg.Rigs {
 		if !rigNameIsFileSafe(rig.Name) {
 			continue
 		}
 		manifest, _, err := newRigImportLocation(target, cityPath, rig.Name).readManifest()
-		if err != nil || manifest == nil || len(manifest.IDs) == 0 {
+		if err != nil {
+			if literal {
+				return byIDCopyManifest{err: err}
+			}
+			continue
+		}
+		if manifest == nil {
+			continue
+		}
+		ids := manifest.IDs
+		if literal {
+			if manifest.LiteralIDsError != nil {
+				return byIDCopyManifest{err: manifest.LiteralIDsError}
+			}
+			ids = manifest.LiteralIDs
+		}
+		if len(ids) == 0 {
 			continue
 		}
 		if union == nil {
-			union = make(map[string]bool, len(proven)+len(manifest.IDs))
-			for id := range proven {
+			union = make(map[string]bool, len(proven.ids)+len(ids))
+			for id := range proven.ids {
 				union[id] = true
 			}
+			if literal {
+				normalized = make(map[string]bool, len(proven.normalized)+len(manifest.IDs))
+				for id := range proven.normalized {
+					normalized[id] = true
+				}
+			}
 		}
-		for id := range manifest.IDs {
+		for id := range ids {
 			union[id] = true
+		}
+		if literal {
+			for id := range manifest.IDs {
+				normalized[id] = true
+			}
 		}
 	}
 	if union == nil {
 		return proven
 	}
-	return union
+	return byIDCopyManifest{ids: union, normalized: normalized, read: true}
+}
+
+func (m byIDCopyManifest) literalIdentityError(id string) error {
+	if m.err != nil {
+		return m.err
+	}
+	if err := literalManifestIDError(id); err != nil {
+		return err
+	}
+	// Recover-stranded and rig import extend the legacy, normalized ID set.
+	// After a rewrite, a missing literal spelling may therefore name a row
+	// that was copied and collected; only absence from both projections rules
+	// that out. An exact record keeps its existing positive proof.
+	if m.read && !m.ids[id] && m.normalized[strings.TrimSpace(id)] {
+		return fmt.Errorf("the copy manifest cannot distinguish literal id %q from a normalized record", id)
+	}
+	return nil
+}
+
+func literalManifestIDError(id string) error {
+	if strings.TrimSpace(id) == "" || strings.HasPrefix(strings.TrimSpace(id), "#") || strings.ContainsAny(id, "\r\n") {
+		return fmt.Errorf("the copy manifest cannot establish the identity of literal id %q", id)
+	}
+	return nil
+}
+
+// literalManifestReadError checks only identity evidence after a binding miss.
+// A resolved funnel already owns its handles, so this path must not reopen a
+// binding to repeat the census. A prior census supplies the same cached answer.
+func literalManifestReadError(cityPath, id string) error {
+	if err := literalManifestIDError(id); err != nil {
+		return err
+	}
+	provenRelicRefsMu.Lock()
+	proof, cached := provenRelicRefsByCity[filepath.Clean(cityPath)][storeref.ByID{ID: id, LiteralID: true}]
+	provenRelicRefsMu.Unlock()
+	if cached && (proof.err != nil || proof.verdict != twinUndecided) {
+		return proof.err
+	}
+	cfg, _, err := loadComposedCityConfig(fsys.OSFS{}, filepath.Join(cityPath, "city.toml"), cliStorageRoutesLoad)
+	if err != nil {
+		return err
+	}
+	return migrationCopyManifestForMode(cityPath, cfg, true).literalIdentityError(id)
 }
 
 // refusedBindingIsAlreadyOnDisk reports whether this city's configured binding
@@ -740,8 +904,8 @@ func foreignBindingLocationExists(cityPath string, cfg *config.City) bool {
 
 var (
 	provenRelicRefsMu sync.Mutex
-	// provenRelicRefsByCity memoizes byIDTwinProofsFor: city -> id -> proof.
-	provenRelicRefsByCity map[string]map[string]byIDTwinProof
+	// provenRelicRefsByCity separates normalized and literal selectors.
+	provenRelicRefsByCity map[string]map[storeref.ByID]byIDTwinProof
 )
 
 // resetProvenRelicRefs drops the memo wholesale, alongside the routes and the

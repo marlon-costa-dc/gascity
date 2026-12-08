@@ -104,6 +104,11 @@ go_test(
     ),
     embed = [":productmetrics"],
     shard_count = 10,
+    # Trust checks require the host's actual filesystem ownership.
+    tags = [
+        "no-remote",
+        "no-sandbox",
+    ],
     deps = [
         "//:gascity",
         "//internal/testenv",

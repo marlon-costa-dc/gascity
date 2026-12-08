@@ -1606,7 +1606,7 @@ func hookClaimExistingAssignment(candidates []beads.Bead, opts hookClaimOptions)
 // generated work query now withholds mail at the query layer (#5815), so this
 // check is the backstop for a custom work_query, which is run verbatim.
 func hookClaimCandidateIsMessage(candidate beads.Bead) bool {
-	return strings.EqualFold(strings.TrimSpace(candidate.Type), "message")
+	return strings.EqualFold(strings.TrimSpace(candidate.Type), beadmeta.IssueTypeMessage)
 }
 
 // writeHookClaimWorkResultForBead stamps, correlates and reports one claimed or

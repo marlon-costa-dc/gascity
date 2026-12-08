@@ -46,8 +46,9 @@ x86_64 machine computes the same action keys as CI (host toolchain detection
 is off). The first fetch downloads the 2GB LLVM release archive once and
 keeps ~700MB of it. Running the toolchain needs glibc 2.34+, `xz` (to unpack
 it), and the runtime libraries the official LLVM binaries load: libstdc++6,
-zlib1g and libxml2. Bazel-built binaries load glibc, libstdc++ and ICU 74
-(`libicu74`) at run time, as on the RBE workers.
+zlib1g and libxml2. Bazel-built binaries load glibc and libstdc++ at run
+time; ICU is linked statically from the pinned sysroot, so no host ICU
+runtime is needed.
 
 Other hosts (macOS arm64, Linux arm64) build with toolchains_llvm's stock
 release of the same LLVM version, also pinned by sha256, but without a
@@ -90,16 +91,13 @@ certificate, so plain `bazel test` already executes remotely.
 The pre-push hook picks the mode automatically: remote execution when any rc
 file (`.bazelrc.local`, `~/.bazelrc`, `/etc/bazel.bazelrc`) names a remote
 executor and the checkout's `worker-env` pin is main's, the read-only cache
-otherwise. The cache mode runs misses on this machine, so it needs the
-runtime libraries above: on a Linux x86_64 host whose dynamic loader cannot
-resolve ICU 74 (`libicui18n.so.74`, `libicuuc.so.74`, `libicudata.so.74`),
-`auto` runs the plain-Go suite behind a banner instead, and pre-commit runs
-`make check-docs-go` instead of `make check-docs`. Neither is the Bazel suite
-CI gates on. A remote executor needs nothing from the host loader; otherwise
-make `libicu74` resolvable (a side-by-side install, or a private runtime with
-`bazel --batch`). `GC_PREPUSH_SUITE` and `GC_PRECOMMIT_DOCS` force an engine;
-TESTING.md "Hosts that cannot load the pinned ICU runtime" has the full
-matrix.
+otherwise. The cache mode runs misses on this machine with the runtime
+libraries above; ICU needs nothing from the host because it is linked
+statically from the pinned sysroot. Without bazel, `auto` runs the plain-Go
+suite behind a banner instead, and pre-commit runs `make check-docs-go`
+instead of `make check-docs`. Neither is the Bazel suite CI gates on.
+`GC_PREPUSH_SUITE` and `GC_PRECOMMIT_DOCS` force an engine; TESTING.md
+"Hosts that cannot run Bazel" has the full matrix.
 
 ### 3. Verify
 

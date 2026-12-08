@@ -121,7 +121,9 @@ gopath_val="$(go env GOPATH)"
 gocache_val="$(go env GOCACHE)"
 gomodcache_val="$(go env GOMODCACHE)"
 gotmpdir_val="$(go env GOTMPDIR)"
-goroot_val="$(go env GOROOT)"
+# The go on PATH owns its root; an ambient GOROOT (a version-manager shim
+# can inject one) would pair this go with another toolchain's tools.
+goroot_val="$(env -u GOROOT go env GOROOT)"
 
 jobspecs=()
 
@@ -264,7 +266,7 @@ export TEST_LOCAL_GOPATH="$gopath_val"
 export TEST_LOCAL_GOCACHE="$gocache_val"
 export TEST_LOCAL_GOMODCACHE="$gomodcache_val"
 export TEST_LOCAL_GOTMPDIR="$gotmpdir_val"
-export TEST_LOCAL_GOROOT="${GOROOT:-$goroot_val}"
+export TEST_LOCAL_GOROOT="${goroot_val}"
 
 # Lower each shard's CPU and I/O priority (best-effort) so the parallel fan-out
 # yields to interactive work and does not livelock constrained hosts during the
@@ -321,7 +323,7 @@ run_fan_out() {
   # tmux or herdr pane running zsh under a fresh HOME opens the new-user wizard,
   # which swallows the typed text (ga-yghhjf; mirrors Makefile TEST_ENV).
   if ${TEST_LOCAL_NICE:-} env -i \
-    PATH="${PATH}" \
+    PATH="${TEST_LOCAL_GOROOT}/bin:${PATH}" \
     HOME="${HOME:-}" \
     USER="${USER:-}" \
     LOGNAME="${LOGNAME:-}" \
@@ -334,11 +336,15 @@ run_fan_out() {
     OBSERVABLE_FAILURE_LINES="${OBSERVABLE_FAILURE_LINES-}" \
     GC_TEST_NO_SLICE="${GC_TEST_NO_SLICE-}" \
     XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
+    MISE_CONFIG_DIR="${MISE_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-}/.config}/mise}" \
+    MISE_DATA_DIR="${MISE_DATA_DIR:-${XDG_DATA_HOME:-${HOME:-}/.local/share}/mise}" \
+    MISE_STATE_DIR="${MISE_STATE_DIR:-${XDG_STATE_HOME:-${HOME:-}/.local/state}/mise}" \
     GOPATH="${TEST_LOCAL_GOPATH}" \
     GOCACHE="${TEST_LOCAL_GOCACHE}" \
     GOMODCACHE="${TEST_LOCAL_GOMODCACHE}" \
     GOTMPDIR="${TEST_LOCAL_GOTMPDIR}" \
     GOROOT="${TEST_LOCAL_GOROOT}" \
+    GOTOOLCHAIN="${GOTOOLCHAIN-}" \
     GOENV="${GOENV-}" \
     CGO_CPPFLAGS="${CGO_CPPFLAGS-}" \
     CGO_LDFLAGS="${CGO_LDFLAGS-}" \

@@ -144,3 +144,50 @@ func TestBdContractCellsRunTheDepsEnvPins(t *testing.T) {
 		t.Errorf("no //go:build integration test file in internal/beads defines %s; the contract target would select nothing", testName[1])
 	}
 }
+
+func TestNativeBazelSuitesUseThePairedBeadsFork(t *testing.T) {
+	root := repoRoot(t)
+	pins := readDotenv(t, filepath.Join(root, "deps.env"))
+	module, version := pins["BD_FORK_MODULE"], pins["BD_FORK_VERSION"]
+	if module == "" || version == "" {
+		t.Fatal("deps.env must declare the native Beads fork pairing")
+	}
+	archive := regexp.MustCompile(`(?ms)^http_archive\(\n    name = "bd_bin_fork",\n.*?^\)`).FindString(readFile(t, root, "MODULE.bazel"))
+	url := fmt.Sprintf("https://%s/releases/download/%s/beads_%s_linux_amd64.tar.gz", module, version, strings.TrimPrefix(version, "v"))
+	if !strings.Contains(archive, `"`+url+`"`) || !regexp.MustCompile(`sha256 = "[0-9a-f]{64}"`).MatchString(archive) {
+		t.Fatalf("bd_bin_fork must pin the paired release archive %s and its SHA-256:\n%s", url, archive)
+	}
+	installer := readFile(t, root, ".github/scripts/install-bd-archive.sh")
+	sha := regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(version) + `:linux_amd64\) expected_sha="([0-9a-f]{64})"`).FindStringSubmatch(installer)
+	if sha == nil || !strings.Contains(archive, `sha256 = "`+sha[1]+`"`) {
+		t.Fatal("bd_bin_fork must use the same release checksum as the native Go installer")
+	}
+	for rel, required := range map[string][]string{
+		"test/acceptance/BUILD.bazel": {
+			`"GC_ACCEPTANCE_BD_BIN": "$(rootpath @bd_bin_fork//:bd)",`,
+			`"GC_TEST_TOOL_PATHS": "$(rootpath @bd_bin_fork//:bd) `,
+		},
+		"cmd/gc/BUILD.bazel": {
+			`"GC_TEST_PINNED_BD_BIN": "$(rootpath @bd_bin_fork//:bd)",`,
+			`"GC_TEST_TOOL_PATHS": "$(rootpath @bd_bin_fork//:bd) `,
+		},
+		"internal/beads/BUILD.bazel": {
+			`"GC_TEST_TOOL_PATHS": "$(rootpath @bd_bin_fork//:bd) `,
+		},
+		"test/integration/BUILD.bazel": {
+			`"@bd_bin_fork//:bd",`,
+		},
+		"test/integration/integration_test.go": {
+			`runfilesBinaryAt("bd_bin_fork", "bd")`,
+			`filepath.Join(findModuleRoot(), ".github", "scripts", "install-bd-archive.sh")`,
+			`"BD_INSTALL_BIN_DIR="+binDir`,
+		},
+	} {
+		body := readFile(t, root, rel)
+		for _, want := range required {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s must use the CLI paired with the linked native Beads module: missing %s", rel, want)
+			}
+		}
+	}
+}

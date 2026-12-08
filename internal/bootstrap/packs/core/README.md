@@ -14,7 +14,7 @@ none requires per-city configuration.
 | Order | Trigger | What it does |
 | ----- | ------- | ------------ |
 | `gate-sweep` | cooldown 30s | Evaluate and close pending gates (timer, GitHub) in the city store and every non-suspended rig store |
-| `orphan-sweep` | cooldown 5m | Reset beads assigned to dead agents back to the work pool |
+| `orphan-sweep` | cooldown 5m | Reset in-progress claims held by unrecognized, locally owned identities whose backing gc session is verifiably dead; preserve configured agents and claims with no backing gc session |
 | `cross-rig-deps` | cooldown 5m | Convert satisfied cross-rig `blocks` deps to `related` |
 | `convoy-autoclose-backstop` | cooldown 1h | Close open, un-owned convoys whose members are all terminal (reconciles a missed autoclose), and the unit convoys of closed drains |
 | `order-tracking-sweep` | cooldown | Close stale order-tracking beads and prune expired tracking history |
@@ -200,6 +200,11 @@ output names the override.
 | `GC_ESCALATION_RECIPIENT` | `human` | Who is mailed |
 
 ## Dependencies
+
+`orphan-sweep` reads the roster through `gc agent list --json` and its
+`agents[].qualified_name` contract. This command resolves imported and rig-scoped identities in the CLI;
+a valid empty roster completes without releasing claims. A CLI error or invalid
+roster response fails the sweep before any release.
 
 Both nudge scripts use only `gc`, `bd`, and `jq` — already required by the
 other core-pack scripts. `gc bd` routes the request, then delegates to the

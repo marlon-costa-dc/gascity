@@ -1237,7 +1237,7 @@ func TestBdByIDDoorProvesResidenceOnTheHandleItWritesThrough(t *testing.T) {
 		{name: "reserved id", id: reserved.ID, leg: "the authority leg"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			owner, owned, err := cliByIDBindingOwner(door.CityPath, tc.id)
+			owner, owned, err := cliByIDBindingOwner(door.CityPath, storeref.ByID{ID: tc.id})
 			if err != nil {
 				t.Fatalf("planning %s over %s: %v", tc.id, door.CityPath, err)
 			}
@@ -3478,5 +3478,84 @@ func TestGcBdUpdateNotesStaysRefusedBesideUnset(t *testing.T) {
 				t.Errorf("the refused update applied its unset anyway: %v", after.Metadata)
 			}
 		})
+	}
+}
+
+func TestBdByIDBlockedParentUsesPinnedStringFlagSemantics(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+		ok   bool
+	}{
+		{"space", []string{"blocked", "--parent", " gc-parent "}, " gc-parent ", true},
+		{"comma and equals", []string{"blocked", "--parent=gc-one,gc-two=x"}, "gc-one,gc-two=x", true},
+		{"last wins", []string{"blocked", "--parent", "gc-one", "--parent= gc-two "}, " gc-two ", true},
+		{"last empty disables", []string{"blocked", "--parent", "gcg-one", "--parent="}, "", true},
+		{"no parent", []string{"blocked", "--json"}, "", true},
+		{"leading global", []string{"--actor", "blocked", "blocked", "--parent", "gc-one"}, "gc-one", true},
+		{"command as global value", []string{"--actor", "blocked", "show", "gc-one"}, "", false},
+		{"delimiter", []string{"blocked", "--", "--parent", "gc-one"}, "", false},
+		{"help", []string{"blocked", "--parent", "gc-one", "--help"}, "", false},
+		{"unknown", []string{"blocked", "--parent", "gc-one", "--unknown"}, "", false},
+		{"missing", []string{"blocked", "--parent"}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := slices.Clone(tc.args)
+			got, ok := bdByIDBlockedParent(tc.args)
+			if got != tc.want || ok != tc.ok {
+				t.Fatalf("parent(%q) = %q, %v; want %q, %v", tc.args, got, ok, tc.want, tc.ok)
+			}
+			if !slices.Equal(tc.args, before) {
+				t.Fatalf("parent scan changed argv: %q -> %q", before, tc.args)
+			}
+		})
+	}
+}
+
+func TestBdByIDBlockedParentProbesTheExactLiteralSelector(t *testing.T) {
+	for _, present := range []bool{false, true} {
+		t.Run(fmt.Sprintf("literal present=%v", present), func(t *testing.T) {
+			cityPath, _ := foreignProviderCity(t)
+			classResidentWorkShapedBead(t, cityPath, "gc-parent", "normalized neighbor")
+			const id = " gc-parent "
+			if present {
+				created, _ := classResidentWorkShapedBead(t, cityPath, id, "literal parent")
+				if created.ID != id {
+					t.Fatalf("fixture lost the literal id: %q", created.ID)
+				}
+			}
+			args := []string{"blocked", "--parent", id, "--json"}
+			before := slices.Clone(args)
+			var stdout, stderr bytes.Buffer
+			code, handled := maybeRouteBdByID(cityPath, "", args, &stdout, &stderr)
+			if handled != present || (present && code != 1) || (!present && code != 0) {
+				t.Fatalf("literal selector: code=%d handled=%v stderr=%q", code, handled, stderr.String())
+			}
+			if present && (!strings.Contains(stderr.String(), "blocked") || !strings.Contains(stderr.String(), "class binding")) {
+				t.Fatalf("refusal did not name the unsupported read and owner: %q", stderr.String())
+			}
+			if !present && (stdout.Len() != 0 || stderr.Len() != 0) {
+				t.Fatalf("clean work miss produced output: stdout=%q stderr=%q", stdout.String(), stderr.String())
+			}
+			if !slices.Equal(args, before) {
+				t.Fatalf("routing changed passthrough argv: %q -> %q", before, args)
+			}
+		})
+	}
+}
+
+func TestBdByIDBlockedParentLastValueCanLeaveTheClassBinding(t *testing.T) {
+	cityPath, classStore := foreignProviderCity(t)
+	resident, err := classStore.Create(beads.Bead{Title: "parent", Type: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, last := range []string{"", "gc-work-only"} {
+		var stdout, stderr bytes.Buffer
+		args := []string{"blocked", "--parent", resident.ID, "--parent=" + last}
+		if code, handled := maybeRouteBdByID(cityPath, "", args, &stdout, &stderr); code != 0 || handled {
+			t.Fatalf("superseded parent still routed %q: code=%d handled=%v stderr=%q", args, code, handled, stderr.String())
+		}
 	}
 }

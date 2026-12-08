@@ -9681,10 +9681,16 @@ type failingDeleteStore struct {
 	failID       string
 	failRestore  bool
 	restoreCalls int
+	deleteErr    error
+	removeErr    error
+	restoreErr   error
 }
 
 func (s *failingDeleteStore) Delete(id string) error {
 	if id == s.failID {
+		if s.deleteErr != nil {
+			return s.deleteErr
+		}
 		return fmt.Errorf("delete failed")
 	}
 	return s.MemStore.Delete(id)
@@ -9693,9 +9699,60 @@ func (s *failingDeleteStore) Delete(id string) error {
 func (s *failingDeleteStore) DepAdd(issueID, dependsOnID, depType string) error {
 	if s.failRestore {
 		s.restoreCalls++
+		if s.restoreErr != nil {
+			return s.restoreErr
+		}
 		return fmt.Errorf("restore failed")
 	}
 	return s.MemStore.DepAdd(issueID, dependsOnID, depType)
+}
+
+func (s *failingDeleteStore) DepRemove(issueID, dependsOnID string) error {
+	if s.removeErr != nil {
+		return s.removeErr
+	}
+	return s.MemStore.DepRemove(issueID, dependsOnID)
+}
+
+func TestWorkflowBatchDeleteDoesNotHideDependencyOrRollbackFailures(t *testing.T) {
+	deleteFault := errors.New("delete IO failure")
+	restoreFault := errors.New("restore IO failure")
+	for _, tc := range []struct {
+		name       string
+		removeErr  error
+		deleteErr  error
+		restoreErr error
+	}{
+		{name: "missing edge", removeErr: fmt.Errorf("missing dependency: %w", beads.ErrNotFound)},
+		{
+			name:       "joined delete and rollback failures",
+			deleteErr:  fmt.Errorf("backend delete: %w", errors.Join(beads.ErrNotFound, deleteFault)),
+			restoreErr: restoreFault,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := beads.NewMemStoreFrom(100, []beads.Bead{
+				{ID: "wf-root", Title: "workflow root", Type: "task", Status: "closed"},
+				{ID: "wf-child", Title: "workflow child", Type: "task", Status: "closed"},
+			}, []beads.Dep{{IssueID: "wf-child", DependsOnID: "wf-root", Type: "blocks"}})
+			store := &failingDeleteStore{
+				MemStore: base, failID: "wf-child", failRestore: tc.restoreErr != nil,
+				removeErr: tc.removeErr, deleteErr: tc.deleteErr, restoreErr: tc.restoreErr,
+			}
+			err := deleteWorkflowBeadsBatch(store, []string{"wf-child"})
+			if !errors.Is(err, beads.ErrNotFound) {
+				t.Fatalf("batch error = %v, want the missing dependency/delete error preserved", err)
+			}
+			if tc.restoreErr != nil {
+				if !errors.Is(err, deleteFault) || !errors.Is(err, restoreFault) || store.restoreCalls == 0 {
+					t.Fatalf("batch error = %v; restore calls = %d, want both IO failures and attempted rollback", err, store.restoreCalls)
+				}
+			}
+			if _, err := base.Get("wf-child"); err != nil {
+				t.Fatalf("target did not survive the failed operation: %v", err)
+			}
+		})
+	}
 }
 
 func TestDeleteWorkflowBeadsRestoresDepsOnDeleteFailure(t *testing.T) {
@@ -11567,7 +11624,7 @@ func relocatedSourceBead(t *testing.T, cityPath string, work, binding beads.Stor
 			t.Fatalf("stamping the source bead's workflow_id: %v", err)
 		}
 	}
-	if _, ownedByBinding, err := cliByIDBindingOwner(cityPath, twin.ID); err != nil || !ownedByBinding {
+	if _, ownedByBinding, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: twin.ID}); err != nil || !ownedByBinding {
 		t.Fatalf("the residency contract answers %s from the work ledger (err=%v); this fixture says nothing about the owning copy", twin.ID, err)
 	}
 	return twin.ID

@@ -22,7 +22,8 @@ const (
 	// queue entry's merge-group commit. Reviewed delta: one trigger, no new
 	// job, step command or permission; scripts/ci_merge_queue_test.go pins
 	// what each event expression yields on it.
-	expectedCITriggersHash = "869922e05434e56d0b7fe8245e29529edc9616efac89ce4ba068edf7faa3f69b"
+	// Fork integration: also run the same checks on pushes to dc-use.
+	expectedCITriggersHash = "b572f51525d31589bf571fd14e650962d407698925c40ee5e1ca323542fb7547"
 	// Bumped for the beads-topology-acceptance job: the bd/dolt-backed topology
 	// shapes had never executed in CI — every job lacked a bd with
 	// --proxied-server, so each test skipped and a suite that ran nothing
@@ -451,7 +452,15 @@ const (
 	// needs every other Nightly job, one python3 step fed by a dedicated
 	// needs.<job>.result env var per dependency that fails closed on anything
 	// but "success"; no new trigger, permission or secret.
-	expectedNightlyExecutionHash = "adfd68dfb5d2c4285bb6cf2ecf5a81ea1446fa54e2bf2a39aa5dd4e4581153cf"
+	// Bumped again (fork dc-use sync of upstream main): the fork keeps its
+	// gct-utan0 deletion of the scheduled Tier C (Ollama) job (the fork has no
+	// OLLAMA_API_KEY secret; rc-gate.yml and ollama-acceptance-c.yml keep it
+	// reachable), so nightly-summary drops tier-c from its needs and results,
+	// and beads-proxied-perf keeps resolving its bd source through the fork's
+	// resolve-bd-current-source.sh (paired beads fork release). Reviewed
+	// delta: one job removed and its fan-in references; no new job, trigger,
+	// permission or secret.
+	expectedNightlyExecutionHash = "0af77d13823d46c7ced618498551c6c864dae39ab963e8145239daa4ac95656e"
 	// Setup action: reviewed delta (Go module fetch resilience) is setup-go
 	// `cache: false` and one step right after it,
 	// `uses: ./.github/actions/go-mod-download`. Then the claude-version
@@ -462,7 +471,12 @@ const (
 	// stable Claude Code that rejects the compromised eMudhra intermediates.
 	// Reviewed delta: one input default; no new step, command, permission or
 	// secret.
-	expectedSetupActionHash = "2894a52d9e9e5fc4ae62402076003c6e7ee8f6ad74f53c14126ceda00b3dae70"
+	// Bumped again (fork dc-use sync of upstream main): the install-bd-archive
+	// step keeps the fork's `GITHUB_TOKEN: ${{ github.token }}` env, which
+	// install-bd-archive.sh uses to fetch the paired beads fork release
+	// (deps.env BD_FORK_MODULE/BD_FORK_VERSION). Reviewed delta: one step env
+	// value; no new step, command, permission or secret.
+	expectedSetupActionHash = "d8771d841e9cd257661d6fdb6574cfa84339c65fb483b0a3ada25f92ba6cbf33"
 )
 
 // requiredFilterPaths pins the paths each of ci.yml's changes filters must

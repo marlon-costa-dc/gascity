@@ -83,7 +83,7 @@ func TestRefusedCityDeniesTheRelicItsLiveCensusProves(t *testing.T) {
 	control, _ := foreignProviderCity(t)
 	refuseTheseCities(t, theRefusalARefusedCityCarries(), cityPath, control)
 
-	_, ok, err := cliByIDBindingOwner(cityPath, relic.ID)
+	_, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: relic.ID})
 	if err == nil {
 		t.Fatalf("a refused city whose binding holds %s resolved to ok=%v with no error; the caller falls through to its scan and serves the copy the migration retained in the work store", relic.ID, ok)
 	}
@@ -100,7 +100,7 @@ func TestRefusedCityDeniesTheRelicItsLiveCensusProves(t *testing.T) {
 		t.Errorf("the denial is multi-line (%q); callers print it as `gc <cmd>: %%v`, so everything after the newline loses the command that refused", err)
 	}
 
-	if _, ok, err := cliByIDBindingOwner(control, relic.ID); err != nil || ok {
+	if _, ok, err := cliByIDBindingOwner(control, storeref.ByID{ID: relic.ID}); err != nil || ok {
 		t.Errorf("the same refusal over a city whose binding holds no relic resolved to ok=%v err=%v, want a clean fall-through; a census that found nothing proves nothing, and denying there takes work-bead reads away from every unconverged city", ok, err)
 	}
 }
@@ -200,7 +200,7 @@ func TestRefusedCityCensusProvesARelicBehindAnEngineThatCannotCarryTheStamp(t *t
 			slog.SetDefault(slog.New(logs))
 			t.Cleanup(func() { slog.SetDefault(prevLogger) })
 
-			_, ok, err := cliByIDBindingOwner(cityPath, relic.ID)
+			_, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: relic.ID})
 			if !errors.Is(err, storeref.ErrProvenRelicRefusal) {
 				t.Fatalf("a refused city whose binding holds %s resolved to ok=%v err=%v, want the proven-relic denial; the census lost its proof to a write discipline it never exercises", relic.ID, ok, err)
 			}
@@ -243,7 +243,7 @@ func TestRefusedCityCensusNeverOpensANativeTransportBindingSwitchedOff(t *testin
 			}
 			refuseTheseCities(t, theRefusalARefusedCityCarries(), cityPath)
 
-			_, ok, err := cliByIDBindingOwner(cityPath, relic.ID)
+			_, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: relic.ID})
 			if tc.opens {
 				if !errors.Is(err, storeref.ErrProvenRelicRefusal) {
 					t.Fatalf("the control resolved %s to ok=%v err=%v, want the proven-relic denial; this fixture no longer reaches the census open the other rows pin", relic.ID, ok, err)
@@ -287,7 +287,7 @@ func TestRefusedCityDeniesADRAINEDRelicToo(t *testing.T) {
 
 	refuseTheseCities(t, theRefusalARefusedCityCarries(), cityPath)
 
-	_, ok, err := cliByIDBindingOwner(cityPath, relic.ID)
+	_, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: relic.ID})
 	if err == nil {
 		t.Fatalf("a refused city whose binding holds %s CLOSED resolved to ok=%v with no error; the caller falls through to its scan and serves the copy the migration retained in the work store, which still reads open", relic.ID, ok)
 	}
@@ -317,7 +317,7 @@ func TestRefusedCityThatCannotOpenItsBindingFallsThrough(t *testing.T) {
 	refuseTheseCities(t, theRefusalARefusedCityCarries(), cityPath)
 	sealTheBindingRoot(t, cityPath)
 
-	owner, ok, err := cliByIDBindingOwner(cityPath, relic.ID)
+	owner, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: relic.ID})
 	if err != nil {
 		t.Fatalf("a refused city whose binding could not be opened resolved %s to err=%v; a census that could not run is not proof, and denying on it takes work-bead reads away from every city whose binding is merely unreachable", relic.ID, err)
 	}
@@ -345,7 +345,7 @@ func TestServedCityPaysNothingForTheRelicProof(t *testing.T) {
 
 	resolutions := countStoragePlanResolutions(t)
 
-	owner, ok, err := cliByIDBindingOwner(cityPath, relic.ID)
+	owner, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: relic.ID})
 	if err != nil {
 		t.Fatalf("a served city resolved %s to err=%v", relic.ID, err)
 	}
@@ -582,7 +582,7 @@ func TestTheRelicProofNeverCreatesTheBindingItIsAskedAbout(t *testing.T) {
 
 	refuseTheseCities(t, theRefusalARefusedCityCarries(), cityPath)
 
-	owner, ok, err := cliByIDBindingOwner(cityPath, "gc-1")
+	owner, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: "gc-1"})
 	if err != nil {
 		t.Fatalf("a refused city whose binding does not exist resolved to err=%v; nothing can be proved about a binding that was never written, and denying here takes work-bead reads away from every city that has not cut over yet", err)
 	}
@@ -607,7 +607,7 @@ func TestTheRelicProofNeverCreatesTheBindingItIsAskedAbout(t *testing.T) {
 	}
 	dropCLIResidencyBindings(filepath.Clean(cityPath))
 
-	if _, ok, err := cliByIDBindingOwner(cityPath, "gc-1"); err != nil || ok {
+	if _, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: "gc-1"}); err != nil || ok {
 		t.Fatalf("a refused city whose binding root exists but holds no database resolved to ok=%v err=%v, want a clean fall-through", ok, err)
 	}
 	if _, err := os.Stat(target.Database); !os.IsNotExist(err) {
@@ -696,10 +696,10 @@ func TestRelicProofByIDLetsAWorkIDThroughToThePassthroughOnce(t *testing.T) {
 	cityPath, _ := refusedSQLiteBindingCity(t, []string{"gc-relic1"}, []string{"gc-relic1"})
 
 	const workID = "gc-work1"
-	if _, ok, err := cliByIDBindingOwner(cityPath, workID); err != nil || ok {
+	if _, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: workID}); err != nil || ok {
 		t.Fatalf("a work id neither held nor delivered resolved to ok=%v err=%v; with no twin there is nothing to protect, and denying takes the work ledger's only copy away", ok, err)
 	}
-	if _, _, err := cliByIDBindingOwner(cityPath, "gc-relic1"); !errors.Is(err, storeref.ErrProvenRelicRefusal) {
+	if _, _, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: "gc-relic1"}); !errors.Is(err, storeref.ErrProvenRelicRefusal) {
 		t.Fatalf("the relic the binding holds resolved to err=%v, want the proven-relic denial", err)
 	}
 
@@ -724,10 +724,10 @@ func TestRelicProofByIDLetsAWorkIDThroughToThePassthroughOnce(t *testing.T) {
 func TestRelicProofByIDDeniesAManifestDeliveredIDTheBindingCollected(t *testing.T) {
 	cityPath, _ := refusedSQLiteBindingCity(t, []string{"gc-relic1"}, []string{"gc-relic1", "gc-collected1"})
 
-	if _, ok, err := cliByIDBindingOwner(cityPath, "gc-collected1"); !errors.Is(err, storeref.ErrProvenRelicRefusal) {
+	if _, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: "gc-collected1"}); !errors.Is(err, storeref.ErrProvenRelicRefusal) {
 		t.Fatalf("an id the manifest records delivering, since collected by the binding, resolved to ok=%v err=%v; its work-store row is the frozen pre-migration copy", ok, err)
 	}
-	if _, ok, err := cliByIDBindingOwner(cityPath, "gc-never1"); err != nil || ok {
+	if _, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: "gc-never1"}); err != nil || ok {
 		t.Errorf("an id neither held nor delivered resolved to ok=%v err=%v, want a clean fall-through to the work ledger", ok, err)
 	}
 }
@@ -742,7 +742,7 @@ func TestRelicProofByIDDeniesAManifestDeliveredIDTheBindingCollected(t *testing.
 func TestRelicProofByIDFallsBackBindingWideWithoutAReadableManifest(t *testing.T) {
 	t.Run("absent manifest, binding holds a relic", func(t *testing.T) {
 		cityPath, _ := refusedSQLiteBindingCity(t, []string{"gc-relic1"}, nil)
-		if _, ok, err := cliByIDBindingOwner(cityPath, "gc-collected1"); !errors.Is(err, storeref.ErrProvenRelicRefusal) {
+		if _, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: "gc-collected1"}); !errors.Is(err, storeref.ErrProvenRelicRefusal) {
 			t.Fatalf("with no manifest, a binding-absent id resolved to ok=%v err=%v; it may be a collected relic whose work-store row is the frozen copy", ok, err)
 		}
 	})
@@ -755,13 +755,13 @@ func TestRelicProofByIDFallsBackBindingWideWithoutAReadableManifest(t *testing.T
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(target.ManifestPath(), 0o600) })
-		if _, ok, err := cliByIDBindingOwner(cityPath, "gc-collected1"); !errors.Is(err, storeref.ErrProvenRelicRefusal) {
+		if _, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: "gc-collected1"}); !errors.Is(err, storeref.ErrProvenRelicRefusal) {
 			t.Fatalf("with an unreadable manifest, a binding-absent id resolved to ok=%v err=%v; a manifest read error is not proof of absence", ok, err)
 		}
 	})
 	t.Run("absent manifest, binding holds no relic", func(t *testing.T) {
 		cityPath, _ := refusedSQLiteBindingCity(t, nil, nil)
-		if _, ok, err := cliByIDBindingOwner(cityPath, "gc-work1"); err != nil || ok {
+		if _, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: "gc-work1"}); err != nil || ok {
 			t.Fatalf("a binding with no relic resolved to ok=%v err=%v, want a clean fall-through", ok, err)
 		}
 	})
@@ -818,5 +818,186 @@ func TestRelicProofByIDRefusesAClassOwnedRelicPrecisely(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Errorf("the refusal %q does not say %q", msg, want)
 		}
+	}
+}
+
+func TestLiteralRelicProofKeepsManifestIdentityAndSeparateMemoEntries(t *testing.T) {
+	for _, literalFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("literal first=%v", literalFirst), func(t *testing.T) {
+			cityPath, _ := refusedSQLiteBindingCity(t, nil, []string{" gc-collected "})
+			normal := func() {
+				proof := byIDTwinProofsFor(cityPath, []string{"gc-collected"})["gc-collected"]
+				if proof.verdict != twinDeny || proof.err != nil {
+					t.Fatalf("legacy manifest proof changed: %+v", proof)
+				}
+				if _, owned, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: "\tgc-collected \t"}); owned || !errors.Is(err, storeref.ErrProvenRelicRefusal) {
+					t.Fatalf("normalized selector lost its refusal: owned=%v err=%v", owned, err)
+				}
+			}
+			literal := func() {
+				proofs := byIDTwinProofsForMode(cityPath, []string{"gc-collected", " gc-collected ", " gc-work "}, true)
+				if got := proofs["gc-collected"]; got.verdict != twinUndecided || got.err == nil {
+					t.Fatalf("normalized memo or record answered the literal collision: %+v", got)
+				}
+				if got := proofs[" gc-collected "]; got.verdict != twinDeny || got.err != nil {
+					t.Fatalf("exact manifest record lost its proof: %+v", got)
+				}
+				if got := proofs[" gc-work "]; got.verdict != twinNone || got.err != nil {
+					t.Fatalf("absence from both projections did not remain a clean miss: %+v", got)
+				}
+			}
+			if literalFirst {
+				literal()
+				normal()
+			} else {
+				normal()
+				literal()
+			}
+			if _, owned, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: " gc-collected ", LiteralID: true}); owned || !errors.Is(err, storeref.ErrProvenRelicRefusal) {
+				t.Fatalf("collected literal relic: owned=%v err=%v", owned, err)
+			}
+			if _, owned, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: "gc-collected", LiteralID: true}); owned || err == nil || errors.Is(err, storeref.ErrProvenRelicRefusal) {
+				t.Fatalf("literal collision was treated as absence or exact proof: owned=%v err=%v", owned, err)
+			}
+			if _, owned, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: " gc-work ", LiteralID: true}); owned || err != nil {
+				t.Fatalf("unrelated literal work id did not remain a clean miss: owned=%v err=%v", owned, err)
+			}
+		})
+	}
+}
+
+func TestLiteralRelicProofDoesNotLoseACollectedIDAfterManifestRewrite(t *testing.T) {
+	const id = " gc-collected "
+	cityPath, target := refusedSQLiteBindingCity(t, []string{id}, []string{id})
+	manifest, recorded, err := readInfraCopyManifestRecord(target)
+	if err != nil || !recorded || !manifest.LiteralIDs[id] || !manifest.IDs[strings.TrimSpace(id)] {
+		t.Fatalf("reading the original copy: recorded=%v manifest=%+v err=%v", recorded, manifest, err)
+	}
+	// recover-stranded extends this normalized set, then uses the rewrite owner.
+	extended := append(sortedMapKeys(manifest.IDs), "gc-recovered")
+	if err := rewriteInfraCopyManifest(target, manifest, extended, manifest.Created); err != nil {
+		t.Fatal(err)
+	}
+	rewritten, recorded, err := readInfraCopyManifestRecord(target)
+	if err != nil || !recorded || rewritten.LiteralIDs[id] || !rewritten.LiteralIDs[strings.TrimSpace(id)] {
+		t.Fatalf("rewrite did not reproduce the lost spelling: recorded=%v manifest=%+v err=%v", recorded, rewritten, err)
+	}
+	binding, err := openInfraDestination(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := binding.Delete(id); err != nil {
+		_ = closeBeadStoreHandle(binding)
+		t.Fatalf("collecting the original literal row: %v", err)
+	}
+	if err := closeBeadStoreHandle(binding); err != nil {
+		t.Fatal(err)
+	}
+	// The metadata-only path must refuse the ambiguity even before a census
+	// has populated the memo; a served funnel must not open another binding.
+	if err := literalManifestReadError(cityPath, id); err == nil {
+		t.Fatal("a rewritten spelling became literal absence without a prior census")
+	}
+	if proof := byIDTwinProofForIntent(cityPath, storeref.ByID{ID: id, LiteralID: true}); proof.verdict != twinUndecided || proof.err == nil {
+		t.Fatalf("the rewritten, collected literal id became absence: %+v", proof)
+	}
+	var stdout, stderr bytes.Buffer
+	args := []string{"blocked", "--parent", id}
+	if code, handled := maybeRouteBdByID(cityPath, "", args, &stdout, &stderr); code != 1 || !handled || !strings.Contains(stderr.String(), "cannot distinguish literal id") {
+		t.Fatalf("the collected parent reached the work fallback: code=%d handled=%v stderr=%q", code, handled, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	args = []string{"blocked", "--parent", " gc-work "}
+	if code, handled := maybeRouteBdByID(cityPath, "", args, &stdout, &stderr); code != 0 || handled || stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Fatalf("an unrelated literal work parent was refused: code=%d handled=%v stdout=%q stderr=%q", code, handled, stdout.String(), stderr.String())
+	}
+}
+
+func TestLiteralRelicProofCannotTreatAmbiguousRecordsAsAbsence(t *testing.T) {
+	for _, id := range []string{"#gc-comment", " \t", "gc-line\nbreak", "gc-return\r"} {
+		t.Run(fmt.Sprintf("%q", id), func(t *testing.T) {
+			var held []string
+			if strings.TrimSpace(id) != "" {
+				held = []string{id}
+			}
+			cityPath, target := refusedSQLiteBindingCity(t, held, []string{id})
+			if len(held) > 0 {
+				binding, err := openInfraDestination(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				row, err := binding.Get(id)
+				if err != nil || row.ID != id {
+					_ = closeBeadStoreHandle(binding)
+					t.Fatalf("the store did not admit and preserve the literal id: row=%+v err=%v", row, err)
+				}
+				if err := binding.Delete(id); err != nil {
+					_ = closeBeadStoreHandle(binding)
+					t.Fatal(err)
+				}
+				if err := closeBeadStoreHandle(binding); err != nil {
+					t.Fatal(err)
+				}
+			}
+			proof := byIDTwinProofForIntent(cityPath, storeref.ByID{ID: id, LiteralID: true})
+			if proof.verdict != twinUndecided || proof.err == nil {
+				t.Fatalf("unrepresentable literal id became absence: %+v", proof)
+			}
+			if _, owned, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: id, LiteralID: true}); owned || err == nil {
+				t.Fatalf("ambiguous identity fell through: owned=%v err=%v", owned, err)
+			}
+			if !strings.ContainsRune(id, '\r') {
+				if proof := byIDTwinProofForIntent(cityPath, storeref.ByID{ID: "gc-work", LiteralID: true}); proof.verdict != twinNone || proof.err != nil {
+					t.Fatalf("an unrelated, representable work id was refused: %+v", proof)
+				}
+			}
+		})
+	}
+	cityPath, target := refusedSQLiteBindingCity(t, nil, []string{"gc-other"})
+	if err := os.WriteFile(target.ManifestPath(), []byte("gc-other\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if proof := byIDTwinProofForIntent(cityPath, storeref.ByID{ID: "gc-work", LiteralID: true}); proof.verdict != twinUndecided || proof.err == nil {
+		t.Fatalf("CRLF manifest became literal absence proof: %+v", proof)
+	}
+	if proof := byIDTwinProofsFor(cityPath, []string{"gc-work"})["gc-work"]; proof.verdict != twinNone || proof.err != nil {
+		t.Fatalf("legacy CRLF proof changed: %+v", proof)
+	}
+}
+
+func TestLiteralRelicProofUnionsRigRecordsWithoutTrimming(t *testing.T) {
+	cityPath := t.TempDir()
+	target := infraBindingTarget{Root: t.TempDir()}
+	cfg := &config.City{Rigs: []config.Rig{{Name: "packs"}}}
+	location := newRigImportLocation(target, cityPath, "packs")
+	if err := os.WriteFile(location.MarkerPath(), []byte("imported\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(location.ManifestPath(), []byte(" gp-imported \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	city := byIDCopyManifest{ids: map[string]bool{" gc-city ": true}, normalized: map[string]bool{"gc-city": true}, read: true}
+	literal := unionRigImportManifestsForMode(city, cityPath, cfg, target, true)
+	if literal.err != nil || !literal.read || !literal.ids[" gc-city "] || !literal.ids[" gp-imported "] || literal.ids["gp-imported"] {
+		t.Fatalf("literal rig union lost identity: %+v", literal)
+	}
+	for _, id := range []string{"gc-city", "gp-imported", "\tgp-imported\t"} {
+		if err := literal.literalIdentityError(id); err == nil {
+			t.Fatalf("the union lost a normalized collision for %q", id)
+		}
+	}
+	if err := literal.literalIdentityError(" gc-work "); err != nil {
+		t.Fatalf("the union refused an unrelated literal work id: %v", err)
+	}
+	legacy := unionRigImportManifests(map[string]bool{"gc-city": true}, cityPath, cfg, target)
+	if !legacy["gc-city"] || !legacy["gp-imported"] {
+		t.Fatalf("legacy rig union changed: %v", legacy)
+	}
+	if err := os.WriteFile(location.ManifestPath(), []byte("gp-imported\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if proof := unionRigImportManifestsForMode(city, cityPath, cfg, target, true); proof.err == nil {
+		t.Fatalf("ambiguous rig record supplied literal evidence: %+v", proof)
 	}
 }

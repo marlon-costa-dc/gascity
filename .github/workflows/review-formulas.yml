@@ -2,7 +2,7 @@ name: Review Formulas
 
 on:
   push:
-    branches: [main]
+    branches: [main, dc-use]
   pull_request:
     types:
       - opened
@@ -38,7 +38,7 @@ concurrency:
 jobs:
   runner-policy:
     name: Runner policy
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     outputs:
       use_blacksmith: ${{ steps.policy.outputs.use_blacksmith }}
       reason: ${{ steps.policy.outputs.reason }}
@@ -121,7 +121,7 @@ jobs:
             reason="manual dispatch"
           elif [[ "$EVENT_NAME" == "push" ]]; then
             run_shard=true
-            reason="push to main safety net"
+            reason="push to $GITHUB_REF_NAME safety net"
           elif [[ "$PR_DRAFT" != "true" ]]; then
             if [[ "$NEEDS_LABEL" == "true" ]]; then
               run_shard=true
@@ -189,7 +189,7 @@ jobs:
       - runner-policy
       - gate
     if: needs.gate.outputs.run_shard == 'true'
-    runs-on: ${{ needs.gate.outputs.mode == 'remote' && 'blacksmith-2vcpu-ubuntu-2404' || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: ${{ needs.gate.outputs.mode == 'remote' && needs.runner-policy.outputs.runner_2vcpu || needs.runner-policy.outputs.runner_16vcpu }}
     timeout-minutes: 45
     permissions:
       contents: read

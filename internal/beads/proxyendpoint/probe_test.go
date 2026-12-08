@@ -421,7 +421,7 @@ func TestProbeDriverTimeoutsSitAboveTheSessionBudget(t *testing.T) {
 func TestProbeRefusesAnUnnamedDatabase(t *testing.T) {
 	for _, database := range []string{"", "   "} {
 		dials := 0
-		probeIO := DefaultProbeIO(1, database)
+		probeIO := DefaultProbeIO(t.TempDir(), 1, database)
 		got := Probe(context.Background(), ProbeIO{
 			Session: probeIO.Session,
 			Dial:    func(context.Context) error { dials++; return nil },
@@ -462,7 +462,7 @@ func TestProbeOutcomeTokensAreStable(t *testing.T) {
 func TestDefaultProbeIODialRefusesAClosedPort(t *testing.T) {
 	// Port 1 on loopback needs no listener to be a valid negative: an
 	// unprivileged process cannot have bound it, so the dial is refused.
-	probeIO := DefaultProbeIO(1, "beads")
+	probeIO := DefaultProbeIO(t.TempDir(), 1, "beads")
 	ctx, cancel := context.WithTimeout(context.Background(), ProbeDialTimeout)
 	defer cancel()
 	if err := probeIO.Dial(ctx); err == nil {

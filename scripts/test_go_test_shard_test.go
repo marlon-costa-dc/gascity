@@ -404,16 +404,17 @@ func TestGoTestShardWithoutTimingPreservesDirectProductContract(t *testing.T) {
 		t.Fatalf("direct product argv:\n%s\nwant:\n%s", got, wantArgs)
 	}
 	wantEnv := map[string]string{
-		"PATH": fixture.binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"PATH": filepath.Join(fixture.tmpDir, "goroot", "bin") + string(os.PathListSeparator) + fixture.binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"HOME": fixture.homeDir, "USER": "", "LOGNAME": "", "SHELL": "/bin/sh",
 		"GIT_CONFIG_NOSYSTEM": "1",
 		"LANG":                "C.UTF-8", "TMPDIR": fixture.tmpDir, "XDG_RUNTIME_DIR": "",
 		"GOPATH": filepath.Join(fixture.tmpDir, "gopath"), "GOCACHE": filepath.Join(fixture.tmpDir, "gocache"),
 		"GOMODCACHE": filepath.Join(fixture.tmpDir, "gomodcache"), "GOTMPDIR": filepath.Join(fixture.tmpDir, "gotmp"),
-		"GOROOT": filepath.Join(fixture.tmpDir, "goroot"), "GOENV": "", "GOFLAGS": "", "GO111MODULE": "",
+		"GOROOT": filepath.Join(fixture.tmpDir, "goroot"), "GOTOOLCHAIN": "", "GOENV": "", "GOFLAGS": "", "GO111MODULE": "",
 		"GOEXPERIMENT": "", "GOPROXY": "", "GOPRIVATE": "", "GONOPROXY": "", "GONOSUMDB": "",
 		"GOSUMDB": "", "GOINSECURE": "", "GOVCS": "", "GOWORK": "", "GC_FAST_UNIT": "0",
 		"CGO_CPPFLAGS": "", "CGO_LDFLAGS": "", "GC_TEST_SHARD_INDEX": "1", "GC_TEST_SHARD_TOTAL": "2",
+		"MISE_CONFIG_DIR": filepath.Join(fixture.homeDir, ".config", "mise"), "MISE_DATA_DIR": filepath.Join(fixture.homeDir, ".local", "share", "mise"), "MISE_STATE_DIR": filepath.Join(fixture.homeDir, ".local", "state", "mise"),
 	}
 	got := fixtureEnvironment(t, readFixtureFile(t, fixture.productEnvFile))
 	fixture.assertSeededGitConfig(t, got)

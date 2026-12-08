@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func TestSweepOrderTrackingCommandMaxDeleteStopsAfterBudget(t *testing.T) {
 	t.Setenv("GC_BEADS", "file")
 	t.Setenv("GC_BEADS_SCOPE_ROOT", "")
 
-	cityDir := t.TempDir()
+	cityDir, _ := migratedOneShotCLICity(t)
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_CITY_PATH", cityDir)
 	t.Setenv("GC_CITY_ROOT", cityDir)
@@ -82,10 +83,12 @@ func TestSweepOrderTrackingCommandMaxDeleteStopsAfterBudget(t *testing.T) {
 	t.Setenv("GC_RIG_ROOT", "")
 	t.Chdir(cityDir)
 
-	writeFile(t, filepath.Join(cityDir, "city.toml"), `[workspace]
-name = "test-city"
-prefix = "ct"
-
+	configPath := filepath.Join(cityDir, "city.toml")
+	configData, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("reading city.toml: %v", err)
+	}
+	writeFile(t, configPath, string(configData)+`
 [beads.policies.order_tracking]
 delete_after_close = "1ns"
 `)
@@ -95,10 +98,11 @@ delete_after_close = "1ns"
 	if err := ensurePersistedScopeLocalFileStore(cityDir); err != nil {
 		t.Fatal(err)
 	}
-	store, err := openStoreAtForCity(cityDir, cityDir)
+	scopeStore, err := openStoreAtForCity(cityDir, cityDir)
 	if err != nil {
 		t.Fatalf("openStoreAtForCity(city): %v", err)
 	}
+	store := cliStores(cityDir, scopeStore).Orders()
 	total := minClosedOrderTrackingRetained + 5
 	ids := make([]string, 0, total)
 	for i := range total {
@@ -118,14 +122,17 @@ delete_after_close = "1ns"
 
 	countRemaining := func() int {
 		t.Helper()
-		reopened, err := openStoreAtForCity(cityDir, cityDir)
+		reopenedScope, err := openStoreAtForCity(cityDir, cityDir)
 		if err != nil {
 			t.Fatalf("openStoreAtForCity(city reopen): %v", err)
 		}
+		reopened := cliStores(cityDir, reopenedScope).Orders()
 		remaining := 0
 		for _, id := range ids {
 			if _, err := reopened.Get(id); err == nil {
 				remaining++
+			} else if !errors.Is(err, beads.ErrNotFound) {
+				t.Fatalf("Get(%s): %v", id, err)
 			}
 		}
 		return remaining
@@ -159,5 +166,64 @@ delete_after_close = "1ns"
 	}
 	if !strings.Contains(out, "deleted 1 closed order-tracking bead") || strings.Contains(out, "stopped at --max-delete") {
 		t.Fatalf("stdout = %q, want the last bead deleted with no budget stop", out)
+	}
+}
+
+func TestOrderTrackingRetentionBudgetStopsAfterPartialFailure(t *testing.T) {
+	now := time.Date(2026, 6, 4, 12, 0, 0, 0, time.UTC)
+	policy := orderTrackingRetentionPolicy{
+		deleteAfterClose: 24 * time.Hour,
+		retainLast:       minClosedOrderTrackingRetained,
+	}
+	total := minClosedOrderTrackingRetained + 3
+	for _, tc := range []struct {
+		name            string
+		limit           int
+		watchdog        bool
+		wantDeleted     int
+		wantStoresSwept int
+	}{
+		{name: "manual bounded", limit: 2},
+		{name: "watchdog bounded", limit: 2, watchdog: true},
+		{name: "manual unbounded", wantDeleted: 3, wantStoresSwept: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := &orderTrackingRetentionFailingBatchStore{
+				orderTrackingRetentionDeleteStore: newOrderTrackingRetentionDeleteStore(now, total, ""),
+			}
+			next := newOrderTrackingRetentionDeleteStore(now, total, "")
+			stores := []beads.Store{first, next}
+			var deleted int
+			var err error
+			if tc.watchdog {
+				deleted, err = sweepClosedOrderTrackingRetentionAcrossStoresBounded(stores, now, policy, nil, tc.limit)
+			} else {
+				result, sweepErr := sweepClosedOrderTrackingRetentionAcrossStores(stores, now, policy, nil, tc.limit)
+				deleted, err = result.deleted, sweepErr
+				if result.storesSwept != tc.wantStoresSwept {
+					t.Fatalf("storesSwept = %d, want %d", result.storesSwept, tc.wantStoresSwept)
+				}
+			}
+			if deleted != tc.wantDeleted || !errors.Is(err, errOrderTrackingRetentionDelete) {
+				t.Fatalf("sweep = (%d, %v), want (%d, %v)", deleted, err, tc.wantDeleted, errOrderTrackingRetentionDelete)
+			}
+			if _, err := first.Get("alpha-02"); !errors.Is(err, beads.ErrNotFound) {
+				t.Fatalf("first store did not commit before failing: Get(alpha-02) = %v", err)
+			}
+			if next.deleteCalls != tc.wantDeleted {
+				t.Fatalf("next store Delete calls = %d, want %d", next.deleteCalls, tc.wantDeleted)
+			}
+			for i := range total {
+				id := fmt.Sprintf("alpha-%02d", i)
+				_, err := next.Get(id)
+				if i < tc.wantDeleted {
+					if !errors.Is(err, beads.ErrNotFound) {
+						t.Fatalf("next store Get(%s) = %v, want pruned", id, err)
+					}
+				} else if err != nil {
+					t.Fatalf("next store Get(%s) = %v, want retained", id, err)
+				}
+			}
+		})
 	}
 }

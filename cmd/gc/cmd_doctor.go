@@ -87,6 +87,10 @@ type doctorOpts struct {
 	Verbose      bool
 	JSON         bool
 	CheckTimeout time.Duration
+	// CityPath overrides city resolution (env/cwd) when set. Used by tests
+	// and by callers that already know the city root, so the process-global
+	// GC_CITY env var cannot race between parallel tests in one binary.
+	CityPath string
 	// Checks holds the raw --check values, still unsplit. Empty runs every
 	// registered check, which is what a plain `gc doctor` does.
 	Checks []string
@@ -189,7 +193,8 @@ type buildDoctorChecksOpts struct {
 	// `gc start` warmup path: every store-dependent check the preflight gates
 	// is WarmupEligible() == false, so warmupEligibleChecks filters all of them
 	// out and the probe's result cannot affect warmup output — it would only
-	// add up to doctorBeadStorePreflightTimeout of startup latency.
+	// add the store open (and, on a recoverable zombie, the admission ladder
+	// that heals it) to warmup startup.
 	SkipStorePreflight bool
 	// Warmup builds the checks for gc start's warm-up scan: checks that
 	// would do slow work (the bd command-tree walk) report from caches only.
@@ -297,6 +302,10 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 	}
 	register(doctor.NewNudgeUnconfirmedCheck(doctor.WithLiveSessionNames(liveSessionNames)))
 
+	// The session and order checks report a city the operator suspended as
+	// the declared pause rather than as missing sessions and stale orders.
+	citySuspended := cfgErr == nil && cfg != nil && citySuspendedWithState(cfg, loadSuspensionStateBestEffort(cityPath))
+
 	// Config-dependent checks run only when city.toml loaded cleanly. If it
 	// fails, the core config check above reports the parse error.
 	if cfgErr == nil && cfg != nil {
@@ -363,9 +372,11 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 		registerCityStoreCheck(doctor.NewOrderFiringCurrentCheck(cfg, cityPath,
 			doctor.WithOrderFiringCurrentLastRunFunc(
 				storeGate.OrderLastRun(cityPath, cfg, doctorOrderFiringCurrentLastRunFunc(cityPath, cfg, opts.Stderr))),
+			doctor.WithOrderFiringCurrentCitySuspended(citySuspended),
 			doctor.WithOrderFiringCurrentInapplicableFunc(func(a orders.Order) (string, bool) {
 				return orderInapplicableBackend(cityPath, cfg, a)
-			})))
+			}),
+			doctor.WithOrderFiringCurrentCitySuspended(citySuspended)))
 		register(doctor.NewOrderOutcomeHealthyCheck(cfg, cityPath))
 		register(doctor.NewOrderDispatchFloorCheck(cfg, cityPath,
 			doctor.WithOrderDispatchFloorInapplicableFunc(func(a orders.Order) (string, bool) {
@@ -450,9 +461,9 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 				sessionSPErr = err
 			} else {
 				registry := doctorSessionRegistry(cityPath, cfg)
-				register(doctor.NewAgentSessionsCheck(cfg, cityName, st, sp, registry))
+				register(doctor.NewAgentSessionsCheck(cfg, cityName, st, sp, registry, citySuspended))
 				register(doctor.NewZombieSessionsCheck(cfg, cityName, st, sp))
-				register(doctor.NewOrphanSessionsCheck(cfg, cityName, st, sp, registry))
+				register(doctor.NewOrphanSessionsCheck(cfg, cityName, st, sp, registry, citySuspended))
 				sessionSP = sp
 			}
 		}
@@ -537,8 +548,8 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 			}
 			registerCityStoreCheck(newWorkOptionMetadataMigrationCheck(cfg, cityPath, storeFactory))
 			registerCityStoreCheck(newBacklogDepthCheck(cityPath, storeFactory))
-			registerCityStoreCheck(newOrderTrackingRetentionCheck(cityPath, storeFactory))
-			registerCityStoreCheck(&sessionModelDoctorCheck{cfg: cfg, cityPath: cityPath, newStore: storeFactory})
+			registerCityStoreCheck(newOrderTrackingRetentionCheck(cfg, cityPath, storeFactory))
+			registerCityStoreCheck(&sessionModelDoctorCheck{cfg: cfg, cityPath: cityPath, newStore: storeFactory, citySuspended: citySuspended})
 			registerCityStoreCheck(newStartupHealthEpisodesCheck(cfg, cityPath, storeFactory))
 			registerCityStoreCheck(newOwnerlessRuntimesCheck(cfg, cityPath, storeFactory, sessionSP, sessionSPErr))
 			registerCityStoreCheck(newProgramCaptureDoctorCheck(cfg, func() (*sessionBeadSnapshot, error) {
@@ -558,7 +569,7 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 			// of those the assertion would be false. On a stopped proxied city
 			// it is listed as not checked, like every other store read.
 			if storePreflightPassed || cityStoreStopped {
-				registerCityStoreCheck(newGateSandboxReadCheck(cityPath))
+				registerCityStoreCheck(newGateSandboxReadCheck(cityPath, opts.SupervisorPID))
 			}
 		}
 	}
@@ -730,6 +741,8 @@ func gatherSupervisorUnitOwnership(pid int) doctor.SupervisorUnitOwnership {
 		Unit:       raw.Unit,
 		UnitActive: raw.UnitActive,
 		UnitPID:    raw.UnitPID,
+		Error:      raw.Error,
+		Remedy:     raw.Remedy,
 		ProbeErr:   raw.ProbeErr,
 	}
 }
@@ -737,10 +750,16 @@ func gatherSupervisorUnitOwnership(pid int) doctor.SupervisorUnitOwnership {
 // doDoctor runs the health checks and prints results. With opts.Checks set it
 // runs only those checks and derives the exit code from them alone.
 func doDoctor(opts doctorOpts, stdout, stderr io.Writer) int {
-	cityPath, err := resolveCity()
-	if err != nil {
-		fmt.Fprintf(stderr, "gc doctor: %v\n", err) //nolint:errcheck // best-effort stderr
-		return 1
+	var cityPath string
+	var err error
+	if strings.TrimSpace(opts.CityPath) != "" {
+		cityPath = opts.CityPath
+	} else {
+		cityPath, err = resolveCity()
+		if err != nil {
+			fmt.Fprintf(stderr, "gc doctor: %v\n", err) //nolint:errcheck // best-effort stderr
+			return 1
+		}
 	}
 
 	// Deliberately no d.Wait() here: gc doctor's whole point in bounding a check
@@ -765,6 +784,9 @@ func doDoctor(opts doctorOpts, stdout, stderr io.Writer) int {
 	if supervisorPID != 0 {
 		supervisorBinary = gatherSupervisorBinary(supervisorPID)
 		supervisorUnitOwnership = gatherSupervisorUnitOwnership(supervisorPID)
+	} else if _, _, err := supervisorSystemdDelegation(); err != nil {
+		// No supervisor to compare, but a broken delegation env is often why.
+		supervisorUnitOwnership = doctor.SupervisorUnitOwnership{Status: "delegation_error", Error: err.Error()}
 	}
 	skipRigDoltChecks := gcDoltSkip()
 	skipCityDoltCheck := skipRigDoltChecks || (!scopeUsesManagedBdStoreContract(cityPath, cityPath) && !workspaceNeedsCityDoltCheck(cityPath, cfg))

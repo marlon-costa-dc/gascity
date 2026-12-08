@@ -301,7 +301,7 @@ func TestBindingOwnerLeavesTheWorkResidualUnprobed(t *testing.T) {
 	}
 	counted.gets = 0
 
-	owner, ok, err := byIDBindingOwnerForTopology(cliResidencyTopology(cityPath, nil, counted, nil), held.ID)
+	owner, ok, err := byIDBindingOwnerForTopology(cliResidencyTopology(cityPath, nil, counted, nil), storeref.ByID{ID: held.ID})
 	if err != nil {
 		t.Fatalf("an id no binding holds resolved to err=%v; a clean miss is ok=false, not a failure", err)
 	}
@@ -370,7 +370,7 @@ func refusedRelicTopology(proven bool) storeref.Topology {
 // pre-migration copy in the city work store, serves it, and the close that
 // follows writes it. Exit 0, no diagnostic.
 func TestBindingOwnerRefusedCityWithKnownRelicsRefuses(t *testing.T) {
-	_, ok, err := byIDBindingOwnerForTopology(refusedRelicTopology(true), "gc-1")
+	_, ok, err := byIDBindingOwnerForTopology(refusedRelicTopology(true), storeref.ByID{ID: "gc-1"})
 	if err == nil {
 		t.Fatalf("a refused city proven to hold work-prefixed relics resolved to ok=%v with no error; the caller's scan then serves the copy the migration left in the work store", ok)
 	}
@@ -402,7 +402,7 @@ func TestBindingOwnerRefusedCityWithKnownRelicsRefuses(t *testing.T) {
 // migrated, or whose binding could not be read, keeps today's behavior, and
 // work is still served from the ledger work never left.
 func TestBindingOwnerRefusedCityWithoutProofStillDeclines(t *testing.T) {
-	owner, ok, err := byIDBindingOwnerForTopology(refusedRelicTopology(false), "gc-1")
+	owner, ok, err := byIDBindingOwnerForTopology(refusedRelicTopology(false), storeref.ByID{ID: "gc-1"})
 	if err != nil {
 		t.Fatalf("a refused city with no relic evidence resolved to err=%v; absence of proof is not evidence, and denying here takes work-bead reads away from every unconverged city", err)
 	}
@@ -556,7 +556,7 @@ func TestByIDPlanUsesTheRegisteredControllerRoutes(t *testing.T) {
 				t.Fatalf("seeding the binding that should answer: %v", err)
 			}
 
-			owner, ok, err := cliByIDBindingOwner(cityPath, resident.ID)
+			owner, ok, err := cliByIDBindingOwner(cityPath, storeref.ByID{ID: resident.ID})
 			if err != nil {
 				t.Fatalf("resolving %s: %v — a fault here is the funnel's binding answering, which means a second handle on the binding root", resident.ID, err)
 			}

@@ -210,6 +210,7 @@ import (
 	"github.com/gastownhall/gascity/internal/config"
 	"github.com/gastownhall/gascity/internal/coordclass"
 	"github.com/gastownhall/gascity/internal/storebinding"
+	"github.com/gastownhall/gascity/internal/storeref"
 )
 
 // bdByIDVerb names a recognized by-ID gc bd invocation.
@@ -795,6 +796,8 @@ type bdByIDClassDoor struct {
 	// handle the write then lands in. Split those two derivations and a read
 	// could prove residence in one copy while the write goes to another.
 	CityPath string
+	// LiteralID preserves selectors whose owning CLI flag does not normalize.
+	LiteralID bool
 }
 
 // bindingName names the binding in operator-facing text.
@@ -892,7 +895,7 @@ func openBdByIDClassFrontDoor(cityPath string) (bdByIDClassDoor, bool, error) {
 // than proof of absence.
 func (d bdByIDClassDoor) resolve(id string) (bdByIDResolution, error) {
 	resolution := bdByIDResolution{Graph: d.Graph}
-	owner, owned, err := cliByIDBindingOwner(d.CityPath, id)
+	owner, owned, err := cliByIDBindingOwner(d.CityPath, storeref.ByID{ID: id, LiteralID: d.LiteralID})
 	if err != nil {
 		return bdByIDResolution{}, d.readFailure(id, err)
 	}
@@ -1115,9 +1118,14 @@ func bdByIDMayNameATableVerb(bdArgs []string) bool {
 // argv, it asks for help, or pflag reads the command words differently from
 // cobra's lookup (see resolveBdSplitCommand).
 func bdByIDResolveTableArgv(inv *bdflags.Inventory, bdArgs []string) (string, []string, bool) {
+	path, positionals, _, ok := bdByIDResolveParsedArgv(inv, bdArgs)
+	return path, positionals, ok
+}
+
+func bdByIDResolveParsedArgv(inv *bdflags.Inventory, bdArgs []string) (string, []string, bdflags.ParsedArgs, bool) {
 	res, err := inv.Resolve(bdArgs)
 	if err != nil || res.Help || res.DisableFlagParsing {
-		return "", nil, false
+		return "", nil, bdflags.ParsedArgs{}, false
 	}
 	specs := inv.FlagSpecs(res.Path)
 	for _, tok := range bdArgs {
@@ -1125,18 +1133,42 @@ func bdByIDResolveTableArgv(inv *bdflags.Inventory, bdArgs []string) (string, []
 			break
 		}
 		if bdflags.ClusterTakesNextToken(specs, tok) {
-			return "", nil, false
+			return "", nil, bdflags.ParsedArgs{}, false
 		}
 	}
 	parsed, err := bdflags.ParseArgs(specs, bdArgs)
 	if err != nil {
-		return "", nil, false
+		return "", nil, bdflags.ParsedArgs{}, false
 	}
 	words := len(strings.Fields(res.Path))
 	if len(parsed.Positionals) != words+len(res.Positionals) || !slices.Equal(parsed.Positionals[words:], res.Positionals) {
-		return "", nil, false
+		return "", nil, bdflags.ParsedArgs{}, false
 	}
-	return res.Path, res.Positionals, true
+	return res.Path, res.Positionals, parsed, true
+}
+
+// bdByIDBlockedParent follows the pinned commands' String flag semantics:
+// the last value wins, including an empty value that disables the filter.
+func bdByIDBlockedParent(bdArgs []string) (string, bool) {
+	if !slices.Contains(bdArgs, "blocked") {
+		return "", false
+	}
+	var parent string
+	for i, inv := range bdflags.Inventories() {
+		path, positionals, parsed, ok := bdByIDResolveParsedArgv(inv, bdArgs)
+		if !ok || path != "blocked" || len(positionals) != 0 {
+			return "", false
+		}
+		value := ""
+		if values := parsed.Values("--parent"); len(values) > 0 {
+			value = values[len(values)-1]
+		}
+		if i > 0 && value != parent {
+			return "", false
+		}
+		parent = value
+	}
+	return parent, true
 }
 
 // refuseClassOwnedTableTarget refuses a subject-table verb on a bead the class
@@ -1347,6 +1379,14 @@ func maybeRouteBdByID(cityPath, rigName string, bdArgs []string, stdout, stderr 
 			classIDs = append(classIDs, bdReservedClassIDs(id)...)
 		}
 	}
+	literal := false
+	if parent, blocked := bdByIDBlockedParent(bdArgs); blocked {
+		classIDs, subjectIDs = nil, nil
+		if parent != "" {
+			literal = true
+			subjectIDs = []string{parent}
+		}
+	}
 	if !served && len(classIDs) == 0 && len(subjectIDs) == 0 {
 		// Nothing here can concern a class-owned bead, so the binding is not
 		// opened and the funnel is not entered.
@@ -1366,8 +1406,15 @@ func maybeRouteBdByID(cityPath, rigName string, bdArgs []string, stdout, stderr 
 	// the per-id twin census says the binding holds no copy of it, every
 	// verdict falls through to the passthrough, so the verdict is not taken.
 	// See by_id_relic_proof.go, "The same census answers before the funnel".
-	if len(classIDs) == 0 && bdByIDAnswerIsThePassthroughForEveryVerdict(cityPath, bdByIDDoorSubjects(op, served, subjectIDs)) {
-		return 0, false
+	if len(classIDs) == 0 {
+		passthrough, err := bdByIDPassthroughForEveryVerdict(cityPath, bdByIDDoorSubjects(op, served, subjectIDs), literal)
+		if err != nil {
+			fmt.Fprintf(stderr, "gc bd: %v\n", err) //nolint:errcheck // best-effort stderr
+			return 1, true
+		}
+		if passthrough {
+			return 0, false
+		}
 	}
 	door, routed, err := openBdByIDClassFrontDoor(cityPath)
 	if err != nil {
@@ -1377,6 +1424,7 @@ func maybeRouteBdByID(cityPath, rigName string, bdArgs []string, stdout, stderr 
 	if !routed {
 		return 0, false
 	}
+	door.LiteralID = literal
 	if !served {
 		return refuseUnservedClassTarget(door, bdArgs, classIDs, subjectIDs, stderr)
 	}

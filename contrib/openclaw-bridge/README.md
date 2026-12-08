@@ -1,5 +1,7 @@
 # openclaw-bridge — hosting openclaw connectors on the Gas City extmsg fabric
 
+<!-- Revision 2026-12-01.2; supersedes 2026-12-01.1; native lock generation and bundled dependency inspection; Marlon Costa <marlon.costa@datacosmos.com.br>; Datacosmos. -->
+
 **Proof of concept.** These bridges run [openclaw](https://github.com/openclaw/openclaw)'s
 shipped connectors — **unmodified, straight from npm** — as Gas City extmsg
 out-of-process adapters. Two connectors so far: **iMessage** (`bridge.mjs`)
@@ -287,9 +289,13 @@ and `demo-telegram.sh` exercises a per-workstream thread end to end.
    redelivery, poison-update-drop, and the iMessage unbounded-retry cases — which
    runs in CI as the Bazel suite `//contrib/openclaw-bridge:openclaw_bridge_test`
    (and `make test-openclaw-bridge`) under rules_js, from `pnpm-lock.yaml`,
-   the `pnpm import` translation of `package-lock.json` (regenerate it with
-   `bazel run -- @pnpm//:pnpm --dir "$PWD/contrib/openclaw-bridge" import`
-   after changing dependencies).
+   the `pnpm import` translation of `package-lock.json` (regenerate the npm
+   locks and this translation with `make contrib-locks` from the repository
+   root after changing dependencies). The target updates only the lock for
+   mayor-chat. For OpenClaw, it also installs the dependency tree with lifecycle
+   scripts disabled: npm 12.2.3's lock-only path cannot inspect bundled packages
+   under `allow-remote=none`, while the native install resolves them through the
+   registry. The access policy is preserved.
    That job also `node --check`s both entrypoints and smoke-loads the openclaw
    connectors (`test/entrypoints.test.mjs`, `test/openclaw-loader.test.mjs`).
 

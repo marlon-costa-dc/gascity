@@ -9,6 +9,7 @@ go_library(
     importpath = "github.com/gastownhall/gascity/internal/mail/beadmail",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/beadmeta",
         "//internal/beads",
         "//internal/mail",
         "//internal/session",
@@ -24,6 +25,7 @@ go_test(
         "conformance_test.go",
         "consumed_test.go",
         "handoff_archive_test.go",
+        "handoff_self_address_test.go",
         "handoff_test.go",
         "inbox_test.go",
         "reply_self_address_test.go",

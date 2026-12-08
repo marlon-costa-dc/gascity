@@ -6388,6 +6388,8 @@ esac
 			cmd.Env = sanitizedBaseEnv(append(gcBeadsBdTestHomeEnv(t),
 				"GC_CITY_PATH="+cityPath,
 				"PATH="+strings.Join([]string{binDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
+				"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+				"BEADS_DOLT_SERVER_PORT=1",
 			)...)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
@@ -6723,6 +6725,8 @@ esac
 		"GC_CITY_PATH="+cityPath,
 		"GC_BIN="+fakeGC,
 		"PATH="+strings.Join([]string{binDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
+		"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT=1",
 	)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -6859,6 +6863,8 @@ esac
 		"GC_CITY_PATH="+cityPath,
 		"GC_BIN="+fakeGC,
 		"PATH="+strings.Join([]string{binDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
+		"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT=1",
 	)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -6974,6 +6980,8 @@ esac
 		"GC_CITY_PATH="+cityPath,
 		"GC_BIN="+fakeGC,
 		"PATH="+strings.Join([]string{binDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
+		"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT=1",
 	)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -7038,6 +7046,8 @@ exit 0
 	cmd.Env = sanitizedBaseEnv(append(gcBeadsBdTestHomeEnv(t),
 		"GC_CITY_PATH="+cityPath,
 		"PATH="+strings.Join([]string{binDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
+		"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT=1",
 	)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -7186,6 +7196,8 @@ esac
 		"GC_CITY_PATH="+cityPath,
 		"GC_BIN="+fakeGC,
 		"PATH="+strings.Join([]string{binDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
+		"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT=1",
 	)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -7352,6 +7364,8 @@ esac
 		"GC_CITY_PATH="+cityPath,
 		"GC_BIN="+fakeGC,
 		"PATH="+strings.Join([]string{binDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
+		"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT=1",
 	)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -7531,6 +7545,8 @@ esac
 	cmd.Env = sanitizedBaseEnv(append(gcBeadsBdTestHomeEnv(t),
 		"GC_CITY_PATH="+cityPath,
 		"PATH="+strings.Join([]string{binDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
+		"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT=1",
 	)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -7672,6 +7688,11 @@ func runGcBeadsBdInitForTest(t *testing.T, script, cityPath, binDir string, extr
 	t.Helper()
 	env := append(gcBeadsBdTestHomeEnv(t),
 		"GC_CITY_PATH="+cityPath,
+		// Pin the dolt server to a deterministically dead endpoint: the
+		// schema probe must never reach the host's shared server, whose
+		// answer depends on whatever else is running on this box.
+		"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT=1",
 		"PATH="+strings.Join([]string{binDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
 	)
 	lockDirSet := false
@@ -7727,12 +7748,12 @@ case "$cmd" in
     fi
     has_force=false
     for arg in "$@"; do
-      if [ "$arg" = "--force" ]; then
+      if [ "$arg" = "--reinit-local" ]; then
         has_force=true
       fi
     done
     if [ "$has_force" != "true" ]; then
-      echo "bd init fallback must force reinitialize existing workspace" >&2
+      echo "bd init fallback must reinit-local the existing workspace" >&2
       exit 2
     fi
     printf '1\n' > %q
@@ -7803,7 +7824,7 @@ esac
 		t.Fatalf("expected bd init fallback to run: %v", err)
 	}
 	got := string(data)
-	for _, want := range []string{"--force", "--server", "-p", "gc", "--database", "hq", cityPath} {
+	for _, want := range []string{"--reinit-local", "--server", "-p", "gc", "--database", "hq", cityPath} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("bd init argv missing %q:\n%s", want, got)
 		}
@@ -7887,12 +7908,12 @@ case "$cmd" in
     fi
     has_force=false
     for arg in "$@"; do
-      if [ "$arg" = "--force" ]; then
+      if [ "$arg" = "--reinit-local" ]; then
         has_force=true
       fi
     done
     if [ "$has_force" != "true" ]; then
-      echo "bd init fallback must force reinitialize existing workspace" >&2
+      echo "bd init fallback must reinit-local the existing workspace" >&2
       exit 2
     fi
     printf '1\n' > %q
@@ -8206,7 +8227,7 @@ esac
 			t.Fatalf("bd init retry args missing %q:\n%s", want, gotArgs)
 		}
 	}
-	if strings.Contains(gotArgs, "--force") {
+	if strings.Contains(gotArgs, "--reinit-local") {
 		t.Fatalf("post-init schema retry should rerun plain init, got:\n%s", gotArgs)
 	}
 }
@@ -8218,7 +8239,7 @@ esac
 // bd >= 1.2 reads a .beads/dolt root with no metadata beside it as a pre-1.0
 // workspace ("legacy Dolt workspace detected") and refuses to init it, so the
 // retry must keep the canonical server-mode metadata in place and let the
-// re-exec's schema-missing branch re-seed with --force. Measured on the real
+// re-exec's schema-missing branch re-seed with --reinit-local. Measured on the real
 // binary (TestManagedBdRigProviderStoreRecoversAfterHardKillPortRebind).
 func TestGcBeadsBdInitKeepsMetadataAndReseedsForcedOnRetryAfterForcedFallback(t *testing.T) {
 	cityPath := t.TempDir()
@@ -8338,7 +8359,7 @@ esac
 	// identical lines, not one. A Contains over the same string twice proved
 	// only that one forced init ran; the retry that used to drop
 	// metadata.json and re-init plainly would have passed it.
-	want := "metadata=yes args=init --force --quiet --server -p gc --database hq"
+	want := "metadata=yes args=init --reinit-local --quiet --server -p gc --database hq"
 	if got := strings.Count(gotState, want); got != 2 {
 		t.Fatalf("forced-with-metadata inits = %d, want 2:\n%s", got, gotState)
 	}
@@ -8354,7 +8375,7 @@ esac
 // TestGcBeadsBdInitRefusesToForceWhenSchemaProbeFailsForAnotherReason pins the
 // third state of the schema probe. With canonical metadata already beside the
 // store, the script decides between "schema present, normalize and exit" and
-// "schema missing, re-seed with --force" from one SELECT against the pinned
+// "schema missing, re-seed with --reinit-local" from one SELECT against the pinned
 // database. When that SELECT fails for a reason other than the table being
 // absent (here: the server not answering), nothing is known about the
 // database, and the only safe answer is to refuse: a forced init onto a live,
@@ -8765,7 +8786,7 @@ func TestGcBeadsBdInitHealsInterruptedBootstrapBeforeForcing(t *testing.T) {
 	if !strings.Contains(sql, "CALL DOLT_RESET('--hard')") {
 		t.Fatalf("expected DOLT_RESET('--hard') on the interrupted bootstrap, got:\n%s", sql)
 	}
-	if !strings.Contains(bdArgs, "init --force --quiet --server -p gc --database hq") {
+	if !strings.Contains(bdArgs, "init --reinit-local --quiet --server -p gc --database hq") {
 		t.Fatalf("expected a forced init after the reset, got:\n%s", bdArgs)
 	}
 	// Order: the reset must precede bd, or bd's guard fires on the dirty set.
@@ -9282,6 +9303,8 @@ func TestGcBeadsBdInitDoltliteInitializesDelegatedBdWrites(t *testing.T) {
 		"BD_NON_INTERACTIVE=1",
 		"BD_BIN="+bdPath,
 		"PATH="+os.Getenv("PATH"),
+		"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT=1",
 	)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -9349,6 +9372,8 @@ func TestGcBeadsBdInitDoltliteRejectsUnsafeCustomTypes(t *testing.T) {
 		"GC_BEADS_BACKEND=doltlite",
 		"BEADS_BACKEND=doltlite",
 		"GC_BEADS_CUSTOM_TYPES=task,bad'type",
+		"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT=1",
 	)...)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -12702,6 +12727,8 @@ esac
 		"GC_BEADS=bd",
 		"GC_BIN="+gcWrapper,
 		"PATH="+strings.Join([]string{binDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
+		"BEADS_DOLT_SERVER_HOST=127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT=1",
 	)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

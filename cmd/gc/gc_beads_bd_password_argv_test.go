@@ -65,7 +65,7 @@ func TestGcBeadsBdPasswordArgvDoltClient(t *testing.T) {
 				"[ -z \"${DOLT_CLI_PASSWORD:-}\" ] || { echo 'DOLT_CLI_PASSWORD persisted in caller' >&2; exit 3; }\n"
 			env := append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			env = append(env, "DOLT_CLI_PASSWORD=")
-			stdout, stderr, err := runGCBeadsBdCommand(t, env, "sh", "-c", body)
+			stdout, stderr, err := runGCBeadsBdCommand(t, env, "sh", "-ec", body)
 			if err != nil {
 				t.Fatalf("dolt_client: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
 			}

@@ -241,6 +241,9 @@ type ResolvedPlan struct {
 	// the leg list is id-SPECIFIC (namespace gate, shadows, probe retirement),
 	// so reusing one is a wrong-store read waiting to happen.
 	ID string
+	// LiteralID carries ByID's selector identity into the executor. A literal
+	// plan must not trim either the lookup or the id-specific plan check.
+	LiteralID bool
 }
 
 // String renders the plan as a conformance-corpus row.

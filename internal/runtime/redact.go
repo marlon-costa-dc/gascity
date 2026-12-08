@@ -58,6 +58,11 @@ var envRedactionInert = map[string]bool{
 	"SHELL":   true,
 	"SHLVL":   true,
 	"TMPDIR":  true,
+	// TMP and TEMP name the same temp root as TMPDIR on hosts that export
+	// all three; leaving them out redacts every temp path a failing command
+	// prints.
+	"TMP":  true,
+	"TEMP": true,
 	// Go toolchain temp root (CI gates set it beside TMPDIR); same class as
 	// TMPDIR — a path failing commands echo constantly, an authenticator of
 	// nothing.

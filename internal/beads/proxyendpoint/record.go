@@ -5,7 +5,9 @@
 // It is a READ contract. gc never writes, rotates or removes any file under a
 // bd proxy root, never reads `proxy.secret` and never speaks bd's IDENT control
 // protocol: those are bd-internal, and the epic's hard constraint is that bd
-// owns the proxy topology and lifecycle outright. What gc needs from the record
+// owns the proxy topology and lifecycle outright. A data-port session goes
+// through bd's own client (beads.DialProxyData), which makes the port's
+// handshake under the root's secret on gc's behalf. What gc needs from the record
 // is narrower — which loopback port a bd-supervised Dolt is reachable on, which
 // process generation published it, and whether that generation is still the one
 // running — and every one of those answers is derivable from files bd documents
@@ -156,6 +158,17 @@ func (e *FieldError) Unwrap() error { return e.Class }
 // PIDPath returns the record path inside a proxy root.
 func PIDPath(root string) string { return filepath.Join(root, PIDFileName) }
 
+// ChildPIDFileName is the record bd writes for the Dolt child its proxy
+// fronts: kind "dolt-backend", with the child's own port. It is published once
+// the child is ready and removed when the proxy exits.
+const ChildPIDFileName = "proxy-child.pid"
+
+// ChildRecordKind is the kind bd writes in the Dolt child's record.
+const ChildRecordKind = "dolt-backend"
+
+// ChildPIDPath returns the Dolt child's record path inside a proxy root.
+func ChildPIDPath(root string) string { return filepath.Join(root, ChildPIDFileName) }
+
 // ProviderRoot resolves the directory bd roots a proxied scope's proxy at, with
 // bd's own precedence (beads internal/doltserver/physical_root.go
 // ResolveProxiedServerRootPath): BEADS_PROXIED_SERVER_ROOT_PATH, then the
@@ -287,20 +300,27 @@ func sharedDoltDir() (string, bool) {
 	return filepath.Join(home, SharedServerBeadsDirName, SharedServerDirName, DefaultRootDirName), true
 }
 
-// Read decodes the record in root. An absent record is ErrNoProxy and an
-// undecodable one is ErrMalformed; both wrap the path so the read that failed
-// is still visible in the message.
-func Read(root string) (Record, error) {
+// Read decodes the proxy's record in root. An absent record is ErrNoProxy and
+// an undecodable one is ErrMalformed; both wrap the path so the read that
+// failed is still visible in the message.
+func Read(root string) (Record, error) { return readRecordAt(PIDPath(root)) }
+
+// ReadChild decodes the Dolt child's record in root, with Read's failure
+// classes and path reporting.
+func ReadChild(root string) (Record, error) { return readRecordAt(ChildPIDPath(root)) }
+
+// readRecordAt is the one body both readers share.
+func readRecordAt(path string) (Record, error) {
 	var rec Record
-	data, err := os.ReadFile(PIDPath(root)) // #nosec G304 -- root is a resolved bd proxy root
+	data, err := os.ReadFile(path) // #nosec G304 -- path is under a resolved bd proxy root
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return rec, fmt.Errorf("%w at %s", ErrNoProxy, PIDPath(root))
+			return rec, fmt.Errorf("%w at %s", ErrNoProxy, path)
 		}
-		return rec, fmt.Errorf("read %s: %w", PIDPath(root), err)
+		return rec, fmt.Errorf("read %s: %w", path, err)
 	}
 	if err := json.Unmarshal(data, &rec); err != nil {
-		return rec, fmt.Errorf("%w at %s: %w", ErrMalformed, PIDPath(root), err)
+		return rec, fmt.Errorf("%w at %s: %w", ErrMalformed, path, err)
 	}
 	return rec, nil
 }
@@ -414,12 +434,18 @@ func RootID(root string) (string, error) {
 // record because its IDENT reply disagrees; gc has no IDENT, so the recomputed
 // id is the whole proof — and a record carrying no root_id at all is refused
 // rather than trusted, because "absent" and "mine" are not the same claim.
-func Validate(rec Record, root string) error {
+func Validate(rec Record, root string) error { return validateRecord(rec, root, RecordKind) }
+
+// ValidateChild is Validate for the Dolt child's record: same schema, pid,
+// port, birth and root checks, with bd's child kind in place of the proxy's.
+func ValidateChild(rec Record, root string) error { return validateRecord(rec, root, ChildRecordKind) }
+
+func validateRecord(rec Record, root, kind string) error {
 	if rec.Schema < SchemaV2 {
 		return &FieldError{Field: "schema", Class: ErrLegacyProxy, Got: fmt.Sprint(rec.Schema), Want: fmt.Sprintf(">= %d", SchemaV2)}
 	}
-	if rec.Kind != RecordKind {
-		return &FieldError{Field: "kind", Class: ErrNotOurs, Got: rec.Kind, Want: RecordKind}
+	if rec.Kind != kind {
+		return &FieldError{Field: "kind", Class: ErrNotOurs, Got: rec.Kind, Want: kind}
 	}
 	if rec.PID <= 0 {
 		return &FieldError{Field: "pid", Class: ErrNotOurs, Got: fmt.Sprint(rec.PID), Want: "> 0"}

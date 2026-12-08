@@ -8,6 +8,7 @@ go_library(
         "exclude_claimants.go",
         "hold_labels.go",
         "human_wait.go",
+        "issue_types.go",
         "keys.go",
         "keyshape.go",
         "kindsets.go",

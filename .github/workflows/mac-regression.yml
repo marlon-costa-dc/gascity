@@ -69,7 +69,7 @@ on:
   schedule:
     - cron: "17 3 * * *"
   pull_request:
-    branches: [main, 'hotfix/**', 'release/**']
+    branches: [main, dc-use, 'hotfix/**', 'release/**']
     types:
       - opened
       - reopened
@@ -110,7 +110,7 @@ env:
 jobs:
   runner-policy:
     name: Runner policy
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     outputs:
       use_blacksmith: ${{ steps.policy.outputs.use_blacksmith }}
       reason: ${{ steps.policy.outputs.reason }}
@@ -238,7 +238,7 @@ jobs:
       - gate
     if: needs.gate.outputs.run_smoke == 'true'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -264,7 +264,7 @@ jobs:
           # SA5011 false-positive flood on main (ga-v7x9vk).
           echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
       - name: Restore golangci-lint cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/golangci-lint
           # Exact-key-only restore (no restore-keys fallback): a broad prefix
@@ -296,7 +296,7 @@ jobs:
       - gate
     if: needs.gate.outputs.run_smoke == 'true'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -323,7 +323,8 @@ jobs:
     if: needs.gate.outputs.run_smoke == 'true'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     # A soak (go_test_count above 1) runs each shard's tests that many times.
-    timeout-minutes: ${{ (inputs.go_test_count || '1') == '1' && 20 || 90 }}
+    # Allow cold compilation and setup before the unchanged test timeout.
+    timeout-minutes: ${{ (inputs.go_test_count || '1') == '1' && 60 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -363,7 +364,7 @@ jobs:
       - gate
     if: needs.gate.outputs.run_smoke == 'true'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:

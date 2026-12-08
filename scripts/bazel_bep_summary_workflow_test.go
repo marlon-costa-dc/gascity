@@ -39,7 +39,7 @@ const (
 	laneBEPFile        = `--build_event_json_file="$RUNNER_TEMP/bazel-bep.json"`
 	laneBEPRedactStep  = "Redact BEP file"
 	laneBEPRedact      = `jq -R -c -f internal/testpolicy/bepsummary/redact.jq "$RUNNER_TEMP/bazel-bep.json"`
-	laneBEPUploadPath  = "${{ runner.temp }}/bep-upload/bazel-bep.json"
+	laneBEPUploadPath  = "${{ runner.temp }}/bep-upload/**/bazel-bep.json"
 	laneBEPUploadStep  = "Upload BEP file"
 	laneBEPArtifact    = "bazel-bep-${{ matrix.lane }}-${{ github.run_attempt }}"
 	bepSummaryJob      = "bep-summary"
@@ -116,6 +116,10 @@ func TestBazelMultiLaneWorkflowEveryLaneFeedsTheCacheReport(t *testing.T) {
 		t.Errorf("%q must be an always(), continue-on-error step that runs %s into $RUNNER_TEMP/bep-upload/bazel-bep.json via a temp file, got if=%q continue-on-error=%q run:\n%s",
 			laneBEPRedactStep, laneBEPRedact, red.If, red.ContinueOnError, red.Run)
 	}
+	if !strings.Contains(red.Run, `out="$RUNNER_TEMP/bep-upload/host-parentage/bazel-bep.json"`) ||
+		!strings.Contains(red.Run, `jq -R -c -f internal/testpolicy/bepsummary/redact.jq "$RUNNER_TEMP/host-parentage/bep.json"`) {
+		t.Error("parentage BEP must pass through the same redaction owner before upload")
+	}
 	up := lane.Steps[uploadIdx]
 	if !strings.HasPrefix(up.If, "always()") || up.ContinueOnError != "true" || !strings.HasPrefix(up.Uses, "actions/upload-artifact@") ||
 		up.With["name"] != laneBEPArtifact || up.With["path"] != laneBEPUploadPath {
@@ -183,6 +187,9 @@ func TestBazelMultiLaneWorkflowEveryLaneFeedsTheCacheReport(t *testing.T) {
 		if !strings.Contains(r.Run, want) {
 			t.Errorf("%q does not report lane %s as %s", bepReportStep, name, want)
 		}
+	}
+	if !strings.Contains(r.Run, `unit-host-parentage="$dir/bazel-bep-unit-$ATTEMPT/host-parentage/bazel-bep.json"`) {
+		t.Error("cache report omits the mandatory parentage invocation")
 	}
 	u := job.Steps[upload]
 	if u.If != "always()" || u.ContinueOnError != "true" || !strings.HasPrefix(u.Uses, "actions/upload-artifact@") || u.With["path"] != "${{ runner.temp }}/bazel-bep/summary.json" ||

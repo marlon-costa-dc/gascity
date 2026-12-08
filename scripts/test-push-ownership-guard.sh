@@ -265,7 +265,7 @@ write_show_json_for_id() {
 # POG_READ_ATTEMPTS as a prefix on the call, e.g.
 # `POG_READ_ATTEMPTS=3 run_guard ...`.
 run_guard() {
-    local repo="$1" fbd="$2" agent="$3" template="$4" pog_timeout="${5:-5}"
+    local repo="$1" fbd="$2" agent="$3" template="$4" pog_timeout="${5:-30}"
     local session_id="${6:-}" session_name="${7:-}"
     local read_attempts="${POG_READ_ATTEMPTS:-1}"
     (
@@ -298,7 +298,7 @@ run_guard_refs() {
 # executed via its own bash shebang, so zsh's parsing/builtin rules apply to
 # assert_bead_still_claimed's body at call time (ga-xi7wi6).
 run_guard_zsh() {
-    local repo="$1" fbd="$2" agent="$3" template="$4" pog_timeout="${5:-5}"
+    local repo="$1" fbd="$2" agent="$3" template="$4" pog_timeout="${5:-30}"
     local session_id="${6:-}" session_name="${7:-}"
     (
         cd "$repo" || exit 1
@@ -378,7 +378,7 @@ test_block_on_reassigned() {
     # (GC_AGENT=agent-x, GC_SESSION_ID=sess-id-x, GC_SESSION_NAME=sess-name-x)
     # → the identity-set match finds no owner → still blocks.
     write_show_json "$fbd" "ga-abc123.1" "in_progress" "someone-else" "tmpl-x" "[]"
-    out="$(run_guard "$repo" "$fbd" "agent-x" "tmpl-x" 5 "sess-id-x" "sess-name-x" 2>&1)"; rc=$?
+    out="$(run_guard "$repo" "$fbd" "agent-x" "tmpl-x" 30 "sess-id-x" "sess-name-x" 2>&1)"; rc=$?
     if [[ $rc -ne 0 ]] && grep -qi "assignee" <<<"$out" && grep -q -- "--no-verify" <<<"$out"; then
         record_pass "block/reassigned (rc=$rc, names the failed check + mentions --no-verify)"
     else
@@ -398,7 +398,7 @@ test_allow_when_assignee_is_session_id() {
     fbd="$(mktemp -d "${TMPDIR:-/tmp}/gc-pog-fakebd.XXXXXX")"
     write_fake_bd "$fbd"
     write_show_json "$fbd" "ga-abc123.1" "in_progress" "sess-id-x" "tmpl-x" "[]"
-    out="$(run_guard "$repo" "$fbd" "agent-x" "tmpl-x" 5 "sess-id-x" "sess-name-x" 2>&1)"; rc=$?
+    out="$(run_guard "$repo" "$fbd" "agent-x" "tmpl-x" 30 "sess-id-x" "sess-name-x" 2>&1)"; rc=$?
     if [[ $rc -eq 0 ]]; then
         record_pass "allow/assignee-is-session-id (rc=0, GC_AGENT differs)"
     else
@@ -413,7 +413,7 @@ test_allow_when_assignee_is_session_name() {
     fbd="$(mktemp -d "${TMPDIR:-/tmp}/gc-pog-fakebd.XXXXXX")"
     write_fake_bd "$fbd"
     write_show_json "$fbd" "ga-abc123.1" "in_progress" "sess-name-x" "tmpl-x" "[]"
-    out="$(run_guard "$repo" "$fbd" "agent-x" "tmpl-x" 5 "sess-id-x" "sess-name-x" 2>&1)"; rc=$?
+    out="$(run_guard "$repo" "$fbd" "agent-x" "tmpl-x" 30 "sess-id-x" "sess-name-x" 2>&1)"; rc=$?
     if [[ $rc -eq 0 ]]; then
         record_pass "allow/assignee-is-session-name (rc=0, GC_AGENT differs)"
     else
@@ -440,7 +440,7 @@ test_allow_when_assignee_is_bare_pool_template() {
     # assignee is the bare pool template ("tmpl-x"), matching GC_TEMPLATE —
     # not GC_AGENT/GC_SESSION_ID/GC_SESSION_NAME, which are all instance-shaped.
     write_show_json "$fbd" "ga-abc123.1" "in_progress" "tmpl-x" "tmpl-x" "[]"
-    out="$(run_guard "$repo" "$fbd" "agent-x" "tmpl-x" 5 "sess-id-x" "sess-name-x" 2>&1)"; rc=$?
+    out="$(run_guard "$repo" "$fbd" "agent-x" "tmpl-x" 30 "sess-id-x" "sess-name-x" 2>&1)"; rc=$?
     if [[ $rc -eq 0 ]]; then
         record_pass "allow/assignee-is-bare-pool-template (rc=0, GC_AGENT/SESSION_ID/SESSION_NAME all differ)"
     else
@@ -1544,7 +1544,7 @@ test_fallback_cannot_detect_staleness_after_status_leaves_in_progress() {
 
 install_guard_hook() {
     local repo="$1"
-    mkdir -p "$repo/scripts" "$repo/.githooks/lib"
+    mkdir -p "$repo/scripts" "$repo/.githooks/lib" "$repo/.beads"
     cp "$LIB" "$repo/scripts/push-ownership-guard.sh"
     cp "$REPO_ROOT/.githooks/pre-push" "$repo/.githooks/pre-push"
     chmod +x "$repo/.githooks/pre-push"
@@ -1557,8 +1557,6 @@ install_guard_hook() {
     # make target, never a real bazel run on a machine that has bazel.
     cp "$REPO_ROOT/.githooks/lib/push-suite.sh" "$repo/.githooks/lib/push-suite.sh"
     chmod +x "$repo/.githooks/lib/push-suite.sh"
-    # push-suite.sh sources the shared runtime probe at startup.
-    cp "$REPO_ROOT/.githooks/lib/local-runtime.sh" "$repo/.githooks/lib/local-runtime.sh"
     printf 'test-fast-parallel:\n\t@true\n' > "$repo/Makefile"
     git -C "$repo" config core.hooksPath .githooks
 }

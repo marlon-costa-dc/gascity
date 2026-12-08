@@ -46,30 +46,44 @@ ESCALATION_TARGET="${GC_ESCALATION_TARGET:-human}"
 # behavior as it was, but `gc bd list` reads one work store and leaves out
 # the wisp plane, so the HQ scope also stages the federated read
 # (read_federated_claims): class-binding rows on a split city, and wisp-plane
-# rows everywhere. `gc session list` is city-wide and every row is judged
-# against all liveness reads this pass made, so a rig skipped for a failed
-# rig-context liveness read can still contribute rows through the federated
-# read, judged with the city's liveness bracket.
+# rows everywhere. Two city-wide `gc session list` reads bracket every
+# store read, and every claim is judged against both liveness snapshots.
 # Every exit after collection writes the outcome, so a declared failed read is
 # not lost when no claim is left to judge.
-TMP=$(mktemp) || exit 0
+FAILED_RIGS=""
+fail_read() {
+    echo "orphan-sweep: $1 failed; nothing reset${FAILED_RIGS:+ (bead list also failed for rig(s):$FAILED_RIGS)}" >&2
+    order_outcome_scope_skipped "$1" "read failed; nothing reset"
+    order_outcome_set skipped "$1 failed; nothing reset"
+    order_outcome_write
+    exit 1
+}
+finish() {
+    order_outcome_write
+    if [ -n "$FAILED_RIGS" ]; then
+        echo "orphan-sweep: bead list failed for rig(s):$FAILED_RIGS" >&2
+        exit 1
+    fi
+    if [ -n "${FEDERATED_READ_ERROR:-}" ]; then
+        exit 1
+    fi
+    exit "$1"
+}
+TMP=$(mktemp) || fail_read "mktemp"
 SESSION_TMP=$(mktemp) || {
     rm -f "$TMP"
-    exit 0
+    fail_read "mktemp"
 }
 trap 'rm -f "$TMP" "$SESSION_TMP"' EXIT
 
-RIG_NAMES=""
-RIG_LIST=$(gc rig list --json 2>/dev/null) || RIG_LIST=""
-if [ -n "$RIG_LIST" ]; then
-    RIG_NAMES=$(echo "$RIG_LIST" | jq -r '.rigs[] | select(.hq == false and (.suspended // false) == false) | .name' 2>/dev/null) || RIG_NAMES=""
-fi
+RIG_LIST=$(gc rig list --json) || fail_read "gc rig list"
+RIG_NAMES=$(echo "$RIG_LIST" | jq -r '.rigs[] | select(.hq == false and (.suspended // false) == false) | .name') || fail_read "gc rig list JSON"
 
 append_session_list() {
     local session_fetch_tmp
     local row_count
     session_fetch_tmp=$(mktemp) || return 1
-    if "$@" >"$session_fetch_tmp" 2>/dev/null; then
+    if "$@" >"$session_fetch_tmp"; then
         # An exit-0 response that parses to zero session rows carries no
         # liveness evidence at all. A city always has at least the calling
         # session live, so zero rows is never a legitimate steady state --
@@ -142,67 +156,35 @@ append_scope_rows() {
         if type == "array" then map(if type == "object" then . + {_gc_scope: $scope} + (if $federated then {_gc_federated: true} else {} end) else . end) else error("not a listing") end
     ' "$listing" 2>/dev/null); then
         echo "orphan-sweep: could not read the in-progress listing of ${scope:-HQ}; its claims are kept this pass" >&2
-        return 0
+        return 1
     fi
     [ -z "$tagged" ] || printf '%s\n' "$tagged" >>"$TMP"
 }
 
-append_hq_scope() {
-    local bead_fetch_tmp
-    local federated_tmp
-    bead_fetch_tmp=$(mktemp) || return 1
-    federated_tmp=$(mktemp) || {
-        rm -f "$bead_fetch_tmp"
-        return 1
-    }
-    append_session_list gc session list --json || {
-        rm -f "$bead_fetch_tmp" "$federated_tmp"
-        return 1
-    }
-    gc bd list --status=in_progress --json --limit=0 2>/dev/null >"$bead_fetch_tmp" || true
-    # The city's scope also stages the claims only the federated reader
-    # returns, between the same two liveness reads. Its rows overlap the scope
-    # reads' rows; a scope read's row for an id wins (Step 1c).
-    read_federated_claims "$federated_tmp" || true
-    append_session_list gc session list --json || {
-        rm -f "$bead_fetch_tmp" "$federated_tmp"
-        return 1
-    }
-    append_scope_rows "" "$bead_fetch_tmp"
-    append_scope_rows "" "$federated_tmp" federated
-    rm -f "$bead_fetch_tmp" "$federated_tmp"
-}
-
-append_rig_scope() {
-    local rig="$1"
-    local bead_fetch_tmp
-    bead_fetch_tmp=$(mktemp) || return 1
-    append_session_list gc --rig "$rig" session list --json || {
-        rm -f "$bead_fetch_tmp"
-        return 1
-    }
-    gc bd list --rig "$rig" --status=in_progress --json --limit=0 2>/dev/null >"$bead_fetch_tmp" || true
-    append_session_list gc --rig "$rig" session list --json || {
-        rm -f "$bead_fetch_tmp"
-        return 1
-    }
-    append_scope_rows "$rig" "$bead_fetch_tmp"
-    rm -f "$bead_fetch_tmp"
-}
-
-# Step 1b: Get all known live session identities around each bead-list query.
-# The second liveness pass closes the session-list-before-bd-list race where a
-# newly spawned session can claim work after the first pass but before bd-list.
-# HQ liveness is required; per-rig failures only skip that rig's staged bead
-# rows so one stale or unreachable rig does not disable cleanup elsewhere.
-append_hq_scope || exit 0
-
+# Bracket every store read with the city-wide liveness snapshot. Scope tags
+# retain the store each release belongs to, including federated class stores.
+append_session_list gc session list --json || fail_read "gc session list"
+HQ_ROWS=$(gc bd list --status=in_progress --json --limit=0) || fail_read "gc bd list (city)"
+append_scope_rows "" <(printf '%s\n' "$HQ_ROWS") || fail_read "gc bd list (city) JSON"
+FEDERATED_TMP=$(mktemp) || fail_read "mktemp"
+if read_federated_claims "$FEDERATED_TMP"; then
+    append_scope_rows "" "$FEDERATED_TMP" federated || fail_read "gc ready JSON"
+fi
+rm -f "$FEDERATED_TMP"
 while IFS= read -r rig; do
     [ -z "$rig" ] && continue
-    if ! append_rig_scope "$rig"; then
-        echo "orphan-sweep: skipping rig $rig after session-list failure" >&2
+    if ! RIG_ROWS=$(gc bd list --rig "$rig" --status=in_progress --json --limit=0); then
+        echo "orphan-sweep: gc bd list --rig $rig failed; rig skipped" >&2
+        order_outcome_scope_skipped "$rig" "gc bd list failed; claims kept"
+        FAILED_RIGS="$FAILED_RIGS $rig"
+        continue
+    fi
+    if ! append_scope_rows "$rig" <(printf '%s\n' "$RIG_ROWS"); then
+        order_outcome_scope_skipped "$rig" "gc bd list returned invalid JSON; claims kept"
+        FAILED_RIGS="$FAILED_RIGS $rig"
     fi
 done <<<"$RIG_NAMES"
+append_session_list gc session list --json || fail_read "gc session list"
 
 # Step 1c: a federated read that did not complete is declared: this pass
 # judged only the claims the gc bd scope reads returned, and on a split city
@@ -218,25 +200,25 @@ IN_PROGRESS=$(jq -c -s 'add // []
     | map(select((type == "object" and ._gc_federated == true) | not)) + map(select(type == "object" and ._gc_federated == true))
     | reduce .[] as $b ({seen: {}, out: []};
     ($b.id // "") as $id
-    | if $id != "" and .seen[$id] then . else .seen[$id] = true | .out += [$b] end) | .out' "$TMP" 2>/dev/null) || IN_PROGRESS="[]"
+    | if $id != "" and .seen[$id] then . else .seen[$id] = true | .out += [$b] end) | .out' "$TMP") || fail_read "in-progress bead JSON"
 if [ "$IN_PROGRESS" = "[]" ]; then
-    order_outcome_write
-    exit 0
+    finish 0
 fi
 
 # Step 2: Get all known agent identities from resolved config.
-# `gc config explain` prints Agent.QualifiedName(), including import binding
-# and rig scope. Fall back to the older config-show parser for older binaries.
-AGENTS=$(gc config explain 2>/dev/null | awk '/^Agent: /{print $2}') || AGENTS=""
+# `gc agent list --json` emits Agent.QualifiedName(), including import binding
+# and rig scope. A valid empty roster is distinct from a failed read.
+AGENT_LIST_JSON=$(gc agent list --json) || fail_read "gc agent list"
+AGENTS=$(jq -r -s '
+    if length != 1 or (.[0] | type) != "object" or (.[0].agents | type) != "array" then
+        error("not an agent listing")
+    else .[0].agents[]
+        | if type == "object" and (.qualified_name | type) == "string" and (.qualified_name | length) > 0 then
+            .qualified_name
+          else error("missing qualified agent name") end
+    end' <<<"$AGENT_LIST_JSON") || fail_read "gc agent list JSON"
 if [ -z "$AGENTS" ]; then
-    AGENTS=$(gc config show 2>/dev/null | awk '/^\[\[agent\]\]/{a=1} a && /^[[:space:]]*name[[:space:]]*=/{print; a=0}' | sed 's/.*=[[:space:]]*"\(.*\)"/\1/') || {
-        order_outcome_write
-        exit 0
-    }
-fi
-if [ -z "$AGENTS" ]; then
-    order_outcome_write
-    exit 0
+    finish 0
 fi
 
 # Step 2b: Parse identities of every session row that `gc session list --json`
@@ -285,10 +267,7 @@ LIVE_SESSION_IDS=$(jq -r -s '
       | .[]
       | select(. != null and . != "")
     ] | unique | .[]
-' "$SESSION_TMP" 2>/dev/null) || {
-    order_outcome_write
-    exit 0
-}
+' "$SESSION_TMP") || fail_read "session list JSON"
 
 agent_exists() {
     local candidate="$1"
@@ -308,10 +287,15 @@ first_bead_jq='if type == "array" then .[0] else . end'
 work_bead_still_resettable() {
     local bead_id="$1"
     local expected_assignee="$2"
+    local scope="${3:-}"
     local current_status
     local current_assignee
+    local -a scope_args=()
+    if [ -n "$scope" ]; then
+        scope_args=(--rig "$scope")
+    fi
 
-    CURRENT_BEAD_JSON=$(gc bd show "$bead_id" --json 2>/dev/null) || return 1
+    CURRENT_BEAD_JSON=$(gc bd show "$bead_id" --json ${scope_args[@]+"${scope_args[@]}"} 2>/dev/null) || return 1
     current_status=$(printf '%s\n' "$CURRENT_BEAD_JSON" | jq -r "$first_bead_jq | .status // empty" 2>/dev/null) || return 1
     current_assignee=$(printf '%s\n' "$CURRENT_BEAD_JSON" | jq -r "$first_bead_jq | .assignee // empty" 2>/dev/null) || return 1
 
@@ -329,6 +313,15 @@ session_bead_candidates() {
 
     if [[ "$assignee" == *-mc-* ]]; then
         printf 'mc-%s\n' "${assignee##*-mc-}"
+    fi
+
+    # Runtime names derived from a session bead id: a manual unaliased
+    # session "s-<beadID>" and a pool session "<agent>-<beadID>".
+    [[ "$assignee" == s-* ]] && printf '%s\n' "${assignee#s-}"
+    # The legacy mc-wisp id above is complete; its wisp-<token> suffix
+    # is not a second session candidate.
+    if [[ "$assignee" != *-mc-* && "$assignee" =~ -([a-z][a-z0-9]*-[a-z0-9]+([.][0-9]+)*)$ ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
     fi
 
     printf '%s\n' "$work_json" | jq -r "$first_bead_jq | [
@@ -393,6 +386,7 @@ session_probe_failure_is_unverifiable() {
 # otherwise. PROBED_SESSION_TERMINAL is 1 when the read returned the
 # candidate's own session bead in a terminal state.
 PROBED_SESSION_TERMINAL=0
+PROBED_SESSION_OWNED=0
 SESSION_PROBE_UNREADABLE=""
 probe_session_candidate() {
     local session_id="$1"
@@ -400,6 +394,7 @@ probe_session_candidate() {
     local session_json
     local verdict
     PROBED_SESSION_TERMINAL=0
+    PROBED_SESSION_OWNED=0
     if ! session_json=$(gc bd show "$session_id" --json 2>/dev/null); then
         if session_probe_failure_is_unverifiable "$session_id" "$assignee"; then
             note_unreadable_session_candidate "$session_id"
@@ -428,6 +423,15 @@ probe_session_candidate() {
                 or (\$assignee | contains(\$session_id))
             )
           then \"live\"
+          elif (\$open | not) and (
+                (.id // \"\") == \$assignee
+                or ((.id // \"\") as \$id | \$id != \"\" and ((\$assignee | endswith(\"-\" + \$id)) or \$assignee == (\"s-\" + \$id)))
+                or (.metadata.session_name // \"\") == \$assignee
+                or (.metadata.alias // \"\") == \$assignee
+                or (.metadata.agent_name // \"\") == \$assignee
+            ) then
+                if (.id // \"\") == \$session_id then \"terminal-owned-exact\"
+                else \"terminal-owned\" end
           elif (\$open | not) and (.id // \"\") == \$session_id then \"terminal\"
           else empty end
     " 2>/dev/null); then
@@ -436,14 +440,17 @@ probe_session_candidate() {
     fi
     case "$verdict" in
         live) return 0 ;;
+        terminal-owned-exact) PROBED_SESSION_TERMINAL=1; PROBED_SESSION_OWNED=1 ;;
+        terminal-owned) PROBED_SESSION_OWNED=1 ;;
         terminal) PROBED_SESSION_TERMINAL=1 ;;
     esac
     return 1
 }
 
 # session_bead_shows_live_assignment returns 0 when a session bead shows the
-# assignee live, 2 when a candidate could not be read, and 1 when every
-# candidate was read and none is live. On 2, SESSION_PROBE_UNREADABLE names the
+# assignee live, 2 when a candidate could not be read, 3 when no session backs
+# the assignee, and 1 when its owning session is terminal and none is live.
+# On 2, SESSION_PROBE_UNREADABLE names the
 # candidates that could not be read. It must be called directly, not in $(...),
 # so that survives.
 #
@@ -463,13 +470,24 @@ session_bead_shows_live_assignment() {
     local terminal_sessions=""
     local stamped_name=""
     local probe_failed=0
+    local gc_session=0
     SESSION_PROBE_UNREADABLE=""
 
     while IFS= read -r session_id; do
         [ -n "$session_id" ] || continue
+        # An exact terminal session row is authoritative. A suffix guessed
+        # from that row's id (gc-session-abc -> session-abc) is not another
+        # holder. Without that exact row, a failed derived-id read remains
+        # unverifiable: an I/O failure never proves the session absent.
+        if [ "$session_id" != "$assignee" ] \
+            && grep -Fxq -- "$assignee" <<<"$terminal_sessions" \
+            && [[ "$assignee" == *-"$session_id" ]]; then
+            continue
+        fi
         probed="${probed}${session_id}"$'\n'
         probe_rc=0
         probe_session_candidate "$session_id" "$assignee" || probe_rc=$?
+        [ "$PROBED_SESSION_OWNED" -eq 0 ] || gc_session=1
         case "$probe_rc" in
             0) return 0 ;;
             2) probe_failed=1 ;;
@@ -486,6 +504,7 @@ session_bead_shows_live_assignment() {
         && ! stamped_name_is_runtime_name_of "$stamped_name" "$terminal_sessions"; then
         probe_rc=0
         probe_session_candidate "$stamped_name" "$assignee" || probe_rc=$?
+        [ "$PROBED_SESSION_OWNED" -eq 0 ] || gc_session=1
         case "$probe_rc" in
             0) return 0 ;;
             2) probe_failed=1 ;;
@@ -493,6 +512,7 @@ session_bead_shows_live_assignment() {
     fi
 
     [ "$probe_failed" -eq 0 ] || return 2
+    [ "$gc_session" -eq 1 ] || return 3
     return 1
 }
 
@@ -563,6 +583,17 @@ is_known_agent() {
     # claim. Exact match only: agents that merely start with "human" still
     # resolve through the normal paths below.
     if [ "$name" = "human" ]; then return 0; fi
+    # Only an agent-shaped identity can name a dead agent. Agent and session
+    # names are built from [A-Za-z0-9_-] plus the "/" rig and "." pack
+    # qualifiers (validAgentName; session names add "--"/"__" encodings of the
+    # same characters). An assignee with any other character -- the operator's
+    # bd actor ("Marlon Costa"), "user@host", free text -- is a person's claim,
+    # never agent work, so it is never reset. Probing those cost two `gc bd show`
+    # calls per bead (361 operator claims pushed the sweep past its 600s
+    # timeout) and, had a run finished, would have wiped every operator claim.
+    case "$name" in
+        *[!A-Za-z0-9_./-]*) return 0 ;;
+    esac
     # Direct match against a configured agent template name.
     if agent_exists "$name"; then return 0; fi
     # Pool instance: strip trailing -<digits> and check template name.
@@ -793,7 +824,12 @@ CLAIM_ROWS=$(echo "$IN_PROGRESS" | jq -r '.[]
 UNRECOGNIZED_ROWS=""
 if [ -n "$CLAIM_ROWS" ]; then
     UNRECOGNIZED_ROWS=$(while IFS=$'\t' read -r _bead _scope _assignee; do
-        if [ "$_scope" = untrusted ] || ! is_known_agent "$_assignee"; then
+        if [ "$_scope" != untrusted ]; then
+            if [[ "$_assignee" == *[!A-Za-z0-9_./-]* ]]; then
+                _scope=operator
+            fi
+        fi
+        if [ "$_scope" = untrusted ] || [ "$_scope" = operator ] || ! is_known_agent "$_assignee"; then
             printf '%s\t%s\t%s\n' "$_bead" "$_scope" "$_assignee"
         fi
     done <<<"$CLAIM_ROWS")
@@ -807,7 +843,7 @@ if [ -n "$UNRECOGNIZED_ROWS" ]; then
     while IFS= read -r _identity; do
         [ -n "$_identity" ] && UNRECOGNIZED+=("$_identity")
     done < <(while IFS=$'\t' read -r _bead _scope _assignee; do
-        [ "$_scope" = untrusted ] && continue
+        [ "$_scope" = untrusted ] || [ "$_scope" = operator ] && continue
         printf '%s\n' "$_assignee"
     done <<<"$UNRECOGNIZED_ROWS" | jq -R -s -r 'split("\n") | map(select(length > 0)) | unique | .[]' 2>/dev/null)
 fi
@@ -826,6 +862,7 @@ done
 
 ORPHANED=0
 UNVERIFIABLE=0
+KEPT_FOREIGN=0
 # Count of undeliverable summaries. Load-bearing for the exit code below.
 FAILED=0
 # Process substitution (not a pipe) keeps the loop body in the parent
@@ -836,13 +873,18 @@ while IFS=$'\t' read -r bead_id scope_tok assignee; do
         record_protected_claim "$assignee" "$bead_id"
         continue
     fi
+    if [ "$scope_tok" = operator ]; then
+        gate_record_reason "$assignee" "operator-shaped assignee; never asked about or released"
+        record_protected_claim "$assignee" "$bead_id"
+        continue
+    fi
     scope=$(token_scope "$scope_tok")
     claim_gate_verdict "$assignee"
     if [ "$GATE_VERDICT" != "local" ]; then
         record_protected_claim "$assignee" "$bead_id"
         continue
     fi
-    if work_bead_still_resettable "$bead_id" "$assignee"; then
+    if work_bead_still_resettable "$bead_id" "$assignee" "$scope"; then
         :
     else
         recheck_status=$?
@@ -858,7 +900,14 @@ while IFS=$'\t' read -r bead_id scope_tok assignee; do
         session_status=$?
         if [ "$session_status" = "2" ]; then
             UNVERIFIABLE=$((UNVERIFIABLE + 1))
+            echo "orphan-sweep: unverifiable claim $bead_id (assignee $assignee): could not read its session bead (${SESSION_PROBE_UNREADABLE:-unknown candidate})" >&2
             order_outcome_scope_skipped "$bead_id" "kept: holder $assignee is not verifiably dead; could not read ${SESSION_PROBE_UNREADABLE:-a session candidate}"
+            continue
+        fi
+        if [ "$session_status" = "3" ]; then
+            KEPT_FOREIGN=$((KEPT_FOREIGN + 1))
+            echo "orphan-sweep: kept claim $bead_id (assignee $assignee): no gc session bead backs it" >&2
+            order_outcome_scope_skipped "$bead_id" "kept: no gc session bead backs assignee $assignee"
             continue
         fi
     fi
@@ -959,3 +1008,9 @@ if [ "$FAILED" -gt 0 ]; then
     echo "orphan-sweep: $FAILED escalation summary(ies) could not be delivered to '$ESCALATION_TARGET' (see above)" >&2
     exit 1
 fi
+
+[ "$KEPT_FOREIGN" -eq 0 ] || echo "orphan-sweep: kept $KEPT_FOREIGN claim(s) no gc session backs"
+[ "$UNVERIFIABLE" -eq 0 ] || finish 1
+[ -z "$GATE_UNKNOWN" ] || finish 1
+[ -z "$FEDERATED_READ_ERROR" ] || finish 1
+finish 0

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/gastownhall/gascity/internal/citylayout"
 )
@@ -46,14 +47,24 @@ func WithLiveSessionNames(fn LiveSessionNamesFunc) NudgeUnconfirmedOption {
 // writes a diagnostic file. This check is the reconciliation that reads that
 // file back so the unconfirmed outcome reaches an operator instead of being
 // silently dropped.
+//
+// The writer overwrites the file on every unconfirmed submit, so its mtime is
+// the newest unconfirmed delivery. One older than nudgeUnconfirmedMaxAge no
+// longer describes a nudge an operator can still act on; it is counted in the
+// verdict instead of warned on.
 type NudgeUnconfirmedCheck struct {
 	liveSessions LiveSessionNamesFunc
+	now          func() time.Time
 }
+
+// nudgeUnconfirmedMaxAge bounds how old an unconfirmed-nudge diagnostic may be
+// and still warn: past a day the nudge's moment is gone.
+const nudgeUnconfirmedMaxAge = 24 * time.Hour
 
 // NewNudgeUnconfirmedCheck creates a check for unconfirmed nudge deliveries.
 // Without WithLiveSessionNames every session directory is counted.
 func NewNudgeUnconfirmedCheck(opts ...NudgeUnconfirmedOption) *NudgeUnconfirmedCheck {
-	c := &NudgeUnconfirmedCheck{}
+	c := &NudgeUnconfirmedCheck{now: time.Now}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -91,6 +102,12 @@ func (c *NudgeUnconfirmedCheck) Run(ctx *CheckContext) *CheckResult {
 		return r
 	}
 
+	now := c.now
+	if now == nil {
+		now = time.Now
+	}
+	cutoff := now().Add(-nudgeUnconfirmedMaxAge)
+	var stale []string
 	var found []nudgeDiagnostic
 	var malformed []string
 	for _, entry := range entries {
@@ -105,7 +122,11 @@ func (c *NudgeUnconfirmedCheck) Run(ctx *CheckContext) *CheckResult {
 		}
 		for _, filename := range nudgeUnconfirmedDiagnosticFiles {
 			path := filepath.Join(sessionsDir, name, filename)
-			if _, statErr := os.Stat(path); statErr == nil {
+			if st, statErr := os.Stat(path); statErr == nil {
+				if st.ModTime().Before(cutoff) {
+					stale = append(stale, fmt.Sprintf("session %q: %s (last written %s)", name, filename, st.ModTime().UTC().Format(time.RFC3339)))
+					continue
+				}
 				found = append(found, nudgeDiagnostic{session: name, filename: filename})
 			} else if !os.IsNotExist(statErr) {
 				r.Status = StatusError
@@ -138,8 +159,13 @@ func (c *NudgeUnconfirmedCheck) Run(ctx *CheckContext) *CheckResult {
 	if len(details) == 0 && len(malformed) == 0 {
 		r.Status = StatusOK
 		r.Message = "no unconfirmed nudge deliveries"
+		if len(stale) > 0 {
+			sort.Strings(stale)
+			r.Message = fmt.Sprintf("no unconfirmed nudge deliveries in the last %s (%d older diagnostic(s) not reported)", nudgeUnconfirmedMaxAge, len(stale))
+			r.Details = stale
+		}
 		if len(closed) > 0 {
-			r.Message = fmt.Sprintf("no unconfirmed nudge deliveries for live sessions (%d closed session(s) skipped)", len(closed))
+			r.Message += fmt.Sprintf("; %d closed session(s) skipped", len(closed))
 		}
 		return r
 	}
@@ -164,6 +190,9 @@ func (c *NudgeUnconfirmedCheck) Run(ctx *CheckContext) *CheckResult {
 		} else {
 			r.Message += fmt.Sprintf("; %d unexpected non-directory entry(ies) under %s", len(malformed), sessionsDir)
 		}
+	}
+	if len(stale) > 0 {
+		r.Message += fmt.Sprintf("; %d diagnostic(s) older than %s not reported", len(stale), nudgeUnconfirmedMaxAge)
 	}
 	if len(closed) > 0 {
 		r.Message += fmt.Sprintf("; %d closed session(s) skipped", len(closed))

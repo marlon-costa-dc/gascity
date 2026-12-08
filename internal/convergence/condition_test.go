@@ -2,6 +2,7 @@ package convergence
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -111,7 +112,7 @@ func TestConditionEnvEnvironAbsolutizesRelativeGCHome(t *testing.T) {
 	testutil.AssertSamePath(t, lookup["GC_HOME"], want)
 }
 
-func TestConditionEnvEnvironReportsRelativeGCHomeResolutionError(t *testing.T) {
+func TestConditionEnvEnvironFromRemovedCWD(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("cannot remove the process working directory on Windows")
 	}
@@ -119,6 +120,12 @@ func TestConditionEnvEnvironReportsRelativeGCHomeResolutionError(t *testing.T) {
 	t.Chdir(controllerDir)
 	gcHome := filepath.Join("relative", "gc-home")
 	t.Setenv("GC_HOME", gcHome)
+	cityDir := t.TempDir()
+	marker := filepath.Join(cityDir, "script-ran")
+	script := filepath.Join(cityDir, "print-home.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf ran > script-ran\nprintf '%s\\n' \"$GC_HOME\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(controllerDir); err != nil {
 		t.Fatalf("remove controller directory: %v", err)
 	}
@@ -129,12 +136,35 @@ func TestConditionEnvEnvironReportsRelativeGCHomeResolutionError(t *testing.T) {
 		t.Skipf("%s still resolves relative paths after the working directory is removed (GC_HOME %q resolved to %q), so GC_HOME resolution cannot fail here", runtime.GOOS, gcHome, resolved)
 	}
 
-	result := RunCondition(context.Background(), "/script-must-not-run", ConditionEnv{}, time.Second, 0)
-	if result.Outcome != GateError {
-		t.Fatalf("RunCondition() outcome = %q, want %q", result.Outcome, GateError)
+	cwd, cwdErr := os.Getwd()
+	result := RunCondition(context.Background(), script, ConditionEnv{CityPath: cityDir, WorkDir: cityDir}, time.Second, 0)
+	if cwdErr != nil {
+		if !errors.Is(cwdErr, os.ErrNotExist) {
+			t.Fatalf("Getwd(): %v, want a removed working directory", cwdErr)
+		}
+		if result.Outcome != GateError {
+			t.Fatalf("RunCondition() outcome = %q, want %q", result.Outcome, GateError)
+		}
+		if !strings.Contains(result.Stderr, "resolve GC_HOME") {
+			t.Fatalf("RunCondition() stderr = %q, want GC_HOME resolution context", result.Stderr)
+		}
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("gate script ran before GC_HOME resolution failed: stat marker: %v", err)
+		}
+		return
 	}
-	if !strings.Contains(result.Stderr, "resolve GC_HOME") {
-		t.Fatalf("RunCondition() stderr = %q, want GC_HOME resolution context", result.Stderr)
+	if !filepath.IsAbs(cwd) {
+		t.Fatalf("Getwd() = %q, want an absolute path", cwd)
+	}
+	if result.Outcome != GatePass {
+		t.Fatalf("RunCondition() outcome = %q, want %q (stderr %q)", result.Outcome, GatePass, result.Stderr)
+	}
+	want := filepath.Join(cwd, "relative", "gc-home")
+	if got := strings.TrimSuffix(result.Stdout, "\n"); got != want {
+		t.Fatalf("gate GC_HOME = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("gate script did not run with a resolved GC_HOME: %v", err)
 	}
 }
 
@@ -1083,6 +1113,35 @@ func TestRunConditionEnvVarsAvailable(t *testing.T) {
 	}
 	if !strings.Contains(result.Stdout, "PATH="+conditionPATH()) {
 		t.Errorf("expected resolved PATH in output, got: %s", result.Stdout)
+	}
+}
+
+// The gate PATH is built from the given search PATH, not the caller's own: a
+// diagnostic reproducing the controller's gates passes the controller's PATH.
+func TestConditionPATHForResolvesToolsAgainstTheGivenPATH(t *testing.T) {
+	t.Setenv("GC_HOME", t.TempDir())
+	dir := t.TempDir()
+	bd := filepath.Join(dir, "bd")
+	if err := os.WriteFile(bd, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := ConditionPATHFor("relative/dir:" + dir)
+	found, ok := firstExecutableOnPATH(got, "bd")
+	if !ok {
+		t.Fatalf("gate `bd` with PATH=%s: not found", got)
+	}
+	want, err := filepath.EvalSymlinks(bd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err := filepath.EvalSymlinks(found); err != nil || resolved != want {
+		t.Fatalf("gate `bd` resolves to %q (%v), want the given PATH's bd %q; PATH=%s", resolved, err, want, got)
+	}
+	if path, ok := LookPathIn("relative/dir:"+dir, "bd"); !ok || path != bd {
+		t.Fatalf("LookPathIn = %q, %v; want %q (relative entries skipped)", path, ok, bd)
+	}
+	if _, ok := LookPathIn(dir, "missing"); ok {
+		t.Fatal("LookPathIn found a tool that is not on the PATH")
 	}
 }
 

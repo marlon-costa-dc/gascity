@@ -30,4 +30,4 @@ jobs:
       - name: Run baseline-aware broken-link check
         env:
           BASE_REF: origin/${{ github.base_ref }}
-        run: .github/scripts/docs-render-check.sh "$BASE_REF"
+        run: make check-docs-render

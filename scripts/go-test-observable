@@ -174,7 +174,7 @@ print_failure_details() {
 
   failure_lines="${OBSERVABLE_FAILURE_LINES:-240}"
   echo "observable go test: last ${failure_lines} output lines" >&2
-  jq -r 'select(.Action == "output" and .Output != null) | .Output' "$log" | tail -n "$failure_lines" >&2
+  jq -r 'select((.Action == "output" or .Action == "build-output") and .Output != null) | .Output' "$log" | tail -n "$failure_lines" >&2
 }
 
 write_timing_artifact() {

@@ -7,13 +7,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gastownhall/gascity/internal/beadmeta"
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/config"
 	"github.com/gastownhall/gascity/internal/doctor"
-	"github.com/gastownhall/gascity/internal/fsys"
-	"github.com/gastownhall/gascity/internal/suspensionstate"
 )
 
 // poolIdleRoutedWorkCheck detects a pool template that has gc.routed_to work
@@ -28,13 +27,37 @@ type poolIdleRoutedWorkCheck struct {
 	cfg      *config.City
 	cityPath string
 	newStore func(string) (beads.Store, error)
+	// budget bounds the collect scan. The store List path full-primes the
+	// ledger on first touch (thousands of beads over the multi-store data
+	// plane), so a scan across every rig scope can outrun the doctor's
+	// per-check timeout and be abandoned with an unknown outcome. A budget
+	// UNDER that timeout turns the overrun into a deterministic partial
+	// result: findings so far plus explicit skipped-scope notes. Zero means
+	// the default.
+	budget time.Duration
+	// now is overridable in tests to force the budget-expired path.
+	now func() time.Time
 }
 
+// poolIdleCheckDefaultBudget stays clear of the doctor's 60s per-check
+// timeout so the check always settles its own outcome first.
+const poolIdleCheckDefaultBudget = 45 * time.Second
+
 func newPoolIdleRoutedWorkCheck(cfg *config.City, cityPath string, newStore func(string) (beads.Store, error)) *poolIdleRoutedWorkCheck {
-	return &poolIdleRoutedWorkCheck{cfg: cfg, cityPath: cityPath, newStore: newStore}
+	return &poolIdleRoutedWorkCheck{cfg: cfg, cityPath: cityPath, newStore: newStore, budget: poolIdleCheckDefaultBudget}
 }
 
 func (c *poolIdleRoutedWorkCheck) Name() string { return "pool-idle-routed-work" }
+
+// nowIsBefore reports whether the current (injectable) clock is still inside
+// the scan budget.
+func (c *poolIdleRoutedWorkCheck) nowIsBefore(deadline time.Time) bool {
+	now := c.now
+	if now == nil {
+		now = time.Now
+	}
+	return now().Before(deadline)
+}
 
 // CanFix returns false: deciding whether to nudge, investigate, or leave an
 // idle instance alone belongs to a human or an order, not this check.
@@ -62,7 +85,15 @@ func (c *poolIdleRoutedWorkCheck) Run(ctx *doctor.CheckContext) *doctor.CheckRes
 	if c.cfg == nil {
 		return okCheck(c.Name(), "no config available")
 	}
-	findings, skipped := c.collect(ctx)
+	now := c.now
+	if now == nil {
+		now = time.Now
+	}
+	budget := c.budget
+	if budget <= 0 {
+		budget = poolIdleCheckDefaultBudget
+	}
+	findings, skipped := c.collect(ctx, now().Add(budget))
 	if len(findings) == 0 && len(skipped) == 0 {
 		return okCheck(c.Name(), "no pool has unclaimed routed work sitting beside an idle instance")
 	}
@@ -107,19 +138,25 @@ type poolIdleRoutedWorkScope struct {
 // can hold work routed to it — the city store (HQ beads may be routed to any
 // pool), the template's own rig store, and, for a city-scoped template, every
 // rig store. It stops issuing store calls once
-// the doctor runner abandons the check.
-func (c *poolIdleRoutedWorkCheck) collect(ctx *doctor.CheckContext) (findings []poolIdleRoutedWorkFinding, skipped []string) {
+// the scan budget expires or the doctor runner abandons the check.
+func (c *poolIdleRoutedWorkCheck) collect(ctx *doctor.CheckContext, deadline time.Time) (findings []poolIdleRoutedWorkFinding, skipped []string) {
 	if c.newStore == nil {
 		return nil, nil
 	}
-	scopes, skipped := c.openScopes(ctx)
-
 	pools := c.poolTemplateRigs()
+	if len(pools) == 0 {
+		return nil, nil
+	}
+	scopes, skipped := c.openScopes(ctx, deadline)
+	scanned := 0
 	idle := map[string]map[string]bool{}
 	readable := scopes[:0]
 	for _, sc := range scopes {
 		if ctx.Canceled() {
 			return findings, append(skipped, sc.label+" skipped: check abandoned at its timeout")
+		}
+		if !c.nowIsBefore(deadline) {
+			return findings, append(skipped, sc.label+" skipped: check budget exhausted before session enumeration")
 		}
 		if err := c.collectIdleInstances(sc.store, pools, idle); err != nil {
 			skipped = append(skipped, fmt.Sprintf("%s skipped: %v", sc.label, err))
@@ -143,6 +180,10 @@ func (c *poolIdleRoutedWorkCheck) collect(ctx *doctor.CheckContext) (findings []
 			if ctx.Canceled() {
 				return findings, append(skipped, sc.label+" skipped: check abandoned at its timeout")
 			}
+			if !c.nowIsBefore(deadline) {
+				return findings, append(skipped, fmt.Sprintf("%s skipped: check budget exhausted after %d template(s) scanned; re-run alone or raise --check-timeout", sc.label, scanned))
+			}
+			scanned++
 			beadIDs, err := unclaimedRoutedWork(sc.store, template, ctx.Canceled)
 			if err != nil {
 				skipped = append(skipped, fmt.Sprintf("%s skipped: listing routed work for %s: %v", sc.label, template, err))
@@ -164,22 +205,18 @@ func (c *poolIdleRoutedWorkCheck) collect(ctx *doctor.CheckContext) (findings []
 
 // openScopes opens the city store and every non-suspended, path-bearing rig
 // store, reporting a store that fails to open as a skipped scope.
-func (c *poolIdleRoutedWorkCheck) openScopes(ctx *doctor.CheckContext) (scopes []poolIdleRoutedWorkScope, skipped []string) {
-	type scopePath struct{ label, rig, path string }
-	paths := []scopePath{{label: "city", path: c.cityPath}}
-	suspState, _ := loadSuspensionState(fsys.OSFS{}, c.cityPath)
-	for _, rig := range c.cfg.Rigs {
-		if suspensionstate.EffectiveRigSuspended(suspState, rig.Name, rig.EffectiveSuspendedOnStart()) || strings.TrimSpace(rig.Path) == "" {
-			continue
-		}
-		paths = append(paths, scopePath{label: "rig " + rig.Name, rig: rig.Name, path: rig.Path})
-	}
+func (c *poolIdleRoutedWorkCheck) openScopes(ctx *doctor.CheckContext, deadline time.Time) (scopes []poolIdleRoutedWorkScope, skipped []string) {
+	paths := doctorStoreScopes(c.cfg, c.cityPath, true)
 	for _, sp := range paths {
 		if strings.TrimSpace(sp.path) == "" {
 			continue
 		}
 		if ctx.Canceled() {
 			skipped = append(skipped, sp.label+" skipped: check abandoned at its timeout")
+			continue
+		}
+		if !c.nowIsBefore(deadline) {
+			skipped = append(skipped, sp.label+" skipped: check budget exhausted before opening bead store")
 			continue
 		}
 		store, err := c.newStore(sp.path)

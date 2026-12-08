@@ -673,7 +673,7 @@ func namedSessionPostKillTraceConfig() *config.City {
 	return &config.City{
 		Workspace: config.Workspace{Name: "trace-town"},
 		Session:   config.SessionConfig{Provider: "fake"},
-		Daemon:    config.DaemonConfig{ShutdownTimeout: "30s"},
+		Daemon:    config.DaemonConfig{ShutdownTimeout: "2m"},
 		Agents: []config.Agent{{
 			Name:              "dispatcher",
 			StartCommand:      "true",
@@ -699,7 +699,9 @@ func namedSessionPostKillTraceConfig() *config.City {
 // Daemon.ShutdownTimeout instead of inheriting the production default.
 func TestNamedSessionPostKillTraceConfigToleratesShardParallelLoad(t *testing.T) {
 	cfg := namedSessionPostKillTraceConfig()
-	const floor = 30 * time.Second
+	// The harness runs several shard jobs in parallel; 30s was measured to be
+	// too tight under that load (a 30.08s wait with async starts still running).
+	const floor = 2 * time.Minute
 	if got := cfg.Daemon.ShutdownTimeoutDuration(); got < floor {
 		t.Fatalf("namedSessionPostKillTraceConfig().Daemon.ShutdownTimeoutDuration() = %v, want >= %v "+
 			"(see ga-hgjlhi: the fixture must set an explicit, generous Daemon.ShutdownTimeout so "+

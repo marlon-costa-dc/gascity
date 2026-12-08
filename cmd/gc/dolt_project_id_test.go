@@ -140,6 +140,51 @@ func TestResolveProviderOwnedProjectIdentityTarget(t *testing.T) {
 			t.Fatalf("write proxy endpoint record: %v", err)
 		}
 	}
+	makeChildRecord := func(t *testing.T, root string, pid, port int, birth string) proxyendpoint.Record {
+		t.Helper()
+		rootID, err := proxyendpoint.RootID(root)
+		if err != nil {
+			t.Fatalf("identify proxy root: %v", err)
+		}
+		return proxyendpoint.Record{
+			PID:    pid,
+			Port:   port,
+			Schema: proxyendpoint.SchemaV2,
+			Kind:   proxyendpoint.ChildRecordKind,
+			Birth:  birth,
+			RootID: rootID,
+		}
+	}
+	writeChildRecord := func(t *testing.T, root string, record proxyendpoint.Record) {
+		t.Helper()
+		data, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(proxyendpoint.ChildPIDPath(root), data, 0o600); err != nil {
+			t.Fatalf("write dolt child record: %v", err)
+		}
+	}
+	childDoltArgv := func(root string) []string {
+		return []string{"/opt/dolt/bin/dolt", "sql-server", "--config", filepath.Join(root, "proxy-child.launch-config.yaml")}
+	}
+	proxyAndChildTable := func(root string, proxy, child proxyendpoint.Record, childSeed string) proxyendpoint.ProcessTable {
+		return proxyendpoint.ProcessTable{
+			Alive: func(pid int) bool { return pid == proxy.PID || pid == child.PID },
+			Argv: func(pid int) ([]string, error) {
+				if pid == child.PID {
+					return childDoltArgv(root), nil
+				}
+				return []string{"bd", proxyendpoint.ChildVerb, proxyendpoint.RootFlag, root, proxyendpoint.IdleTimeoutFlag, "0"}, nil
+			},
+			Birth: func(pid int) (string, error) {
+				if pid == child.PID {
+					return childSeed, nil
+				}
+				return proxy.Birth, nil
+			},
+		}
+	}
 	processTable := func(record proxyendpoint.Record, alive bool, argv []string, birth string) proxyendpoint.ProcessTable {
 		return proxyendpoint.ProcessTable{
 			Alive: func(pid int) bool { return alive && pid == record.PID },
@@ -213,14 +258,32 @@ func TestResolveProviderOwnedProjectIdentityTarget(t *testing.T) {
 		}
 		record := makeProxyRecord(t, root, 4242, 45123)
 		writeProxyRecord(t, root, record)
+		child := makeChildRecord(t, root, 4342, 46001, proxyendpoint.BirthToken("test-boot", "4342"))
+		writeChildRecord(t, root, child)
 		target, err := resolveProviderOwnedProjectIdentityTargetWithProcessTable(
-			metadataPath, scope, "hq", "", processTable(record, true, proxyArgv(root), record.Birth),
+			metadataPath, scope, "hq", "", proxyAndChildTable(root, record, child, child.Birth),
 		)
 		if err != nil {
 			t.Fatalf("resolve provider-owned target: %v", err)
 		}
-		if target.Host != proxyendpoint.Host || target.Port != "45123" || target.Database != "hq" {
-			t.Fatalf("target = %+v, want canonical endpoint %s:45123/hq", target, proxyendpoint.Host)
+		if target.Host != proxyendpoint.Host || target.Port != "46001" || target.Database != "hq" {
+			t.Fatalf("target = %+v, want the Dolt child endpoint %s:46001/hq", target, proxyendpoint.Host)
+		}
+	})
+
+	t.Run("proxied local refuses a missing Dolt child record", func(t *testing.T) {
+		clearProxyEnvironment(t)
+		scope, metadataPath := proxiedScope(t, "proxy-root")
+		root := filepath.Join(scope, ".beads", "proxy-root")
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		record := makeProxyRecord(t, root, 4247, 45128)
+		writeProxyRecord(t, root, record)
+		if _, err := resolveProviderOwnedProjectIdentityTargetWithProcessTable(
+			metadataPath, scope, "hq", "", processTable(record, true, proxyArgv(root), record.Birth),
+		); err == nil || !strings.Contains(err.Error(), "Dolt child") {
+			t.Fatalf("resolve without a child record error = %v, want a Dolt child refusal", err)
 		}
 	})
 
@@ -237,17 +300,21 @@ func TestResolveProviderOwnedProjectIdentityTarget(t *testing.T) {
 		}
 		persistedRecord := makeProxyRecord(t, persistedRoot, 4243, 45124)
 		writeProxyRecord(t, persistedRoot, persistedRecord)
+		persistedChild := makeChildRecord(t, persistedRoot, 4343, 46002, proxyendpoint.BirthToken("test-boot", "4343"))
+		writeChildRecord(t, persistedRoot, persistedChild)
 		envRecord := makeProxyRecord(t, envRoot, 4244, 45125)
 		writeProxyRecord(t, envRoot, envRecord)
+		envChild := makeChildRecord(t, envRoot, 4344, 46003, proxyendpoint.BirthToken("test-boot", "4344"))
+		writeChildRecord(t, envRoot, envChild)
 		t.Setenv(proxyendpoint.RootPathEnv, envRoot)
 		target, err := resolveProviderOwnedProjectIdentityTargetWithProcessTable(
-			metadataPath, scope, "hq", "", processTable(envRecord, true, proxyArgv(envRoot), envRecord.Birth),
+			metadataPath, scope, "hq", "", proxyAndChildTable(envRoot, envRecord, envChild, envChild.Birth),
 		)
 		if err != nil {
 			t.Fatalf("resolve provider-owned target: %v", err)
 		}
-		if target.Host != proxyendpoint.Host || target.Port != "45125" {
-			t.Fatalf("target = %+v, want environment-selected endpoint %s:45125", target, proxyendpoint.Host)
+		if target.Host != proxyendpoint.Host || target.Port != "46003" {
+			t.Fatalf("target = %+v, want environment-selected child endpoint %s:46003", target, proxyendpoint.Host)
 		}
 	})
 

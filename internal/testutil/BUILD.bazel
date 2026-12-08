@@ -10,6 +10,7 @@ go_library(
         "loopback_port.go",
         "loopback_probe.go",
         "path.go",
+        "python.go",
         "timeout.go",
     ],
     importpath = "github.com/gastownhall/gascity/internal/testutil",

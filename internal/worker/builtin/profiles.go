@@ -1035,6 +1035,15 @@ func BuiltinProviders() map[string]BuiltinProviderSpec {
 	return out
 }
 
+// Lookup returns an independent copy of one canonical builtin provider.
+func Lookup(name string) (BuiltinProviderSpec, bool) {
+	spec, ok := builtinProviderSpecs[name]
+	if !ok {
+		return BuiltinProviderSpec{}, false
+	}
+	return cloneBuiltinProviderSpec(spec), true
+}
+
 // CanonicalProfileIdentity returns the explicit compatibility identity for one
 // of the canonical worker profiles.
 func CanonicalProfileIdentity(profile string) (ProfileIdentity, bool) {
@@ -1082,6 +1091,9 @@ func cloneBuiltinProviderSpec(spec BuiltinProviderSpec) BuiltinProviderSpec {
 	spec.Args = cloneStrings(spec.Args)
 	spec.ProcessNames = cloneStrings(spec.ProcessNames)
 	spec.NotReadyMarkers = cloneStrings(spec.NotReadyMarkers)
+	if spec.AcceptStartupDialogs != nil {
+		spec.AcceptStartupDialogs = boolPtr(*spec.AcceptStartupDialogs)
+	}
 	spec.Env = cloneStringMap(spec.Env)
 	spec.PermissionModes = cloneStringMap(spec.PermissionModes)
 	spec.OptionDefaults = cloneStringMap(spec.OptionDefaults)

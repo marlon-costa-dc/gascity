@@ -225,6 +225,7 @@ type prStaticScopeFixture struct {
 	lintLog            string
 	bazelLog           string
 	homeDir            string
+	goModCache         string
 }
 
 func newPRStaticScopeFixture(t *testing.T, files map[string]string) prStaticScopeFixture {
@@ -255,6 +256,7 @@ func newPRStaticScopeFixture(t *testing.T, files map[string]string) prStaticScop
 		lintLog:            lintLog,
 		bazelLog:           bazelLog,
 		homeDir:            t.TempDir(),
+		goModCache:         goEnvValue(t, "GOMODCACHE"),
 	}
 	setupMakefile := filepath.Join(t.TempDir(), "git-init.mk")
 	writeTestFile(t, setupMakefile, `.PHONY: init
@@ -313,7 +315,7 @@ func (f prStaticScopeFixture) commandEnv() []string {
 	env := make([]string, 0, len(os.Environ())+7)
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
-		if name == "HOME" ||
+		if name == "HOME" || name == "GOMODCACHE" ||
 			// A forwarded GOROOT can pair a 1.2x driver with a different
 			// toolchain's compile binaries (bazel forwards GOROOT for its own
 			// type-checking tests); the real go must resolve its own.
@@ -333,6 +335,9 @@ func (f prStaticScopeFixture) commandEnv() []string {
 	}
 	return append(env,
 		"HOME="+f.homeDir,
+		// The pinned compiler may be downloaded as a module. Keep its
+		// read-only cache outside the disposable Git/config home.
+		"GOMODCACHE="+f.goModCache,
 		"STATIC_SCOPE_LINT_LOG="+f.lintLog,
 		"STATIC_SCOPE_BAZEL_LOG="+f.bazelLog,
 		"SYS_USR_CGO_FALLBACK=0",
