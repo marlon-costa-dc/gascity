@@ -51,6 +51,8 @@ const (
 	// ConfigFileName with only listener.port changed, in the same proxy root,
 	// removed when the server stops. config.yaml itself is never rewritten.
 	RuntimeConfigFileName = "proxy-child.runtime-config.yaml"
+	// LaunchConfigFileName is the config snapshot bd 1.4+ launches Dolt from.
+	LaunchConfigFileName = "proxy-child.launch-config.yaml"
 	// SidecarFileName is the per-scope client info bd writes under .beads/ when
 	// it initializes a proxied workspace.
 	SidecarFileName = "proxied_server_client_info.json"

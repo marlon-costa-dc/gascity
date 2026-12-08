@@ -15,6 +15,14 @@ import (
 	mysql "github.com/go-sql-driver/mysql"
 )
 
+func TestProbeEndpointRefusesDataAuthBeforeDial(t *testing.T) {
+	ep := Endpoint{Record: Record{ControlProto: 1}}
+	got := ProbeEndpoint(context.Background(), ep, "beads")
+	if got.Outcome != ProbeUnknown || !errors.Is(got.Err, ErrDataAuthRequired) {
+		t.Fatalf("ProbeEndpoint = %v, want unknown with ErrDataAuthRequired", got)
+	}
+}
+
 // TestClassifyProbeOutcomeTable pins the three-way split the whole error
 // classification in the later slices hangs off.
 //

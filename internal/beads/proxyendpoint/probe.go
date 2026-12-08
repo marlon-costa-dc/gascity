@@ -188,6 +188,9 @@ const (
 // ProbeUnknown: it says something about the caller, not about the proxy.
 var ErrNoDatabase = errors.New("proxyendpoint: probe requires a database name")
 
+// ErrDataAuthRequired reports a port that accepts only bd's BDPROXY1 handshake.
+var ErrDataAuthRequired = errors.New("proxyendpoint: proxy data port requires bd's BDPROXY1 handshake")
+
 // ProbeOutcome is what one probe of a proxy's data port concluded. The three
 // real outcomes are the three observable states of bd's byte-pump proxy, and
 // they are not orderable: `refused` on a live record is a proxy draining its
@@ -650,6 +653,9 @@ func probeIOWithDriverTimeout(port int, database string, driverTimeout time.Dura
 // connection target defaults the name to "beads" — which is precisely why the
 // refusal lives here rather than in a comment.
 func ProbeEndpoint(ctx context.Context, ep Endpoint, database string) ProbeResult {
+	if ep.Record.RequiresDataAuth() {
+		return ProbeResult{Outcome: ProbeUnknown, Err: ErrDataAuthRequired}
+	}
 	return Probe(ctx, DefaultProbeIO(ep.Record.Port, database))
 }
 

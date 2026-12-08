@@ -105,7 +105,9 @@ func bdOwnedProxyDoltConfig(configPath string) (int, bool) {
 	if configPath == "" {
 		return 0, false
 	}
-	if base := filepath.Base(configPath); base != bdProxyConfigFileName && base != bdProxyRuntimeConfigFileName {
+	switch filepath.Base(configPath) {
+	case bdProxyConfigFileName, bdProxyRuntimeConfigFileName, proxyendpoint.LaunchConfigFileName:
+	default:
 		return 0, false
 	}
 	root := filepath.Dir(filepath.Clean(configPath))

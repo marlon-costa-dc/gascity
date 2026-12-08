@@ -477,4 +477,8 @@ func TestBdOwnedProxyDoltConfigRuntimeConfigNeedsTheSameProof(t *testing.T) {
 	if _, ok := bdOwnedProxyDoltConfig(runtimePath); !ok {
 		t.Fatal("bdOwnedProxyDoltConfig rejected bd's runtime config beside a live proxy")
 	}
+	launchPath := filepath.Join(filepath.Dir(configPath), "proxy-child.launch-config.yaml")
+	if pid, ok := bdOwnedProxyDoltConfig(launchPath); !ok || pid != 4252 {
+		t.Fatalf("bdOwnedProxyDoltConfig(launch config) = %d, %v; want 4252, true", pid, ok)
+	}
 }
