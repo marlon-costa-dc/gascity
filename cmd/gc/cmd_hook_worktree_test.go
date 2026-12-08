@@ -45,7 +45,9 @@ func addTrackedInstructions(t *testing.T, repo string) {
 	if err := os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("*.bin filter=lfs diff=lfs merge=lfs -text\n"), 0o644); err != nil {
 		t.Fatalf("WriteFile gitattributes: %v", err)
 	}
-	testutil.RunGit(t, repo, "add", ".github/copilot-instructions.md", ".gitattributes")
+	// This fixture requires the overlay to be tracked even if the host ignores it.
+	testutil.RunGit(t, repo, "add", "-f", ".github/copilot-instructions.md")
+	testutil.RunGit(t, repo, "add", ".gitattributes")
 	testutil.RunGit(t, repo, "commit", "-m", "track instructions")
 }
 

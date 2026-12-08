@@ -27,6 +27,25 @@ replay_refs() {
   return 0
 }
 
+# Preservation pushes carry no reviewable change: they publish a snapshot of
+# work that already exists on this machine so it survives a worktree sweep.
+# Every such ref is new on the remote, and a new remote ref has no cheap base
+# to diff against, so the scan below would call the whole Go suite for each
+# one — `ai-hub wip sweep` pushes a checkpoint per repository and never
+# finished against this repository because of it. A push whose every remote
+# ref lives in a preservation namespace skips only the Go change scan and suite.
+preservation_only=1
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  [ -n "$remote_ref" ] || continue
+  case "$remote_ref" in
+    refs/wip/checkpoint/* | refs/heads/preserve/* | refs/heads/wip/sweep-preserve/*) ;;
+    *)
+      preservation_only=0
+      break
+      ;;
+  esac
+done < <(replay_refs)
+
 # .githooks owns core.hooksPath, so this call is the only thing keeping beads'
 # own pre-push hook alive.
 "$repo_root/.githooks/lib/beads-chain.sh" pre-push "$@" < <(replay_refs)
@@ -45,6 +64,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   case "$local_ref" in
     refs/heads/*) pushed_branches+=("${local_ref#refs/heads/}") ;;
   esac
+  if [ "$preservation_only" -eq 1 ]; then
+    continue
+  fi
   # New remote branch: no cheap base to diff against — run the suite.
   if [ "$remote_sha" = "$zero" ]; then
     go_changed=1
