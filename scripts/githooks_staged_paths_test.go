@@ -45,7 +45,7 @@ func (r stagedPathsRepo) stagedPaths(t *testing.T) []string {
 	if err != nil {
 		t.Fatalf("staged_paths: %v", err)
 	}
-	return strings.Fields(string(out))
+	return strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 }
 
 func newStagedPathsRepo(t *testing.T) stagedPathsRepo {
@@ -54,6 +54,8 @@ func newStagedPathsRepo(t *testing.T) stagedPathsRepo {
 	r.git(t, false, "init", "-q", "-b", "main")
 	r.write(t, "shared.go", "package p\n// base\n")
 	r.write(t, "mine.go", "package p\n")
+	r.write(t, "gone.go", "package p\n// gone\n")
+	r.write(t, "old name.go", "package p\n"+strings.Repeat("// renamed body\n", 20))
 	r.write(t, "auto.go", "package p\n// top\n"+strings.Repeat("// pad\n", 10)+"// bottom\n")
 	r.git(t, false, "add", "-A")
 	r.git(t, false, "commit", "-q", "-m", "base")
@@ -80,6 +82,8 @@ func TestStagedPathsMergeListsOnlyPathsDifferingFromBothParents(t *testing.T) {
 		r.write(t, fmt.Sprintf("incoming%d.go", i), "package p\n")
 	}
 	r.write(t, "shared.go", "package p\n// theirs\n")
+	r.git(t, false, "rm", "-q", "gone.go")
+	r.git(t, false, "mv", "old name.go", "new name.go")
 	r.write(t, "auto.go", "package p\n// top theirs\n"+strings.Repeat("// pad\n", 10)+"// bottom\n")
 	r.git(t, false, "add", "-A")
 	r.git(t, false, "commit", "-q", "-m", "theirs")
@@ -93,9 +97,13 @@ func TestStagedPathsMergeListsOnlyPathsDifferingFromBothParents(t *testing.T) {
 	// shared.go conflicts and is hand-resolved to content matching neither
 	// parent; auto.go merges cleanly from both sides, so it also differs from
 	// both parents and is listed. Everything else came from one parent only.
+	// a hand-added path with a space: differs from both parents.
 	r.git(t, true, "merge", "--no-commit", "--no-ff", "theirs")
 	r.write(t, "shared.go", "package p\n// resolved\n")
-	r.git(t, false, "add", "shared.go")
+	// Distinct content keeps git from pairing it with the deleted gone.go as a
+	// rename, which the ACM filter would drop.
+	r.write(t, "a b.go", "package q\n// space in the name\nfunc spaced() {}\n")
+	r.git(t, false, "add", "shared.go", "a b.go")
 
 	if _, err := os.Stat(filepath.Join(r.dir, ".git", "MERGE_HEAD")); err != nil {
 		t.Fatalf("merge not in progress: %v", err)
@@ -104,7 +112,26 @@ func TestStagedPathsMergeListsOnlyPathsDifferingFromBothParents(t *testing.T) {
 		t.Fatalf("fixture invalid: staged diff against HEAD has %d Go paths, want the incoming 50+", n)
 	}
 	got := strings.Join(r.stagedPaths(t), ",")
-	if want := "auto.go,shared.go"; got != want {
+	if want := "a b.go,auto.go,shared.go"; got != want {
 		t.Fatalf("staged_paths during merge = %q, want %q", got, want)
+	}
+}
+
+// The hook, lint-changed and fmt-staged must all select paths through the
+// helper; reverting any call site to a bare `git diff --cached` fails here.
+func TestStagedPathsHelperIsUsedByEveryCaller(t *testing.T) {
+	root := repoRoot(t)
+	hook := readFile(t, root, ".githooks/pre-commit")
+	if n := strings.Count(hook, "=$(staged_paths ACM "); n != 5 {
+		t.Errorf("pre-commit calls staged_paths %d times, want 5", n)
+	}
+	if strings.Contains(hook, "git diff --cached --name-only") {
+		t.Error("pre-commit still lists staged paths with a bare git diff --cached")
+	}
+	mk := readFile(t, root, "Makefile")
+	for _, want := range []string{"staged_paths ACMRT '*.go'", "staged_paths ACM '*.go'"} {
+		if !strings.Contains(mk, want) {
+			t.Errorf("Makefile does not call %q", want)
+		}
 	}
 }
