@@ -8,10 +8,15 @@ repo_root="$(git rev-parse --show-toplevel)"
 # only thing keeping beads' own pre-commit alive.
 "$repo_root/.githooks/lib/beads-chain.sh" pre-commit ${1+"$@"}
 
-staged_go_files=$(git diff --cached --name-only --diff-filter=ACM -- '*.go' || true)
-staged_web_src=$(git diff --cached --name-only --diff-filter=ACM -- 'internal/api/dashboardspa/web/shared/src/' 'internal/api/dashboardspa/web/frontend/src/' 'internal/api/dashboardspa/web/frontend/index.html' 'internal/api/dashboardspa/web/frontend/public/' 'internal/api/dashboardspa/web/package.json' 'internal/api/dashboardspa/web/shared/package.json' 'internal/api/dashboardspa/web/frontend/package.json' 'internal/api/dashboardspa/web/frontend/vite.config.ts' 'internal/api/dashboardspa/web/frontend/tsconfig.json' 'internal/api/dashboardspa/web/shared/tsconfig.json' || true)
-staged_docs=$(git diff --cached --name-only --diff-filter=ACM -- '*.md' 'docs/**' 'engdocs/**' 'plans/**' 'specs/**' 'AGENTS.md' 'CONTRIBUTING.md' 'README.md' 'TESTING.md' || true)
-staged_spec=$(git diff --cached --name-only --diff-filter=ACM -- 'internal/api/openapi.json' || true)
+# staged_paths scopes every list below to what the commit itself changes: on a
+# merge, only paths that differ from both parents (lib/staged-paths.sh).
+# shellcheck source=lib/staged-paths.sh
+. "$repo_root/.githooks/lib/staged-paths.sh"
+
+staged_go_files=$(staged_paths ACM '*.go' || true)
+staged_web_src=$(staged_paths ACM 'internal/api/dashboardspa/web/shared/src/' 'internal/api/dashboardspa/web/frontend/src/' 'internal/api/dashboardspa/web/frontend/index.html' 'internal/api/dashboardspa/web/frontend/public/' 'internal/api/dashboardspa/web/package.json' 'internal/api/dashboardspa/web/shared/package.json' 'internal/api/dashboardspa/web/frontend/package.json' 'internal/api/dashboardspa/web/frontend/vite.config.ts' 'internal/api/dashboardspa/web/frontend/tsconfig.json' 'internal/api/dashboardspa/web/shared/tsconfig.json' || true)
+staged_docs=$(staged_paths ACM '*.md' 'docs/**' 'engdocs/**' 'plans/**' 'specs/**' 'AGENTS.md' 'CONTRIBUTING.md' 'README.md' 'TESTING.md' || true)
+staged_spec=$(staged_paths ACM 'internal/api/openapi.json' || true)
 
 if [ -z "$staged_go_files" ] && [ -z "$staged_web_src" ] && [ -z "$staged_docs" ] && [ -z "$staged_spec" ]; then
   exit 0
@@ -110,7 +115,7 @@ fi
 # npm-absent fail-closed branch sees the same side effect the npm-present
 # branch already accounts for (ga-jg89a5) -- the branches must not diverge
 # on which snapshot of "is the spec staged" they trust.
-spec_changed=$(git diff --cached --name-only --diff-filter=ACM -- 'internal/api/openapi.json' || true)
+spec_changed=$(staged_paths ACM 'internal/api/openapi.json' || true)
 
 # Dashboard SPA rebuild: when internal/api/openapi.json changes, regenerate
 # the generated TS API client from the new spec and stage it. When the spec
