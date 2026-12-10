@@ -69,6 +69,7 @@ concurrency:
 jobs:
   runner-policy:
     name: Runner policy
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     outputs:
       use_blacksmith: ${{ steps.policy.outputs.use_blacksmith }}
@@ -90,6 +91,7 @@ jobs:
 
   baseline:
     name: storeclass baseline and growth gate
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs: runner-policy
     runs-on: ${{ needs.runner-policy.outputs.runner_8vcpu }}
     timeout-minutes: 30

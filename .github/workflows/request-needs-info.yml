@@ -8,6 +8,7 @@ permissions: {}
 
 jobs:
   post-request:
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ubuntu-latest
     permissions:
       issues: write

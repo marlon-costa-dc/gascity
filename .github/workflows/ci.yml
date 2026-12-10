@@ -34,6 +34,7 @@ concurrency:
 jobs:
   runner-policy:
     name: Runner policy
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     outputs:
       use_blacksmith: ${{ steps.policy.outputs.use_blacksmith }}
@@ -57,6 +58,7 @@ jobs:
   # Detect which paths changed to gate the path-scoped jobs below.
   changes:
     name: Detect changes
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs: runner-policy
     runs-on: ${{ needs.runner-policy.outputs.runner_2vcpu }}
     outputs:
@@ -159,7 +161,7 @@ jobs:
     needs:
       - runner-policy
       - changes
-    if: needs.changes.outputs.credential_provider == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.changes.outputs.credential_provider == 'true') }}
     runs-on: ${{ needs.runner-policy.outputs.runner_windows }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -211,6 +213,7 @@ jobs:
   # Windows-only owned test's result by name from them.
   windows-lane:
     name: Windows lane / cross-compile
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs:
       - runner-policy
     runs-on: ${{ needs.runner-policy.outputs.runner_16vcpu }}
@@ -242,6 +245,7 @@ jobs:
   # a package "ok" line is not that result.
   windows-lane-test:
     name: Windows lane / native tests
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs:
       - runner-policy
     runs-on: ${{ needs.runner-policy.outputs.runner_windows }}
@@ -275,7 +279,7 @@ jobs:
     needs:
       - runner-policy
       - changes
-    if: needs.changes.outputs.packs == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.changes.outputs.packs == 'true') }}
     runs-on: ${{ needs.runner-policy.outputs.runner_32vcpu }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -331,7 +335,7 @@ jobs:
       - pack-gate
       - windows-lane
       - windows-lane-test
-    if: ${{ always() }}
+    if: ${{ github.repository == 'gastownhall/gascity' && (always()) }}
     runs-on: ${{ needs.runner-policy.outputs.runner_2vcpu }}
     env:
       NEEDS_JSON: ${{ toJSON(needs) }}
@@ -381,7 +385,7 @@ jobs:
       - pack-gate
       - windows-lane
       - windows-lane-test
-    if: ${{ always() }}
+    if: ${{ github.repository == 'gastownhall/gascity' && (always()) }}
     runs-on: ${{ needs.runner-policy.outputs.runner_2vcpu }}
     env:
       NEEDS_JSON: ${{ toJSON(needs) }}

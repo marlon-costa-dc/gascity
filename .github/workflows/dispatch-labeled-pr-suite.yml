@@ -13,8 +13,9 @@ jobs:
   dispatch-suite:
     name: Dispatch requested suite
     if: >-
+      github.repository == 'gastownhall/gascity' && (
       github.event.label.name == 'needs-mac' ||
-      github.event.label.name == 'needs-review-formulas'
+      github.event.label.name == 'needs-review-formulas')
     runs-on: ubuntu-latest
     permissions:
       actions: write
