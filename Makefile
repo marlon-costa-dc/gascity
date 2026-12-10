@@ -467,7 +467,7 @@ lint:
 lint-changed:
 	@case "$(LINT_CHANGED_SCOPE)" in \
 		staged) \
-			files="$$(git diff --cached --name-only --diff-filter=ACMRT -- '*.go')"; \
+			. ./.githooks/lib/staged-paths.sh; files="$$(staged_paths ACMRT '*.go')"; \
 			;; \
 		tracked) \
 			files="$$(git diff --name-only --diff-filter=ACMRT "$(LINT_CHANGED_REF)" -- '*.go')"; \
@@ -475,7 +475,7 @@ lint-changed:
 		worktree) \
 			files="$$( \
 				git diff --name-only --diff-filter=ACMRT "$(LINT_CHANGED_REF)" -- '*.go'; \
-				git diff --cached --name-only --diff-filter=ACMRT -- '*.go'; \
+				. ./.githooks/lib/staged-paths.sh; staged_paths ACMRT '*.go'; \
 				git ls-files --others --exclude-standard -- '*.go'; \
 			)"; \
 			;; \
@@ -541,7 +541,7 @@ fmt: $(GOLANGCI_LINT)
 .PHONY: fmt-staged
 ## fmt-staged: format staged Go files with the repository's pinned formatter
 fmt-staged: $(GOLANGCI_LINT)
-	@set -e; files=$$(git diff --cached --name-only --diff-filter=ACM -- '*.go'); \
+	@set -e; . ./.githooks/lib/staged-paths.sh; files=$$(staged_paths ACM '*.go'); \
 	printf '%s\n' "$$files" | scripts/precommit-format-staged-go "$(GOLANGCI_LINT)"
 
 ## TEST_ENV: env -i wrapper for `go test` invocations. Strips host env so
