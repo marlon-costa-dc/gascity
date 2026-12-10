@@ -17,7 +17,6 @@ func (e *ProviderChainError) Error() string { return e.Message }
 // chainResolveContext is the state threaded through a chain walk.
 type chainResolveContext struct {
 	all        map[string]ProviderSpec // custom providers only (no built-ins)
-	builtins   map[string]ProviderSpec
 	visited    map[HopIdentity]bool
 	chain      []HopIdentity
 	chainSpecs []ProviderSpec // normalized spec per hop, parallel to chain
@@ -32,7 +31,7 @@ type chainResolveContext struct {
 //     empty Chain. Phase A legacy auto-inheritance is handled by
 //     lookupProvider, not here.
 //   - `base = &""` (explicit opt-out): no chain walk; returns spec as-is.
-//   - `base = "builtin:X"`: look up X in BuiltinProviders(). Miss → error.
+//   - `base = "builtin:X"`: look up X in the builtin catalog. Miss → error.
 //   - `base = "provider:X"`: look up X in customProviders (self-cycle on X == leaf). Miss → error.
 //   - `base = "X"` (bare): custom first (self-excluded), fallthrough to
 //     built-in; miss on both → error.
@@ -48,7 +47,6 @@ func ResolveProviderChain(leafName string, leaf ProviderSpec, customProviders ma
 func resolveProviderChain(leafName string, leaf ProviderSpec, customProviders map[string]ProviderSpec, completeResumeDefaults bool) (ResolvedProvider, error) {
 	ctx := &chainResolveContext{
 		all:       customProviders,
-		builtins:  BuiltinProviders(),
 		visited:   make(map[HopIdentity]bool),
 		chain:     []HopIdentity{},
 		chainPath: []string{},
@@ -94,6 +92,7 @@ func resolveProviderChain(leafName string, leaf ProviderSpec, customProviders ma
 	resolvedPtr.BuiltinAncestor = ancestor
 	resolvedPtr.Chain = ctx.chain
 	resolvedPtr.Provenance = buildProviderProvenance(ctx, customProviders)
+	resolvedPtr.ACPOmittedArgs = acpOmittedArgs(ctx.chainSpecs)
 	// Kind is the legacy field; mirror BuiltinAncestor for backward compat.
 	if ancestor != "" {
 		resolvedPtr.Kind = ancestor
@@ -171,7 +170,7 @@ func (ctx *chainResolveContext) lookupBase(leafName, baseValue, parentKind, pare
 	// of the `base` field we're following), not the original walk leaf.
 	switch parentKind {
 	case "builtin":
-		if spec, ok := ctx.builtins[parentName]; ok {
+		if spec, ok := builtinProvider(parentName); ok {
 			return spec, "builtin", nil
 		}
 		return ProviderSpec{}, "", &ProviderChainError{
@@ -203,7 +202,7 @@ func (ctx *chainResolveContext) lookupBase(leafName, baseValue, parentKind, pare
 				return spec, "custom", nil
 			}
 		}
-		if spec, ok := ctx.builtins[parentName]; ok {
+		if spec, ok := builtinProvider(parentName); ok {
 			return spec, "builtin", nil
 		}
 		// If no built-in and bare name equals leaf name with no custom
@@ -278,7 +277,7 @@ func (ctx *chainResolveContext) validateWrapperResume(leafName string, leaf, mer
 	// A simple way: look up the nearest builtin ancestor and read its Command.
 	for _, hop := range ctx.chain[1:] {
 		if hop.Kind == "builtin" {
-			if b, ok := ctx.builtins[hop.Name]; ok {
+			if b, ok := builtinProvider(hop.Name); ok {
 				inheritedCommand = b.Command
 				break
 			}
@@ -392,6 +391,7 @@ func recordScalarProvenance(spec ProviderSpec, layer string, into map[string]str
 	set("prompt_flag", spec.PromptFlag)
 	setInt("ready_delay_ms", spec.ReadyDelayMs)
 	set("ready_prompt_prefix", spec.ReadyPromptPrefix)
+	setSlice("not_ready_markers", spec.NotReadyMarkers)
 	setSlice("process_names", spec.ProcessNames)
 	set("path_check", spec.PathCheck)
 	setBool("supports_acp", spec.SupportsACP)

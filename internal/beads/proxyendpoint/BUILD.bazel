@@ -30,6 +30,7 @@ go_test(
     srcs = [
         "birth_linux_test.go",
         "birth_test.go",
+        "child_test.go",
         "idle_test.go",
         "liveness_test.go",
         "poolkey_test.go",
@@ -42,7 +43,7 @@ go_test(
     ],
     data = [
         "//:go.mod",
-        "//:repo_source_tree",
+        "//:repo_go_srcs",
     ],
     embed = [":proxyendpoint"],
     deps = [
@@ -64,6 +65,25 @@ filegroup(
         ["**"],
         allow_empty = True,
         exclude = ["BUILD.bazel"],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "bazel_go_srcs",
+    srcs = glob(
+        ["**/*.go"],
+        allow_empty = True,
+        exclude = ["**/*_test.go"],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "bazel_go_test_srcs",
+    srcs = glob(
+        ["**/*_test.go"],
+        allow_empty = True,
     ),
     visibility = ["//visibility:public"],
 )

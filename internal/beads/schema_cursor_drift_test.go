@@ -91,6 +91,8 @@ func TestSchemaCursorsMatchPinnedBeads(t *testing.T) {
 //     ignoredSource (a main-lane sentinel is one gc's probe never reads);
 //   - ignoredSource.sentinelTables equals gc's list, in ORDER (the library
 //     probes tables first and short-circuits on the first absent one);
+//   - ignoredSource.sentinelFlooredTables equals gc's floored list (tables,
+//     replay floors and order; beads v1.3.1);
 //   - ignoredSource.sentinelColumns is exactly the one column gc reads, with
 //     the same replay floor;
 //   - cursorRealityFloor's missing-table arm floors at gc's table floor.
@@ -100,14 +102,15 @@ func TestSchemaCursorsMatchPinnedBeads(t *testing.T) {
 //   - every migrationSource literal is read wherever it sits — by pointer, as
 //     an element of a slice, array or map of sources, or inside a function —
 //     not only `var x = migrationSource{…}`;
-//   - a sentinel field other than the two gc reads is an error, and
+//   - a sentinel field other than the three gc reads is an error, and
 //     migrationSource's field set is pinned, so a new sentinel KIND cannot
 //     arrive unread;
-//   - a reference to a sentinel field outside cursorRealityFloor (an init()
+//   - a reference to a sentinel field outside cursorRealityFloor/cursorReality (an init()
 //     append, a reassignment) is a problem, because it changes the set without
 //     changing the literal;
-//   - cursorRealityFloor itself is pinned by a digest of its tokens, so a new
-//     clamp arm fails the pin even when every literal is unchanged.
+//   - cursorRealityFloor and its cursorReality implementation are pinned by
+//     a digest of their tokens, so a new clamp arm fails the pin even when
+//     every literal is unchanged.
 func TestIgnoredSentinelsMatchPinnedBeads(t *testing.T) {
 	dir := filepath.Join(beadstest.PinnedBeadsModuleDir(t), filepath.FromSlash("internal/storage/schema"))
 	sources := readGoSources(t, dir)
@@ -148,8 +151,10 @@ func TestIgnoredSentinelsMatchPinnedBeads(t *testing.T) {
 }
 
 // pinnedCursorRealityFloorDigest is cursorRealityFloorDigest at the pinned
-// beads (v1.3.0, internal/storage/schema/schema.go).
-const pinnedCursorRealityFloorDigest = "65993bb205e8911af8e696360952bd16c8d8388a5db7c23c427e63e97dc14533"
+// beads (v1.3.4-dc.1, internal/storage/schema/schema.go: sentinel tables floor at 0
+// and short-circuit, then floored tables and columns clamp to the lowest
+// replayFloor of anything absent).
+const pinnedCursorRealityFloorDigest = "310bb4a0fd94ae454371009e0fdc8df605876ec042c4079253e2bae9a41eda01"
 
 // TestSentinelDriftPinSeesEveryDirection proves the pin above is structural by
 // feeding it the library shapes the old substring pin could not see, and one it
@@ -157,12 +162,19 @@ const pinnedCursorRealityFloorDigest = "65993bb205e8911af8e696360952bd16c8d8388a
 // same function the real pin runs.
 func TestSentinelDriftPinSeesEveryDirection(t *testing.T) {
 	const header = "package schema\n\ntype schemaSentinelColumn struct{ table, column string; replayFloor int }\n" +
-		"type migrationSource struct{ cursorTable string; sentinelTables []string; sentinelColumns []schemaSentinelColumn }\n"
+		"type schemaSentinelTable struct{ table string; replayFloor int; lossNotice string }\n" +
+		"type migrationSource struct{ cursorTable string; sentinelTables []string; sentinelFlooredTables []schemaSentinelTable; sentinelColumns []schemaSentinelColumn }\n"
 	const pinned = `var (
 	mainSource    = migrationSource{cursorTable: "schema_migrations"}
 	ignoredSource = migrationSource{
 		cursorTable:     "ignored_schema_migrations",
 		sentinelTables:  []string{"wisps", "wisp_dependencies"},
+		sentinelFlooredTables: []schemaSentinelTable{
+			{table: "events", replayFloor: 18},
+			{table: "bd_events_journal", replayFloor: 21},
+			{table: "bd_events_seq", replayFloor: 21},
+			{table: "wisp_id_tombstones", replayFloor: 29, lossNotice: "retired ids were lost"},
+		},
 		sentinelColumns: []schemaSentinelColumn{{table: "leases", column: "granted_node", replayFloor: 11}},
 	}
 )
@@ -214,6 +226,25 @@ var doltIgnorePatterns = []string{"wisps", "wisp_dependencies"}
 				"sibling.go": "package schema\n\nvar thirdSource = migrationSource{sentinelTables: []string{\"x\"}}\n",
 			},
 			want: "thirdSource",
+		},
+		{
+			name: "an ADDED floored sentinel table",
+			sources: map[string]string{"schema.go": header + strings.Replace(pinned,
+				`{table: "bd_events_seq", replayFloor: 21},`, `{table: "bd_events_seq", replayFloor: 21},
+			{table: "bd_events_cursor", replayFloor: 24},`, 1)},
+			want: "sentinelFlooredTables",
+		},
+		{
+			name: "a moved floored-table replay floor",
+			sources: map[string]string{"schema.go": header + strings.Replace(pinned,
+				`{table: "events", replayFloor: 18},`, `{table: "events", replayFloor: 17},`, 1)},
+			want: "sentinelFlooredTables",
+		},
+		{
+			name: "an unknown floored-table policy field",
+			sources: map[string]string{"schema.go": header + strings.Replace(pinned,
+				`lossNotice: "retired ids were lost"`, `replayPolicy: "unknown"`, 1)},
+			want: "unknown schemaSentinelTable field replayPolicy",
 		},
 		{
 			name: "a moved replay floor",
@@ -290,16 +321,21 @@ func TestCursorRealityFloorDigestSeesAClampArm(t *testing.T) {
 	const base = `package schema
 
 func (m migrationSource) cursorRealityFloor(ctx context.Context, db DBConn) (int, bool, error) {
+	floor, limited, _, err := m.cursorReality(ctx, db)
+	return floor, limited, err
+}
+
+func (m migrationSource) cursorReality(ctx context.Context, db DBConn) (int, bool, []schemaSentinelTable, error) {
 	for _, table := range m.sentinelTables {
 		present, err := sentinelTableExists(ctx, db, table)
 		if err != nil {
-			return 0, false, err
+			return 0, false, nil, err
 		}
 		if !present {
-			return 0, true, nil
+			return 0, true, nil, nil
 		}
 	}
-	return 0, false, nil
+	return 0, false, nil, nil
 }
 `
 	digestOf := func(t *testing.T, body string) string {
@@ -316,8 +352,8 @@ func (m migrationSource) cursorRealityFloor(ctx context.Context, db DBConn) (int
 	}
 	pinned := digestOf(t, base)
 
-	reflowed := strings.Replace(base, "\t\tif !present {\n\t\t\treturn 0, true, nil\n\t\t}",
-		"\t\t// A comment the digest must not see.\n\t\tif !present { return 0, true, nil }", 1)
+	reflowed := strings.Replace(base, "\t\tif !present {\n\t\t\treturn 0, true, nil, nil\n\t\t}",
+		"\t\t// A comment the digest must not see.\n\t\tif !present { return 0, true, nil, nil }", 1)
 	if reflowed == base {
 		t.Fatal("the reflow row edited nothing")
 	}
@@ -325,13 +361,17 @@ func (m migrationSource) cursorRealityFloor(ctx context.Context, db DBConn) (int
 		t.Errorf("a comment and a reflow changed the digest (%s -> %s); it would fail on edits that change nothing", pinned, got)
 	}
 
-	clamped := strings.Replace(base, "\treturn 0, false, nil\n}",
-		"\tif m.cursorTable == \"ignored_schema_migrations\" {\n\t\treturn 20, true, nil\n\t}\n\treturn 0, false, nil\n}", 1)
+	clamped := strings.Replace(base, "\treturn 0, false, nil, nil\n}",
+		"\tif m.cursorTable == \"ignored_schema_migrations\" {\n\t\treturn 20, true, nil, nil\n\t}\n\treturn 0, false, nil, nil\n}", 1)
 	if clamped == base {
 		t.Fatal("the clamp row edited nothing")
 	}
 	if got := digestOf(t, clamped); got == pinned {
 		t.Error("a new clamp arm left the digest unchanged; the pin cannot see the library clamping a database gc admits")
+	}
+	projected := strings.Replace(base, "return floor, limited, err", "return floor + 1, limited, err", 1)
+	if got := digestOf(t, projected); got == pinned {
+		t.Error("a changed cursorRealityFloor projection left the digest unchanged")
 	}
 }
 
@@ -341,13 +381,22 @@ type sentinelColumnDecl struct {
 	floor         int
 }
 
-// sentinelDecl is what one migrationSource literal declares about sentinels.
-type sentinelDecl struct {
-	tables  []string
-	columns []sentinelColumnDecl
+// sentinelFlooredTableDecl is one schemaSentinelTable literal.
+type sentinelFlooredTableDecl struct {
+	table string
+	floor int
 }
 
-func (d sentinelDecl) empty() bool { return len(d.tables) == 0 && len(d.columns) == 0 }
+// sentinelDecl is what one migrationSource literal declares about sentinels.
+type sentinelDecl struct {
+	tables        []string
+	flooredTables []sentinelFlooredTableDecl
+	columns       []sentinelColumnDecl
+}
+
+func (d sentinelDecl) empty() bool {
+	return len(d.tables) == 0 && len(d.flooredTables) == 0 && len(d.columns) == 0
+}
 
 // readGoSources reads every non-test Go file directly under dir.
 func readGoSources(t *testing.T, dir string) map[string][]byte {
@@ -379,11 +428,12 @@ func readGoSources(t *testing.T, dir string) map[string][]byte {
 // pr2 E-S5 / E-I3), so the pin refuses any addition until someone has re-read
 // what cursorRealityFloor does with it.
 var knownMigrationSourceFields = map[string]bool{
-	"files": true, "dir": true, "cursorTable": true, "sentinelTables": true, "sentinelColumns": true,
+	"files": true, "dir": true, "cursorTable": true,
+	"sentinelTables": true, "sentinelFlooredTables": true, "sentinelColumns": true,
 }
 
-// knownSentinelFields are the two sentinel kinds gc's probe reads.
-var knownSentinelFields = map[string]bool{"sentinelTables": true, "sentinelColumns": true}
+// knownSentinelFields are the three sentinel kinds gc's probe reads.
+var knownSentinelFields = map[string]bool{"sentinelTables": true, "sentinelFlooredTables": true, "sentinelColumns": true}
 
 // parsedSources is the pinned package, parsed once, in a stable file order.
 type parsedSources struct {
@@ -549,7 +599,7 @@ func migrationSourceFieldProblems(parsed parsedSources) []string {
 				for _, name := range field.Names {
 					if !knownMigrationSourceFields[name.Name] {
 						problems = append(problems, fmt.Sprintf("migrationSource gained field %s: a new field is how a "+
-							"new sentinel kind arrives, and gc's probe reads only sentinelTables and sentinelColumns; "+
+							"new sentinel kind arrives, and gc's probe reads only sentinelTables, sentinelFlooredTables and sentinelColumns; "+
 							"re-read cursorRealityFloor", name.Name))
 					}
 				}
@@ -567,7 +617,7 @@ func migrationSourceFieldProblems(parsed parsedSources) []string {
 }
 
 // sentinelMutationProblems finds every reference to a sentinel field outside
-// cursorRealityFloor, which is the only place the pinned library reads them.
+// cursorRealityFloor and cursorReality, the pinned library's decision pair.
 // Anywhere else it is a write the literal pin cannot see — an init() that
 // appends a table, a helper that reassigns the list — so it is a problem to
 // re-read, not a detail (council pr2 E-S5).
@@ -577,7 +627,8 @@ func sentinelMutationProblems(parsed parsedSources) []string {
 		file := parsed.files[fileName]
 		var allowed []*ast.BlockStmt
 		for _, decl := range file.Decls {
-			if function, ok := decl.(*ast.FuncDecl); ok && function.Name.Name == "cursorRealityFloor" && function.Body != nil {
+			if function, ok := decl.(*ast.FuncDecl); ok &&
+				(function.Name.Name == "cursorRealityFloor" || function.Name.Name == "cursorReality") && function.Body != nil {
 				allowed = append(allowed, function.Body)
 			}
 		}
@@ -592,7 +643,7 @@ func sentinelMutationProblems(parsed parsedSources) []string {
 				}
 			}
 			position := parsed.fileSet.Position(selector.Pos())
-			problems = append(problems, fmt.Sprintf("%s:%d references .%s outside cursorRealityFloor; a write there "+
+			problems = append(problems, fmt.Sprintf("%s:%d references .%s outside cursorRealityFloor/cursorReality; a write there "+
 				"changes the sentinel set without changing the literal this pin reads",
 				filepath.Base(position.Filename), position.Line, selector.Sel.Name))
 			return true
@@ -601,46 +652,57 @@ func sentinelMutationProblems(parsed parsedSources) []string {
 	return problems
 }
 
-// cursorRealityFloorDigest is a digest of cursorRealityFloor's TOKENS, comments
-// and layout excluded. The literal pin cannot see a new clamp arm
+// cursorRealityFloorDigest digests the TOKENS of cursorRealityFloor and its
+// cursorReality implementation, comments and layout excluded. Hashing only
+// the wrapper would miss every change to the decision it delegates. The
+// literal pin cannot see a new clamp arm
 // (`return 20, true, nil` on some new condition) or a read of a field it does
 // not know, and both change which cursor the library acts on; the digest
 // changes with any of them, and with nothing a gofmt or a comment edit does.
 func cursorRealityFloorDigest(parsed parsedSources) (string, error) {
-	for _, fileName := range parsed.names {
-		for _, decl := range parsed.files[fileName].Decls {
-			function, ok := decl.(*ast.FuncDecl)
-			if !ok || function.Name.Name != "cursorRealityFloor" || function.Body == nil {
-				continue
-			}
-			start := parsed.fileSet.Position(function.Pos()).Offset
-			end := parsed.fileSet.Position(function.End()).Offset
-			source := parsed.bodies[fileName][start:end]
-			var tokens strings.Builder
-			var scan scanner.Scanner
-			scanFiles := token.NewFileSet()
-			scan.Init(scanFiles.AddFile(fileName, -1, len(source)), source, nil, 0)
-			for {
-				_, tok, literal := scan.Scan()
-				if tok == token.EOF {
-					break
-				}
-				if tok == token.SEMICOLON {
-					// Automatic semicolons follow line breaks, so they are
-					// layout, not logic: `if c { return x }` and its three-line
-					// form must digest alike.
+	var tokens strings.Builder
+	for _, name := range []string{"cursorRealityFloor", "cursorReality"} {
+		found := false
+		for _, fileName := range parsed.names {
+			for _, decl := range parsed.files[fileName].Decls {
+				function, ok := decl.(*ast.FuncDecl)
+				if !ok || function.Name.Name != name || function.Body == nil {
 					continue
 				}
-				tokens.WriteString(tok.String())
-				tokens.WriteByte(' ')
-				tokens.WriteString(literal)
-				tokens.WriteByte('\n')
+				if found {
+					return "", fmt.Errorf("multiple %s functions", name)
+				}
+				found = true
+				start := parsed.fileSet.Position(function.Pos()).Offset
+				end := parsed.fileSet.Position(function.End()).Offset
+				source := parsed.bodies[fileName][start:end]
+				var scan scanner.Scanner
+				scanFiles := token.NewFileSet()
+				scan.Init(scanFiles.AddFile(fileName, -1, len(source)), source, nil, 0)
+				for {
+					_, tok, literal := scan.Scan()
+					if tok == token.EOF {
+						break
+					}
+					if tok == token.SEMICOLON {
+						// Automatic semicolons follow line breaks, so they are
+						// layout, not logic: `if c { return x }` and its three-line
+						// form must digest alike.
+						continue
+					}
+					tokens.WriteString(tok.String())
+					tokens.WriteByte(' ')
+					tokens.WriteString(literal)
+					tokens.WriteByte('\n')
+				}
 			}
-			sum := sha256.Sum256([]byte(tokens.String()))
-			return hex.EncodeToString(sum[:]), nil
+		}
+		if !found {
+			return "", fmt.Errorf("no %s function", name)
 		}
 	}
-	return "", errors.New("no cursorRealityFloor function")
+	sum := sha256.Sum256([]byte(tokens.String()))
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // sentinelsOf reads the sentinel fields of one migrationSource literal. A
@@ -666,6 +728,44 @@ func sentinelsOf(literal *ast.CompositeLit) (sentinelDecl, error) {
 					return d, fmt.Errorf("sentinelTables: %w", err)
 				}
 				d.tables = append(d.tables, table)
+			}
+		case "sentinelFlooredTables":
+			list, ok := field.Value.(*ast.CompositeLit)
+			if !ok {
+				return d, errors.New("sentinelFlooredTables is not a literal")
+			}
+			for _, item := range list.Elts {
+				entry, ok := item.(*ast.CompositeLit)
+				if !ok {
+					return d, errors.New("a sentinelFlooredTables entry is not a literal")
+				}
+				var f sentinelFlooredTableDecl
+				for _, part := range entry.Elts {
+					kv, ok := part.(*ast.KeyValueExpr)
+					if !ok {
+						return d, errors.New("a positional schemaSentinelTable; this pin reads keyed fields only")
+					}
+					var err error
+					switch keyName(kv.Key) {
+					case "table":
+						f.table, err = stringLit(kv.Value)
+					case "replayFloor":
+						f.floor, err = intLit(kv.Value)
+					case "lossNotice":
+						// This message warns when migration re-creates a lost
+						// table. Admission refuses that migration, so only the
+						// table and replay floor enter its decision.
+						if _, constant := kv.Value.(*ast.Ident); !constant {
+							_, err = stringLit(kv.Value)
+						}
+					default:
+						err = fmt.Errorf("unknown schemaSentinelTable field %s", keyName(kv.Key))
+					}
+					if err != nil {
+						return d, fmt.Errorf("sentinelFlooredTables: %w", err)
+					}
+				}
+				d.flooredTables = append(d.flooredTables, f)
 			}
 		case "sentinelColumns":
 			list, ok := field.Value.(*ast.CompositeLit)
@@ -702,7 +802,7 @@ func sentinelsOf(literal *ast.CompositeLit) (sentinelDecl, error) {
 			}
 		default:
 			if name := keyName(field.Key); strings.Contains(strings.ToLower(name), "sentinel") {
-				return d, fmt.Errorf("unknown sentinel field %s: gc's probe reads only sentinelTables and sentinelColumns", name)
+				return d, fmt.Errorf("unknown sentinel field %s: gc's probe reads only sentinelTables, sentinelFlooredTables and sentinelColumns", name)
 			}
 		}
 	}
@@ -733,6 +833,13 @@ func sentinelDrift(declared map[string]sentinelDecl) []string {
 	if want := proxyendpoint.IgnoredSentinelTables(); !slices.Equal(ignored.tables, want) {
 		problems = append(problems, fmt.Sprintf("ignoredSource.sentinelTables is %q, gc probes %q (order matters: the library short-circuits on the first absent table)", ignored.tables, want))
 	}
+	var wantFloored []sentinelFlooredTableDecl
+	for _, floored := range proxyendpoint.IgnoredSentinelFlooredTables() {
+		wantFloored = append(wantFloored, sentinelFlooredTableDecl{table: floored.Table, floor: floored.Floor})
+	}
+	if !slices.Equal(ignored.flooredTables, wantFloored) {
+		problems = append(problems, fmt.Sprintf("ignoredSource.sentinelFlooredTables is %+v, gc probes %+v (tables, replay floors and order)", ignored.flooredTables, wantFloored))
+	}
 	want := []sentinelColumnDecl{{
 		table:  proxyendpoint.IgnoredSentinelColumnTable,
 		column: proxyendpoint.IgnoredSentinelColumnName,
@@ -744,8 +851,8 @@ func sentinelDrift(declared map[string]sentinelDecl) []string {
 	return problems
 }
 
-// sentinelTableFloor reads the value cursorRealityFloor returns for a missing
-// sentinel TABLE: the first result of the `return <n>, true, nil` inside its
+// sentinelTableFloor reads the value cursorReality returns for a missing
+// sentinel TABLE: the first result of the `return <n>, true, nil, nil` inside its
 // range over m.sentinelTables.
 func sentinelTableFloor(sources map[string][]byte) (int, error) {
 	fileSet := token.NewFileSet()
@@ -756,7 +863,7 @@ func sentinelTableFloor(sources map[string][]byte) (int, error) {
 		}
 		for _, decl := range parsed.Decls {
 			function, ok := decl.(*ast.FuncDecl)
-			if !ok || function.Name.Name != "cursorRealityFloor" || function.Body == nil {
+			if !ok || function.Name.Name != "cursorReality" || function.Body == nil {
 				continue
 			}
 			floor, found := 0, false
@@ -771,7 +878,7 @@ func sentinelTableFloor(sources map[string][]byte) (int, error) {
 				}
 				ast.Inspect(loop.Body, func(inner ast.Node) bool {
 					ret, ok := inner.(*ast.ReturnStmt)
-					if !ok || found || len(ret.Results) != 3 || !isIdent(ret.Results[1], "true") {
+					if !ok || found || len(ret.Results) != 4 || !isIdent(ret.Results[1], "true") {
 						return !found
 					}
 					floor, walkErr = intLit(ret.Results[0])
@@ -784,12 +891,12 @@ func sentinelTableFloor(sources map[string][]byte) (int, error) {
 				return 0, walkErr
 			}
 			if !found {
-				return 0, errors.New("cursorRealityFloor has no `return <floor>, true, nil` inside its range over sentinelTables")
+				return 0, errors.New("cursorReality has no `return <floor>, true, nil, nil` inside its range over sentinelTables")
 			}
 			return floor, nil
 		}
 	}
-	return 0, errors.New("no cursorRealityFloor function")
+	return 0, errors.New("no cursorReality function")
 }
 
 func isIdent(expr ast.Expr, name string) bool {
@@ -860,8 +967,12 @@ func TestForwardDriftSeesOnlyTheMainLane(t *testing.T) {
 	if !strings.Contains(skew, "CurrentVersion(ctx, db)") || strings.Contains(skew, "Ignored") {
 		t.Errorf("checkSchemaSkew now reads something other than the main cursor; the residual says it does not:\n%s", skew)
 	}
-	if !strings.Contains(skew, "currentVersion <= LatestVersion()") {
-		t.Errorf("checkSchemaSkew no longer passes a database at or behind the binary; the residual says it refuses AHEAD only:\n%s", skew)
+	if !strings.Contains(skew, "return forwardDriftError(currentVersion)") {
+		t.Errorf("checkSchemaSkew no longer delegates its main cursor to forwardDriftError:\n%s", skew)
+	}
+	forward := bodyOf("forwardDriftError")
+	if strings.Contains(forward, "Ignored") || !strings.Contains(forward, "currentVersion <= LatestVersion()") {
+		t.Errorf("forwardDriftError no longer passes a database at or behind the binary using the main cursor alone; the residual says it refuses AHEAD only:\n%s", forward)
 	}
 	if got := bodyOf("CurrentVersion"); !strings.Contains(got, "return mainSource.currentVersion(ctx, db)") {
 		t.Errorf("CurrentVersion is no longer the MAIN source's cursor:\n%s", got)

@@ -164,8 +164,8 @@ func TestBdSQLRelocatedClassRefusalOnASplitCity(t *testing.T) {
 		"a flag that looks like an id": {[]string{"sql", "--json", "select 1"}, false},
 		"no args":                      {nil, false},
 
-		// The selector dialect: `list`, `ready` and `search` carry key=value
-		// predicates whose value side names ids, and a no-match answer is `[]`
+		// The selector dialect: `list`, `count`, `ready` and `search` carry key=value
+		// predicates whose value side names ids, and a no-match answer is empty or zero
 		// with exit 0. Both spellings of every selector are covered because a
 		// guard a `=` can switch off is not a guard.
 		"list on a graph root id":              {[]string{"list", "--metadata-field", "gc.root_bead_id=gcg-abc123"}, true},
@@ -176,6 +176,10 @@ func TestBdSQLRelocatedClassRefusalOnASplitCity(t *testing.T) {
 		"list with a metadata key only":        {[]string{"list", "--has-metadata-key", "gc.root_bead_id"}, false},
 		"list on a prefix continuation":        {[]string{"list", "--metadata-field", "gc.root_bead_id=gcgx-1"}, false},
 		"list on a graph id in a rig-scoped q": {[]string{"--json", "list", "--metadata-field", "gc.root_bead_id=gcg-abc123"}, true},
+		"count on a graph root id":             {[]string{"count", "--metadata-field", "gc.root_bead_id=gcg-abc123"}, true},
+		"count on a graph root id inline":      {[]string{"count", "--metadata-field=gc.root_bead_id=gcg-abc123"}, true},
+		"count on a work root id":              {[]string{"count", "--metadata-field", "gc.root_bead_id=demo-abc"}, false},
+		"count with a metadata key only":       {[]string{"count", "--has-metadata-key", "gc.root_bead_id"}, false},
 
 		// A selector flag whose value is SEARCH TEXT is a LIKE-contains over a
 		// column this ledger owns, and bd answers it correctly and often
@@ -200,11 +204,11 @@ func TestBdSQLRelocatedClassRefusalOnASplitCity(t *testing.T) {
 		"list whose text quotes a graph id":        {[]string{"list", "--title-contains", "root is 'gcg-1' here"}, false},
 
 		// `search` takes the same --metadata-field predicate as `list` (bd
-		// registers it on exactly three verbs: list, ready, search) and answers
+		// registers it on exactly four verbs: list, count, ready, search) and answers
 		// no-match the same way. Guarding `list` alone left the identical silent
 		// empty one verb over, on the same molecule, through the same flag.
 		//
-		// `ready` is the third and is NOT in this table: it is refused by the
+		// `ready` is NOT in this table: it is refused by the
 		// city's topology rather than by its argument text, so every argv is
 		// refused and none of them exercises this dialect. Its rows live in
 		// TestBdRelocatedClassFrontierRefusalIsDecidedByTopology.
@@ -339,6 +343,8 @@ func TestBdSQLRelocatedClassRefusalIsInertOnASingleStoreCity(t *testing.T) {
 		"query":                  {"query", "id=gcg-abc"},
 		"list":                   {"list", "--metadata-field", "gc.root_bead_id=gcg-abc"},
 		"list inline":            {"list", "--metadata-field=gc.root_bead_id=gcg-abc"},
+		"count":                  {"count", "--metadata-field", "gc.root_bead_id=gcg-abc"},
+		"count inline":           {"count", "--metadata-field=gc.root_bead_id=gcg-abc"},
 		"list free text":         {"list", "--title-contains", "gcg-abc"},
 		"ready":                  {"ready", "--metadata-field", "gc.root_bead_id=gcg-abc"},
 		"ready bare":             {"ready"},
@@ -404,6 +410,7 @@ func bdSQLRefusalCityDir(t *testing.T, storageTOML string) (capture, cityDir str
 		cityFlag, rigFlag, bdBeadExists = origCityFlag, origRigFlag, origProbe
 	})
 	bdBeadExists = func(string, *config.City, execStoreTarget, string) bool { return false }
+	pinTestBdInventory(t)
 	cityFlag, rigFlag = "", ""
 
 	cityDir = t.TempDir()
@@ -428,7 +435,7 @@ dolt.auto-start: false
 	// with that body and exit 0 — which is how a projection's confident empty
 	// answer (`[]`, exit 0) is reproduced without a real ledger. It exits 0
 	// explicitly so an unset BD_STUB_STDOUT does not leak the test's exit code.
-	if err := os.WriteFile(filepath.Join(binDir, "bd"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"${CAPTURE_PATH}\"\nif [ -n \"${BD_STUB_STDOUT}\" ]; then printf '%s\\n' \"${BD_STUB_STDOUT}\"; fi\nexit 0\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "bd"), []byte("#!/bin/sh\ncase \"$1\" in version) echo 'bd version 1.3.2 (test)'; exit 0 ;; esac\nprintf '%s\\n' \"$*\" >> \"${CAPTURE_PATH}\"\nif [ -n \"${BD_STUB_STDOUT}\" ]; then printf '%s\\n' \"${BD_STUB_STDOUT}\"; fi\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -584,17 +591,17 @@ func TestGcBdListRefusesAGraphClassProjectionOnASplitCity(t *testing.T) {
 // TestGcBdProjectionsAgreeOnAClassTheyCannotSee is the coherence assertion, and
 // it is the reason this fix is not just "one more guarded verb".
 //
-// `gc bd list` and `gc bd search`, both carrying `--metadata-field
-// <k>=<gcg id>`, are two projections over the same data, asked through the same
+// `gc bd list`, `gc bd search` and `gc bd count`, carrying `--metadata-field
+// <k>=<gcg id>`, are projections over the same data, asked through the same
 // command, on the same city. The failure this pins is disagreement about what
 // happens when the class cannot be seen — one refusing with exit 1 while the
 // other answers `[]` with exit 0. Two failure semantics for one fact is worse
 // than either one alone, because an operator who learned the loud one trusts the
 // quiet one.
 //
-// The assertion is the correspondence, not the wording: BOTH exit non-zero,
-// BOTH name the id namespace that cannot be seen AND the binding it is served
-// from, and NEITHER reaches the ledger that cannot answer. Those three are what
+// The assertion is the correspondence, not the wording: ALL exit non-zero,
+// ALL name the id namespace that cannot be seen AND the binding it is served
+// from, and NONE reaches the ledger that cannot answer. Those three are what
 // an operator needs and what a script can rely on.
 //
 // This pin used to pair `list` against `gc bd dep tree <gcg id>`, whose refusal
@@ -608,6 +615,7 @@ func TestGcBdListRefusesAGraphClassProjectionOnASplitCity(t *testing.T) {
 func TestGcBdProjectionsAgreeOnAClassTheyCannotSee(t *testing.T) {
 	for name, args := range map[string][]string{
 		"list":   bdListGraphProjection,
+		"count":  {"count", "--metadata-field", "gc.root_bead_id=gcg-abc123", "--json"},
 		"search": {"search", "--metadata-field", "gc.root_bead_id=gcg-abc123", "--json"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -858,7 +866,7 @@ func TestGcBdHeartbeatOnARelocatedClassIDRefusesByOwnership(t *testing.T) {
 // the `list` fix would otherwise have moved one verb over.
 //
 // `bd ready` takes the same --metadata-field predicate as `bd list` (bd
-// registers it on exactly three verbs: list, ready, search) and answers no
+// registers it on exactly four verbs: list, count, ready, search) and answers no
 // match the same way — `[]`, exit 0. Before this, `gc bd ready --metadata-field
 // gc.root_bead_id=<gcg root>` ran that projection against the one ledger that
 // holds no gcg- row, on the same molecule where `gc bd list` had just refused,
@@ -1138,10 +1146,9 @@ func TestGcBdRefusalNamesTheOverride(t *testing.T) {
 // the completeness claim on bdRelocatedClassGuardedVerbs.
 //
 // --metadata-field is the only bd read flag whose value side is a key=value
-// predicate, and it is registered on exactly three subcommands. Two of them are
-// in bdflags, so this derives the requirement from the manifest rather than
-// restating a list: if bd grows a fourth and bdflags picks it up, this fails
-// instead of the guard silently covering two thirds of its own surface.
+// predicate. Derive its surface from both the static flag manifest and the
+// pinned command inventories: count is declared by the fork inventory without
+// a static manifest entry. A newly declared selector must not bypass the guard.
 //
 // A verb satisfies the requirement through EITHER map. The argv scan
 // (bdRelocatedClassGuardedVerbs) catches a selector that names a relocated
@@ -1165,8 +1172,14 @@ func TestBdRelocatedClassGuardCoversEverySelectorVerb(t *testing.T) {
 			t.Errorf("bd %q takes --metadata-field but is in neither bdRelocatedClassGuardedVerbs nor bdRelocatedClassBlindVerbs, so `gc bd %s --metadata-field <k>=<relocated id>` answers the empty set against a ledger that cannot hold the rows", sub, sub)
 		}
 	}
-	// bd search is not in bdflags (the manifest is generated from the
-	// subcommands gc's own lint check walks), so it is named explicitly.
+	for _, sub := range bdflags.CommandPaths() {
+		for _, flag := range bdflags.CommandFlagSpecs(sub) {
+			if flag.Long == "--metadata-field" && !refused(sub) {
+				t.Errorf("pinned bd %q declares --metadata-field without a relocated-class guard", sub)
+			}
+		}
+	}
+	// Keep the original search regression explicit alongside the inventory census.
 	if !refused("search") {
 		t.Error("`search` takes --metadata-field (cmd/bd/search.go) and is not guarded")
 	}

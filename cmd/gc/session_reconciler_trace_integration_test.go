@@ -104,7 +104,7 @@ func TestSessionReconcilerTraceLifecycleRecordsTick(t *testing.T) {
 		},
 		ScaleCheckCounts: map[string]int{"repo/polecat": 1},
 	}
-	cr.beadReconcileTick(context.Background(), result, sessionBeads, cycle, false)
+	cr.beadReconcileTick(context.Background(), newSeatWork(cr.workLegs()), result, sessionBeads, cycle, false)
 	if err := cycle.End(TraceCompletionCompleted, traceRecordPayload{"phase": "tick"}); err != nil {
 		t.Fatalf("cycle.End: %v", err)
 	}
@@ -244,6 +244,7 @@ func TestSessionReconcilerTraceLifecycleRecordsTick(t *testing.T) {
 }
 
 func TestSessionReconcilerTraceStartAndDrainSubOps(t *testing.T) {
+	testCity := t.TempDir()
 	cityDir := t.TempDir()
 	writeCityTOML(t, cityDir, "trace-town", "mayor")
 
@@ -349,7 +350,7 @@ func TestSessionReconcilerTraceStartAndDrainSubOps(t *testing.T) {
 		sp,
 		store,
 		"trace-town",
-		"",
+		testCity,
 		clock.Real{},
 		events.NewFake(),
 		5*time.Second,
@@ -383,7 +384,7 @@ func TestSessionReconcilerTraceStartAndDrainSubOps(t *testing.T) {
 	wakeEvals := map[string]wakeEvaluation{
 		drainBead.ID: {Reasons: nil},
 	}
-	advanceSessionDrainsWithSessionsTraced(
+	advanceSessionDrainsWithSessionsTraced(testCity,
 		drainTracker,
 		sp,
 		store,
@@ -607,7 +608,7 @@ func TestSessionReconcilerTraceGH1654WorkRequestedStartCandidates(t *testing.T) 
 				t.Fatal("BeginCycle returned nil")
 			}
 			cycle.syncArms(now, cfg)
-			cr := &CityRuntime{
+			cr := withLegacyWake(&CityRuntime{
 				cityPath:            cityDir,
 				cityName:            "trace-town",
 				cfg:                 cfg,
@@ -619,8 +620,8 @@ func TestSessionReconcilerTraceGH1654WorkRequestedStartCandidates(t *testing.T) 
 				pokeCh:              make(chan struct{}, 1),
 				stdout:              io.Discard,
 				stderr:              io.Discard,
-			}
-			cr.beadReconcileTick(context.Background(), dsResult, sessionBeads, cycle, false)
+			})
+			cr.beadReconcileTick(context.Background(), newSeatWork(cr.workLegs()), dsResult, sessionBeads, cycle, false)
 			if !cr.waitForAsyncStarts() {
 				t.Fatal("async starts did not finish")
 			}
@@ -672,7 +673,7 @@ func namedSessionPostKillTraceConfig() *config.City {
 	return &config.City{
 		Workspace: config.Workspace{Name: "trace-town"},
 		Session:   config.SessionConfig{Provider: "fake"},
-		Daemon:    config.DaemonConfig{ShutdownTimeout: "30s"},
+		Daemon:    config.DaemonConfig{ShutdownTimeout: "2m"},
 		Agents: []config.Agent{{
 			Name:              "dispatcher",
 			StartCommand:      "true",
@@ -698,7 +699,9 @@ func namedSessionPostKillTraceConfig() *config.City {
 // Daemon.ShutdownTimeout instead of inheriting the production default.
 func TestNamedSessionPostKillTraceConfigToleratesShardParallelLoad(t *testing.T) {
 	cfg := namedSessionPostKillTraceConfig()
-	const floor = 30 * time.Second
+	// The harness runs several shard jobs in parallel; 30s was measured to be
+	// too tight under that load (a 30.08s wait with async starts still running).
+	const floor = 2 * time.Minute
 	if got := cfg.Daemon.ShutdownTimeoutDuration(); got < floor {
 		t.Fatalf("namedSessionPostKillTraceConfig().Daemon.ShutdownTimeoutDuration() = %v, want >= %v "+
 			"(see ga-hgjlhi: the fixture must set an explicit, generous Daemon.ShutdownTimeout so "+

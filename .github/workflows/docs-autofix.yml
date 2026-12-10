@@ -1,11 +1,12 @@
 # Auto-fix stale generated reference docs on PRs.
 #
-# CI's preflight-generated job runs scripts/check-generated-docs-drift.sh,
-# which computes the exact regeneration patch (go run ./cmd/genschema) and
-# uploads it as the generated-docs-freshness-patch artifact when the docs are
-# stale. This workflow closes the loop: when a PR's CI run fails and left that
-# artifact, it pushes the regen commit to the PR branch (same-repo PRs) or
-# leaves an idempotent comment with the one-liner apply recipe (fork PRs).
+# The bazel workflow's unit lane runs //cmd/genschema:genschema_in_sync_test,
+# which computes the exact regeneration patch (cmd/genschema's output against
+# the committed docs) and, when the docs are stale, the lane uploads it as
+# the generated-docs-freshness-patch artifact. This workflow closes the loop:
+# when a PR's bazel run fails and left that artifact, it pushes the
+# regen commit to the PR branch (same-repo PRs) or leaves an idempotent
+# comment with the one-liner apply recipe (fork PRs).
 #
 # Ported from the beads project's docs-autofix pipeline; the security model is
 # unchanged. SECURITY MODEL: this runs with write permissions via
@@ -17,22 +18,23 @@
 # patch can at most rewrite generated doc files on its own PR branch.
 #
 # TOKEN NOTE: pushes made with the default GITHUB_TOKEN do not retrigger PR
-# checks. Configure a DOCS_AUTOFIX_TOKEN repo secret (fine-grained PAT or
-# GitHub App token with contents:write on this repo) for fully hands-off
-# operation on same-repo PRs; without it the pushed fix still lands but
-# checks need a manual re-run. Fork PRs always get the apply-recipe comment -
-# no token we hold can push to a fork.
+# checks; the fix still lands and the check needs a manual re-run. Upstream
+# mints a gastownhall-autofix App token for this push, but that App and its
+# `autofix` environment secrets belong to upstream's organisation and do not
+# exist in this fork: minting here failed the job outright (run 46665701726,
+# "The 'client-id' (or deprecated 'app-id') input must be set to a
+# non-empty string"). This fork therefore pushes with the workflow token,
+# which already carries `contents: write` above. Fork PRs always get the
+# apply-recipe comment - no token we hold can push to a fork.
 
 name: Docs Autofix
 
 on:
   workflow_run:
-    workflows: ["CI"]
+    workflows: ["bazel"]
     types: [completed]
 
 permissions:
-  contents: write
-  pull-requests: write
   actions: read
 
 concurrency:
@@ -43,9 +45,18 @@ jobs:
   autofix:
     name: Apply reference docs regeneration to PR
     if: >
+      github.repository == 'gastownhall/gascity' && (
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion == 'failure'
+      github.event.workflow_run.conclusion == 'failure')
     runs-on: ubuntu-latest
+    # Grants the job read access to this environment's secrets; its
+    # deployment-branch policy restricts that to jobs running on main
+    # (workflow_run always does), not to any PR branch.
+    environment: autofix
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
     steps:
       # Trusted side only: base repo default branch, never the PR head.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -81,9 +92,9 @@ jobs:
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           # Split tokens: gh api calls (PR lookup, comments) always use the
           # workflow token, which carries this job's pull-requests:write; the
-          # optional PAT is used ONLY for the git push, so it needs no more
-          # than contents:write.
+          # push uses the same workflow token and therefore does not retrigger
+          # PR checks (see TOKEN NOTE above).
           GH_TOKEN: ${{ github.token }}
-          PUSH_TOKEN: ${{ secrets.DOCS_AUTOFIX_TOKEN || github.token }}
-          AUTOFIX_TOKEN_KIND: ${{ secrets.DOCS_AUTOFIX_TOKEN && 'pat' || 'default' }}
+          PUSH_TOKEN: ${{ github.token }}
+          AUTOFIX_TOKEN_KIND: default
         run: ./scripts/docs-autofix-push.sh

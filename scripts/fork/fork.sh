@@ -72,48 +72,45 @@ fork_label() {
 
 cmd_sync() {
 	fetch_integration
-	local upstream_branch target base short
+	local upstream_branch target short main_root lane worktree
 	upstream_branch=$(gh repo view "$upstream" --json defaultBranchRef --jq .defaultBranchRef.name)
 	git fetch --no-tags "$upstream_url" "refs/heads/${upstream_branch}:refs/remotes/upstream-sync/${upstream_branch}"
 	target=$(git rev-parse "refs/remotes/upstream-sync/${upstream_branch}")
-	# The fork delta is everything since the upstream commit last merged in.
-	base=$(git merge-base "$target" "origin/${integration}")
-	if [[ "$target" == "$base" ]]; then
+	if git merge-base --is-ancestor "$target" "origin/${integration}"; then
 		echo "fork.sh: already at upstream ${upstream_branch} ${target}"
 		return 0
 	fi
 	short=$(git rev-parse --short=9 "$target")
-
-	local main_root lane worktree patch
 	main_root=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-	lane="lane/${integration}-${upstream_branch}-${short}"
-	worktree="$(dirname "$main_root")/worktrees/$(basename "$main_root")/lane-${integration}-${upstream_branch}-${short}"
-	patch=$(mktemp)
-	git diff --binary "$base" "origin/${integration}" >"$patch"
+	lane="sync/${integration}-${upstream_branch}-${short}"
+	worktree="$(dirname "$main_root")/worktrees/$(basename "$main_root")-sync-${short}"
 
-	git worktree add -b "$lane" "$worktree" "$target"
-	git -C "$worktree" merge --no-ff -s ours "origin/${integration}" \
-		-m "merge ${integration} history into upstream ${upstream_branch} ${short} (tree stays upstream)"
-	git -C "$worktree" apply --3way --index "$patch"
-	rm -f "$patch"
-	git -C "$worktree" commit -m "re-apply the fork delta onto upstream ${upstream_branch} ${short}"
+	# Lanes integrate by merge, never by replay: cut from the integration
+	# branch and merge upstream in with --no-ff. A conflict stops here for
+	# resolution at its cause in the worktree, followed by the gates.
+	git worktree add -b "$lane" "$worktree" "origin/${integration}"
+	git -C "$worktree" merge --no-ff "$target" \
+		-m "merge upstream ${upstream_branch} ${short} into ${integration}" ||
+		die "merge conflicts in ${worktree}: resolve them at their cause, commit, run the gates, then push ${lane}"
 	if grep -q '^BD_FORK_VERSION=' "$worktree/deps.env" 2>/dev/null; then
 		(cd "$worktree" && "$worktree/scripts/fork/fork.sh" pair)
 		git -C "$worktree" add go.mod go.sum deps.env
-		git -C "$worktree" commit -m "refresh the bd fork pairing on upstream ${upstream_branch} ${short}"
+		git -C "$worktree" diff --cached --quiet ||
+			git -C "$worktree" commit -m "refresh the bd fork pairing on upstream ${upstream_branch} ${short}"
 	fi
 	git -C "$worktree" push -u origin "$lane"
 	gh pr create -R "$self" --base "$integration" --head "$lane" --draft \
-		--title "Sync ${integration} with upstream ${upstream_branch} ${short}" \
-		--body "Upstream ${upstream_branch} ${target} with the fork delta re-applied (\`git diff ${base} origin/${integration}\`). Created by scripts/fork/fork.sh sync; see FORK.md."
+		--title "Merge upstream ${upstream_branch} ${short} into ${integration}" \
+		--body "Merges upstream ${upstream_branch} ${target} into ${integration} with --no-ff. Created by scripts/fork/fork.sh sync; see FORK.md."
 }
 
 require_integration_head() {
 	fetch_integration
 	[[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/${integration}")" ]] ||
 		die "checkout HEAD must equal origin/${integration}; integrate and validate before publishing"
-	git diff --quiet && git diff --cached --quiet ||
+	if ! git diff --quiet || ! git diff --cached --quiet; then
 		die "tracked changes must be committed and integrated before publishing"
+	fi
 }
 
 cmd_release() {
@@ -159,6 +156,7 @@ cmd_pair() {
 	[[ -f deps.env ]] || die "pair needs deps.env"
 	local module="github.com/steveyegge/beads" required fork_repo tag
 	required=$(go list -m -f '{{.Version}}' "$module") || die "go.mod does not require $module"
+	[[ "$required" =~ $release_re ]] || die "linked beads version must be a release, got: $required"
 	# The bd fork is this fork owner's fork of the repository the module lives in.
 	local module_repo owner
 	module_repo=$(gh api "repos/${module#github.com/}" --jq .full_name)
@@ -167,16 +165,35 @@ cmd_pair() {
 	[[ -n "$fork_repo" ]] || die "$owner has no fork of $module_repo"
 	tag="${1:-}"
 	if [[ -z "$tag" ]]; then
-		tag=$(gh release list -R "$fork_repo" --limit 100 --json tagName --jq '.[].tagName' | grep -E "^${required}-f[a-z]\.[0-9]+$" | sort -rV | head -n 1)
+		local releases candidate
+		releases=$(gh api "repos/${fork_repo}/releases" --paginate --slurp |
+			jq -r 'add | sort_by(.published_at) | reverse | .[] | select(.draft == false and ((.published_at // "") != "")) | .tag_name') ||
+			die "could not list published releases of $fork_repo"
+		while IFS= read -r candidate; do
+			if [[ "$candidate" == "$required"-* && "${candidate#"$required"-}" =~ ^(dc|f[a-z])\.[0-9]+$ ]]; then
+				tag=$candidate
+				break
+			fi
+		done <<<"$releases"
 	fi
-	[[ "$tag" =~ ^${required}-f[a-z]\.[0-9]+$ ]] || die "bd fork tag must be ${required}-f<letter>.N (the linked version), got: ${tag:-none}"
+	[[ "$tag" == "$required"-* && "${tag#"$required"-}" =~ ^(dc|f[a-z])\.[0-9]+$ ]] ||
+		die "bd fork tag must be ${required}-dc.N or ${required}-f<letter>.N (the linked version), got: ${tag:-none}"
+	local release
+	release=$(gh release view "$tag" -R "$fork_repo" --json tagName,isDraft,publishedAt) ||
+		die "$fork_repo $tag must be a published release"
+	jq -e --arg tag "$tag" '.tagName == $tag and .isDraft == false and ((.publishedAt // "") != "")' <<<"$release" >/dev/null ||
+		die "$fork_repo $tag must be a published release"
 	go mod edit -replace "${module}=github.com/${fork_repo}@${tag}"
 	go mod tidy
-	local key
-	for key in BD_FORK_MODULE BD_FORK_VERSION; do
-		sed -i "/^${key}=/d" deps.env
-	done
-	printf 'BD_FORK_MODULE=github.com/%s\nBD_FORK_VERSION=%s\n' "$fork_repo" "$tag" >>deps.env
+	local deps_tmp cleanup
+	deps_tmp=$(mktemp "${repo_root}/.deps.env.XXXXXX")
+	printf -v cleanup 'rm -f -- %q' "$deps_tmp"
+	trap "$cleanup" EXIT
+	cp -p deps.env "$deps_tmp"
+	sed '/^BD_FORK_MODULE=/d; /^BD_FORK_VERSION=/d' deps.env >"$deps_tmp"
+	printf 'BD_FORK_MODULE=github.com/%s\nBD_FORK_VERSION=%s\n' "$fork_repo" "$tag" >>"$deps_tmp"
+	mv -f "$deps_tmp" deps.env
+	trap - EXIT
 	go list -m "$module"
 	make check-gomod-replace
 }

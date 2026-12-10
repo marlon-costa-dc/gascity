@@ -1,3 +1,10 @@
+//go:build unix
+
+// The orphan the production filter looks for is defined by re-parenting to
+// pid 1 and is identified by reading /proc. Windows has neither: there is no
+// init to inherit an orphan, and /proc is deliberately never consulted there
+// because C:\proc is writable by any local user (see pidutil/procfs_windows.go).
+
 package workspacesvc
 
 import (
@@ -53,21 +60,18 @@ func spawnOrphanForTest(t *testing.T, argv []string, extraEnv []string) int {
 	}
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 
-	wantParent := detectUserSubreaperPID(os.Getpid())
-	if wantParent <= 1 {
-		wantParent = 1
-	}
+	subreapers := detectSubreapersForTest(t)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		ppid, err := processParentPIDForTest(pid)
 		if err != nil {
 			t.Fatalf("orphan %d exited before re-parenting: %v", pid, err)
 		}
-		if ppid == wantParent {
+		if pidutil.IsReparentedOrphan(ppid, subreapers) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("orphan %d re-parented to %d, want init or detected user subreaper %d", pid, ppid, wantParent)
+			t.Fatalf("orphan %d re-parented to %d, want init or detected subreapers %v", pid, ppid, subreapers)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -98,9 +102,19 @@ func processParentPIDForTest(pid int) (int, error) {
 	return strconv.Atoi(fields[1])
 }
 
-func orphanIdentityForTest(serviceName, stateRoot string, command []string) orphanIdentity {
+func detectSubreapersForTest(t *testing.T) pidutil.Subreapers {
+	t.Helper()
+	subreapers, err := pidutil.DetectSubreapers()
+	if err != nil {
+		t.Fatalf("detect orphan adopters: %v", err)
+	}
+	return subreapers
+}
+
+func orphanIdentityForTest(t *testing.T, serviceName, stateRoot string, command []string) orphanIdentity {
+	t.Helper()
 	id := newOrphanIdentity(serviceName, stateRoot, command)
-	id.subreaperPID = detectUserSubreaperPID(os.Getpid())
+	id.subreapers = detectSubreapersForTest(t)
 	return id
 }
 
@@ -229,15 +243,19 @@ func TestFindOrphanedServiceProcessesSkipsWhenSweeperIsInit(t *testing.T) {
 	marker := fmt.Sprintf("86342.0%d", os.Getpid())
 	stateRoot := t.TempDir()
 	command := []string{"sleep", marker}
-	id := orphanIdentityForTest("orphan-reap-test", stateRoot, command)
+	id := orphanIdentityForTest(t, "orphan-reap-test", stateRoot, command)
 	pid := spawnOrphanForTest(t, command, []string{
 		"GC_SERVICE_NAME=orphan-reap-test",
 		"GC_SERVICE_STATE_ROOT=" + stateRoot,
 	})
 
 	// Sanity: a normal (non-init) sweeper sees the seeded orphan.
+	normalFound, err := findOrphanedServiceProcessesFrom(os.Getpid(), id)
+	if err != nil {
+		t.Fatalf("normal sweep: %v", err)
+	}
 	found := false
-	for _, got := range findOrphanedServiceProcessesFrom(os.Getpid(), id) {
+	for _, got := range normalFound {
 		if got == pid {
 			found = true
 			break
@@ -247,8 +265,12 @@ func TestFindOrphanedServiceProcessesSkipsWhenSweeperIsInit(t *testing.T) {
 		t.Fatalf("normal sweep did not find seeded orphan %d", pid)
 	}
 
-	if got := findOrphanedServiceProcessesFrom(1, id); len(got) != 0 {
-		t.Fatalf("pid-1 sweep returned %v, want none", got)
+	initFound, err := findOrphanedServiceProcessesFrom(1, id)
+	if err != nil {
+		t.Fatalf("pid-1 sweep: %v", err)
+	}
+	if len(initFound) != 0 {
+		t.Fatalf("pid-1 sweep returned %v, want none", initFound)
 	}
 	if !processAliveForTest(pid) {
 		t.Fatalf("orphan %d died during find-only sweeps", pid)
@@ -273,16 +295,16 @@ func TestLiveMatchingOrphansDropsIdentityMismatch(t *testing.T) {
 	})
 
 	for name, id := range map[string]orphanIdentity{
-		"command mismatch":    orphanIdentityForTest("orphan-reap-test", stateRoot, []string{"sleep", "not-" + marker}),
-		"service mismatch":    orphanIdentityForTest("some-other-service", stateRoot, command),
-		"state-root mismatch": orphanIdentityForTest("orphan-reap-test", stateRoot+"-other-city", command),
+		"command mismatch":    orphanIdentityForTest(t, "orphan-reap-test", stateRoot, []string{"sleep", "not-" + marker}),
+		"service mismatch":    orphanIdentityForTest(t, "some-other-service", stateRoot, command),
+		"state-root mismatch": orphanIdentityForTest(t, "orphan-reap-test", stateRoot+"-other-city", command),
 	} {
 		if got := liveMatchingOrphans([]int{pid}, id); len(got) != 0 {
 			t.Errorf("%s: liveMatchingOrphans kept pid %d: %v", name, pid, got)
 		}
 	}
 
-	if got := liveMatchingOrphans([]int{pid}, orphanIdentityForTest("orphan-reap-test", stateRoot, command)); len(got) != 1 {
+	if got := liveMatchingOrphans([]int{pid}, orphanIdentityForTest(t, "orphan-reap-test", stateRoot, command)); len(got) != 1 {
 		t.Fatalf("liveMatchingOrphans dropped live matching pid %d: %v", pid, got)
 	}
 }
@@ -399,65 +421,25 @@ func TestProxyProcessStartReapsOrphanedDuplicates(t *testing.T) {
 
 func TestParentIsSubreaper(t *testing.T) {
 	tests := []struct {
-		name         string
-		subreaperPID int
-		ppid         int
-		want         bool
+		name       string
+		subreapers []int
+		ppid       int
+		want       bool
 	}{
-		{name: "init always counts", subreaperPID: 0, ppid: 1, want: true},
-		{name: "init counts even with subreaper set", subreaperPID: 900, ppid: 1, want: true},
-		{name: "systemd --user subreaper counts", subreaperPID: 900, ppid: 900, want: true},
-		{name: "live supervisor pid does not count", subreaperPID: 900, ppid: 1234, want: false},
-		{name: "no subreaper detected -> only init", subreaperPID: 0, ppid: 900, want: false},
-		{name: "subreaper pid 1 is ignored as a subreaper key", subreaperPID: 1, ppid: 1234, want: false},
+		{name: "init always counts", ppid: 1, want: true},
+		{name: "init counts even with subreapers set", subreapers: []int{900}, ppid: 1, want: true},
+		{name: "systemd --user subreaper counts", subreapers: []int{900}, ppid: 900, want: true},
+		{name: "any ancestor subreaper counts", subreapers: []int{700, 900}, ppid: 700, want: true},
+		{name: "live supervisor pid does not count", subreapers: []int{900}, ppid: 1234, want: false},
+		{name: "no subreaper detected -> only init", ppid: 900, want: false},
+		{name: "subreaper pid 1 is ignored as a subreaper key", subreapers: []int{1}, ppid: 1234, want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			id := orphanIdentity{subreaperPID: tt.subreaperPID}
+			id := orphanIdentity{subreapers: pidutil.NewSubreapers(tt.subreapers...)}
 			if got := id.parentIsSubreaper(tt.ppid); got != tt.want {
-				t.Fatalf("parentIsSubreaper(%d) with subreaperPID=%d = %v, want %v", tt.ppid, tt.subreaperPID, got, tt.want)
+				t.Fatalf("parentIsSubreaper(%d) with subreapers=%v = %v, want %v", tt.ppid, tt.subreapers, got, tt.want)
 			}
 		})
 	}
-}
-
-func TestDetectUserSubreaperPID(t *testing.T) {
-	// Ancestry: self(500) -> shell(400) -> systemd --user(900) -> systemd(1).
-	t.Run("finds systemd --user manager", func(t *testing.T) {
-		parents := map[int]int{500: 400, 400: 900, 900: 1}
-		comms := map[int]string{400: "bash", 900: "systemd", 1: "systemd"}
-		parentOf := func(pid int) (int, error) { return parents[pid], nil }
-		commOf := func(pid int) string { return comms[pid] }
-		if got := detectUserSubreaperPIDWith(500, parentOf, commOf); got != 900 {
-			t.Fatalf("detectUserSubreaperPID = %d, want 900", got)
-		}
-	})
-
-	t.Run("plain init host returns 0", func(t *testing.T) {
-		// self(500) -> supervisor(400) -> init(1); only systemd is pid 1.
-		parents := map[int]int{500: 400, 400: 1}
-		comms := map[int]string{400: "gc", 1: "systemd"}
-		parentOf := func(pid int) (int, error) { return parents[pid], nil }
-		commOf := func(pid int) string { return comms[pid] }
-		if got := detectUserSubreaperPIDWith(500, parentOf, commOf); got != 0 {
-			t.Fatalf("detectUserSubreaperPID = %d, want 0 (no user subreaper)", got)
-		}
-	})
-
-	t.Run("unreadable parent returns 0", func(t *testing.T) {
-		parentOf := func(int) (int, error) { return 0, fmt.Errorf("no /proc") }
-		commOf := func(int) string { return "" }
-		if got := detectUserSubreaperPIDWith(500, parentOf, commOf); got != 0 {
-			t.Fatalf("detectUserSubreaperPID = %d, want 0", got)
-		}
-	})
-
-	t.Run("cyclic ancestry terminates", func(t *testing.T) {
-		// Malformed /proc reporting a cycle must not loop forever.
-		parentOf := func(int) (int, error) { return 700, nil }
-		commOf := func(int) string { return "notsystemd" }
-		if got := detectUserSubreaperPIDWith(700, parentOf, commOf); got != 0 {
-			t.Fatalf("detectUserSubreaperPID = %d, want 0", got)
-		}
-	})
 }

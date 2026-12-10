@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,6 +174,16 @@ func TestManagedDoltScopeWatchdogKillsServerWhenScopeDeleted(t *testing.T) {
 // exits — proving the watchdog supervises independently of its spawner,
 // exactly the production lifecycle (gc exits, the watchdog stays).
 func TestManagedDoltScopeWatchdogHelper(t *testing.T) {
+	if os.Getenv("GC_TEST_MANAGED_DOLT_HELPER") == "scope-watchdog-termination-child" {
+		var token string
+		if _, err := fmt.Fscanln(os.Stdin, &token); err != nil {
+			t.Fatalf("read release token: %v", err)
+		}
+		if token != "release" {
+			t.Fatalf("release token = %q, want release", token)
+		}
+		return
+	}
 	if os.Getenv("GC_TEST_MANAGED_DOLT_HELPER") != "scope-watchdog" {
 		t.Skip("helper process only")
 	}
@@ -402,37 +416,90 @@ func TestManagedDoltScopeWatchdogDoesNotInheritSessionIdentity(t *testing.T) {
 	}
 }
 
-// waitForProcEnviron reads /proc/<pid>/environ once the process has settled
-// on its final image. The kernel reports an empty environ for the window
-// inside execve, and the fake dolt execs twice (sh, then sleep), so a read
-// that lands there proves nothing; a settled process always carries a
-// non-empty environ here because the spawn path propagates PATH.
+// waitForProcEnviron reads /proc/<pid>/environ from one settled image and
+// fails the test when none settles within 5s. readSettledProcEnviron says
+// which reads are refused.
 func waitForProcEnviron(t *testing.T, pid int) map[string]string {
 	t.Helper()
-	path := filepath.Join("/proc", strconv.Itoa(pid), "environ")
-	deadline := time.After(5 * time.Second)
+	env, err := readSettledProcEnviron(pid, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+// readSettledProcEnviron reads /proc/<pid>/environ until one read comes from
+// a settled image. The fake dolt execs twice (sh, then sleep), and a read can
+// be unusable four ways while that happens:
+//
+//   - Inside execve the kernel reports an empty environ.
+//   - From Linux 7.2 the open fails with EACCES while an execve is in flight.
+//     exec_mmap installs a fresh task_exec_state whose dumpable mode is
+//     TASK_DUMPABLE_OFF, begin_new_exec sets TASK_DUMPABLE_OWNER only later,
+//     and procfs derives the file's owner from that mode without taking
+//     exec_update_lock, so for the window the file is owned by root.
+//   - A read spanning an exec is torn. os.ReadFile needs several read(2)s for
+//     an environment past 512 bytes; the first chunk comes from the old image
+//     and the next hits EOF on its torn-down address space.
+//   - bash imports its environment at startup by overwriting each entry's '='
+//     with a NUL in place and restoring it afterwards, so a read in that
+//     window splits one NAME=VALUE entry into NAME and VALUE.
+//
+// A read is accepted only when /proc/<pid>/exe is the same before and after
+// it and parseSettledEnviron accepts the data. EACCES is retried like the
+// other windows; one that outlasts the timeout is returned, so a process that
+// stays unreadable still fails the caller.
+func readSettledProcEnviron(pid int, timeout time.Duration) (map[string]string, error) {
+	procDir := filepath.Join("/proc", strconv.Itoa(pid))
+	deadline := time.After(timeout)
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		data, err := os.ReadFile(path)
+		exeBefore, err := os.Readlink(filepath.Join(procDir, "exe"))
 		if err != nil {
-			t.Fatalf("read environ for pid %d: %v", pid, err)
+			return nil, fmt.Errorf("read exe for pid %d: %w", pid, err)
 		}
-		if len(data) > 0 {
-			env := make(map[string]string)
-			for _, entry := range strings.Split(string(data), "\x00") {
-				if key, value, ok := strings.Cut(entry, "="); ok && key != "" {
-					env[key] = value
-				}
+		var unsettled string
+		data, err := os.ReadFile(filepath.Join(procDir, "environ"))
+		switch {
+		case errors.Is(err, fs.ErrPermission):
+			unsettled = err.Error()
+		case err != nil:
+			return nil, fmt.Errorf("read environ for pid %d: %w", pid, err)
+		default:
+			exeAfter, err := os.Readlink(filepath.Join(procDir, "exe"))
+			if err != nil {
+				return nil, fmt.Errorf("read exe for pid %d: %w", pid, err)
 			}
-			return env
+			if env, ok := parseSettledEnviron(data); ok && exeBefore == exeAfter {
+				return env, nil
+			}
+			unsettled = fmt.Sprintf("%d bytes, exe %q before and %q after", len(data), exeBefore, exeAfter)
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("pid %d environ still empty after 5s", pid)
+			return nil, fmt.Errorf("pid %d environ never settled within %s (last read: %s)", pid, timeout, unsettled)
 		case <-tick.C:
 		}
 	}
+}
+
+// parseSettledEnviron parses raw /proc/<pid>/environ data. It refuses the
+// shapes a read of an image mid-exec or mid-import takes: empty, not ending
+// on an entry terminator, or holding an entry with no '=' or an empty name.
+func parseSettledEnviron(data []byte) (map[string]string, bool) {
+	if len(data) == 0 || data[len(data)-1] != 0 {
+		return nil, false
+	}
+	env := make(map[string]string)
+	for _, entry := range strings.Split(string(data[:len(data)-1]), "\x00") {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || key == "" {
+			return nil, false
+		}
+		env[key] = value
+	}
+	return env, true
 }
 
 // TestRunManagedDoltScopeWatchdogUsage pins the argv contract.
@@ -450,6 +517,72 @@ func TestRunManagedDoltScopeWatchdogUsage(t *testing.T) {
 	}
 	if code := runManagedDoltScopeWatchdog([]string{" ", "log", "city"}, devnull, devnull); code != 2 {
 		t.Errorf("blank config exit = %d, want 2", code)
+	}
+}
+
+func startManagedDoltScopeWatchdogTestChild(t *testing.T) (*exec.Cmd, io.WriteCloser) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestManagedDoltScopeWatchdogHelper$")
+	cmd.Env = sanitizedBaseEnv("GC_TEST_MANAGED_DOLT_HELPER=scope-watchdog-termination-child")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		_ = input.Close()
+		t.Fatalf("start controlled child: %v", err)
+	}
+	return cmd, input
+}
+
+func TestFinishManagedDoltScopeWatchdogTerminationReturnsOnError(t *testing.T) {
+	cmd, input := startManagedDoltScopeWatchdogTestChild(t)
+	pid := cmd.Process.Pid
+	done := make(chan error, 1)
+	reaped := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = cmd.Wait()
+		done <- waitErr
+		close(reaped)
+	}()
+	var log bytes.Buffer
+	result := make(chan int, 1)
+	finished := make(chan struct{})
+	t.Cleanup(func() {
+		_ = input.Close()
+		_ = cmd.Process.Kill()
+		<-reaped
+		<-finished
+	})
+	deadline := time.After(2 * time.Second)
+	go func() {
+		defer close(finished)
+		result <- finishManagedDoltScopeWatchdogTermination(done, errors.New("lock ownership unavailable"), &log, pid)
+	}()
+	select {
+	case code := <-result:
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1", code)
+		}
+	case <-deadline:
+		t.Fatal("termination error blocked waiting for a child that may never exit")
+	}
+	if got := log.String(); !strings.Contains(got, "lock ownership unavailable") || !strings.Contains(got, strconv.Itoa(pid)) {
+		t.Fatalf("log = %q, want pid and termination error", got)
+	}
+	if _, err := input.Write([]byte("release\n")); err != nil {
+		t.Fatalf("child did not survive the termination refusal: %v", err)
+	}
+	select {
+	case <-reaped:
+		if waitErr != nil {
+			t.Fatalf("child did not exit normally after release: %v", waitErr)
+		}
+	case <-deadline:
+		t.Fatal("controlled child did not exit after release")
 	}
 }
 
@@ -477,11 +610,8 @@ func TestTerminateManagedDoltScopeWatchdogChildSkipsReusedPID(t *testing.T) {
 	})
 
 	// Matching snapshot (3333 == mocked re-read): the child is signaled and a
-	// sleep dies on SIGTERM (a zombie reads as not-alive).
-	matching := exec.Command("sleep", "60")
-	if err := matching.Start(); err != nil {
-		t.Fatalf("start matching child: %v", err)
-	}
+	// child dies on SIGTERM (a zombie reads as not-alive).
+	matching, _ := startManagedDoltScopeWatchdogTestChild(t)
 	matchingPID := matching.Process.Pid
 	t.Cleanup(func() {
 		_ = matching.Process.Kill()
@@ -496,10 +626,7 @@ func TestTerminateManagedDoltScopeWatchdogChildSkipsReusedPID(t *testing.T) {
 
 	// Reused snapshot (1111 != mocked re-read 3333): the PID was reaped and the
 	// number reused, so the guard must leave the live process untouched.
-	reused := exec.Command("sleep", "60")
-	if err := reused.Start(); err != nil {
-		t.Fatalf("start reused child: %v", err)
-	}
+	reused, _ := startManagedDoltScopeWatchdogTestChild(t)
 	reusedPID := reused.Process.Pid
 	t.Cleanup(func() {
 		_ = reused.Process.Kill()
@@ -513,4 +640,26 @@ func TestTerminateManagedDoltScopeWatchdogChildSkipsReusedPID(t *testing.T) {
 	if !pidAlive(reusedPID) {
 		t.Fatalf("watchdog reap signaled reused dolt child pid %d; identity guard not enforced", reusedPID)
 	}
+}
+
+func startScopeWatchdogForFailedSpawn(city, configFile, logPath string, logFile *os.File) error {
+	_, err := startManagedDoltSQLServerWithScopeWatchdogEnv(city, configFile, logPath, logFile, os.Environ())
+	return err
+}
+
+// TestStartManagedDoltSQLServerWithScopeWatchdogSkipsReusedPIDOnHandshakeFailure
+// pins the ga-llfl37 fix for the production scope watchdog: when its start
+// handshake fails, the cleanup that terminates the watchdog must be guarded by
+// the identity snapshotted right after cmd.Start(), not signal by bare PID.
+func TestStartManagedDoltSQLServerWithScopeWatchdogSkipsReusedPIDOnHandshakeFailure(t *testing.T) {
+	signaled, logged := runFailedWatchdogSpawn(t, true, startScopeWatchdogForFailedSpawn)
+	assertFailedWatchdogSpawnSkippedReusedPID(t, signaled, logged)
+}
+
+// TestStartManagedDoltSQLServerWithScopeWatchdogTerminatesWatchdogOnHandshakeFailure
+// is the happy-path companion: the guard must not stop cleanup of the watchdog
+// this call spawned.
+func TestStartManagedDoltSQLServerWithScopeWatchdogTerminatesWatchdogOnHandshakeFailure(t *testing.T) {
+	signaled, logged := runFailedWatchdogSpawn(t, false, startScopeWatchdogForFailedSpawn)
+	assertFailedWatchdogSpawnTerminated(t, signaled, logged)
 }

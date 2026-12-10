@@ -2,6 +2,7 @@ package convergence
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,15 @@ import (
 	"github.com/gastownhall/gascity/internal/gchome"
 	"github.com/gastownhall/gascity/internal/testutil"
 )
+
+func requireConditionEnviron(t *testing.T, env ConditionEnv) []string {
+	t.Helper()
+	vars, err := env.Environ()
+	if err != nil {
+		t.Fatalf("Environ(): %v", err)
+	}
+	return vars
+}
 
 func TestConditionEnvEnviron(t *testing.T) {
 	t.Setenv("GC_HOME", "/operator/gc-home")
@@ -32,7 +42,7 @@ func TestConditionEnvEnviron(t *testing.T) {
 		AgentModel:           "claude-3",
 	}
 
-	vars := env.Environ()
+	vars := requireConditionEnviron(t, env)
 	lookup := make(map[string]string)
 	for _, v := range vars {
 		parts := strings.SplitN(v, "=", 2)
@@ -83,10 +93,116 @@ func TestConditionEnvEnviron(t *testing.T) {
 	}
 }
 
+func TestConditionEnvEnvironAbsolutizesRelativeGCHome(t *testing.T) {
+	controllerDir := t.TempDir()
+	t.Chdir(controllerDir)
+	t.Setenv("GC_HOME", filepath.Join("relative", "gc-home"))
+
+	env := ConditionEnv{CityPath: t.TempDir()}
+	vars := requireConditionEnviron(t, env)
+	lookup := make(map[string]string)
+	for _, v := range vars {
+		parts := strings.SplitN(v, "=", 2)
+		if len(parts) == 2 {
+			lookup[parts[0]] = parts[1]
+		}
+	}
+
+	want := filepath.Join(controllerDir, "relative", "gc-home")
+	testutil.AssertSamePath(t, lookup["GC_HOME"], want)
+}
+
+func TestConditionEnvEnvironFromRemovedCWD(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cannot remove the process working directory on Windows")
+	}
+	controllerDir := t.TempDir()
+	t.Chdir(controllerDir)
+	t.Setenv("GC_HOME", filepath.Join("relative", "gc-home"))
+	cityDir := t.TempDir()
+	marker := filepath.Join(cityDir, "script-ran")
+	script := filepath.Join(cityDir, "print-home.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf ran > script-ran\nprintf '%s\\n' \"$GC_HOME\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(controllerDir); err != nil {
+		t.Fatalf("remove controller directory: %v", err)
+	}
+
+	cwd, cwdErr := os.Getwd()
+	result := RunCondition(context.Background(), script, ConditionEnv{CityPath: cityDir, WorkDir: cityDir}, time.Second, 0)
+	if cwdErr != nil {
+		if !errors.Is(cwdErr, os.ErrNotExist) {
+			t.Fatalf("Getwd(): %v, want a removed working directory", cwdErr)
+		}
+		if result.Outcome != GateError {
+			t.Fatalf("RunCondition() outcome = %q, want %q", result.Outcome, GateError)
+		}
+		if !strings.Contains(result.Stderr, "resolve GC_HOME") {
+			t.Fatalf("RunCondition() stderr = %q, want GC_HOME resolution context", result.Stderr)
+		}
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("gate script ran before GC_HOME resolution failed: stat marker: %v", err)
+		}
+		return
+	}
+	if !filepath.IsAbs(cwd) {
+		t.Fatalf("Getwd() = %q, want an absolute path", cwd)
+	}
+	if result.Outcome != GatePass {
+		t.Fatalf("RunCondition() outcome = %q, want %q (stderr %q)", result.Outcome, GatePass, result.Stderr)
+	}
+	want := filepath.Join(cwd, "relative", "gc-home")
+	if got := strings.TrimSuffix(result.Stdout, "\n"); got != want {
+		t.Fatalf("gate GC_HOME = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("gate script did not run with a resolved GC_HOME: %v", err)
+	}
+}
+
+// TestRunConditionRelativeGCHomeStableAcrossWorkDir runs a real gate child
+// whose working directory differs from the controller's, the shape of
+// gastownhall/gascity#4859: a relative GC_HOME must reach the child already
+// resolved against the controller cwd, and so must every PATH entry.
+func TestRunConditionRelativeGCHomeStableAcrossWorkDir(t *testing.T) {
+	controllerDir := t.TempDir()
+	t.Chdir(controllerDir)
+	t.Setenv("GC_HOME", filepath.Join("relative", "gc-home"))
+
+	cityDir := t.TempDir()
+	workDir := filepath.Join(cityDir, "work")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(cityDir, "print-env.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$GC_HOME\"\nprintf '%s\\n' \"$PATH\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	result := RunCondition(context.Background(), script, ConditionEnv{CityPath: cityDir, WorkDir: workDir}, 5*time.Second, 0)
+	if result.Outcome != GatePass {
+		t.Fatalf("Outcome = %q, want %q (stderr %q)", result.Outcome, GatePass, result.Stderr)
+	}
+	lines := strings.Split(strings.TrimRight(result.Stdout, "\n"), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("Stdout = %q, want GC_HOME and PATH lines", result.Stdout)
+	}
+	testutil.AssertSamePath(t, lines[0], filepath.Join(controllerDir, "relative", "gc-home"))
+	for _, entry := range strings.Split(lines[1], ":") {
+		if !filepath.IsAbs(entry) {
+			t.Errorf("PATH entry %q is relative; PATH = %q", entry, lines[1])
+		}
+	}
+}
+
 func TestConditionGCHomeFallbackIsNotSharedTempDir(t *testing.T) {
 	t.Setenv("GC_HOME", "")
 
-	got := conditionGCHome()
+	got, err := conditionGCHome()
+	if err != nil {
+		t.Fatalf("conditionGCHome(): %v", err)
+	}
 	if got == filepath.Join(os.TempDir(), ".gc") {
 		t.Fatalf("conditionGCHome() = %q, must not be the shared world-writable temp home (gastownhall/gascity#3506)", got)
 	}
@@ -104,7 +220,7 @@ func TestConditionEnvEnvironOptionalEmpty(t *testing.T) {
 		// ArtifactDir, DocPath, AgentVerdict, AgentProvider, AgentModel all empty.
 	}
 
-	vars := env.Environ()
+	vars := requireConditionEnviron(t, env)
 	lookup := make(map[string]string)
 	for _, v := range vars {
 		parts := strings.SplitN(v, "=", 2)
@@ -142,7 +258,7 @@ func TestConditionEnvEnvironPreservesIntegrationRealBD(t *testing.T) {
 		ArtifactDir: "/tmp/art",
 	}
 
-	vars := env.Environ()
+	vars := requireConditionEnviron(t, env)
 	lookup := make(map[string]string)
 	for _, v := range vars {
 		parts := strings.SplitN(v, "=", 2)
@@ -164,7 +280,7 @@ func TestConditionEnvEnvironUsesStorePathForBeadsDir(t *testing.T) {
 		StorePath: "/rig",
 	}
 
-	vars := env.Environ()
+	vars := requireConditionEnviron(t, env)
 	lookup := make(map[string]string)
 	for _, v := range vars {
 		parts := strings.SplitN(v, "=", 2)
@@ -195,7 +311,7 @@ func TestConditionEnvEnvironPreservesDoltConnection(t *testing.T) {
 		CityPath:  "/city",
 	}
 
-	vars := env.Environ()
+	vars := requireConditionEnviron(t, env)
 	lookup := make(map[string]string)
 	for _, v := range vars {
 		parts := strings.SplitN(v, "=", 2)
@@ -797,8 +913,22 @@ func TestConditionPATHUsesResolvedToolDirs(t *testing.T) {
 	}
 
 	got := conditionPATH()
-	if !strings.HasPrefix(got, toolDir+":") && got != toolDir {
-		t.Fatalf("conditionPATH() = %q, want prefix %q", got, toolDir)
+	if !strings.Contains(":"+got+":", ":"+toolDir+":") {
+		t.Fatalf("conditionPATH() = %q, want it to include the resolved tool dir %q", got, toolDir)
+	}
+	for _, name := range []string{"bd", "gc"} {
+		found, ok := firstExecutableOnPATH(got, name)
+		if !ok {
+			t.Fatalf("resolve %s on %q: not found", name, got)
+		}
+		resolved, err := filepath.EvalSymlinks(found)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, _ := filepath.EvalSymlinks(filepath.Join(toolDir, name))
+		if resolved != want {
+			t.Errorf("gate %s resolves to %q, want %q", name, resolved, want)
+		}
 	}
 }
 
@@ -982,14 +1112,23 @@ func TestRunConditionEnvVarsAvailable(t *testing.T) {
 // The gate PATH is built from the given search PATH, not the caller's own: a
 // diagnostic reproducing the controller's gates passes the controller's PATH.
 func TestConditionPATHForResolvesToolsAgainstTheGivenPATH(t *testing.T) {
+	t.Setenv("GC_HOME", t.TempDir())
 	dir := t.TempDir()
 	bd := filepath.Join(dir, "bd")
 	if err := os.WriteFile(bd, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	got := ConditionPATHFor("relative/dir:" + dir)
-	if first := strings.SplitN(got, ":", 2)[0]; first != dir {
-		t.Fatalf("ConditionPATHFor first entry = %q, want the bd directory %q (got %q)", first, dir, got)
+	found, ok := firstExecutableOnPATH(got, "bd")
+	if !ok {
+		t.Fatalf("gate `bd` with PATH=%s: not found", got)
+	}
+	want, err := filepath.EvalSymlinks(bd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err := filepath.EvalSymlinks(found); err != nil || resolved != want {
+		t.Fatalf("gate `bd` resolves to %q (%v), want the given PATH's bd %q; PATH=%s", resolved, err, want, got)
 	}
 	if path, ok := LookPathIn("relative/dir:"+dir, "bd"); !ok || path != bd {
 		t.Fatalf("LookPathIn = %q, %v; want %q (relative entries skipped)", path, ok, bd)
@@ -997,4 +1136,70 @@ func TestConditionPATHForResolvesToolsAgainstTheGivenPATH(t *testing.T) {
 	if _, ok := LookPathIn(dir, "missing"); ok {
 		t.Fatal("LookPathIn found a tool that is not on the PATH")
 	}
+}
+
+// TestConditionPATHPinsEachToolWhenDirectoriesHoldCompetingCopies pins the
+// live failure. The controller resolved gc from a new install first on its
+// PATH and bd from ~/.local/bin, which also held an older gc. conditionPATH
+// listed the resolved tools' directories in bd, gc, dolt, jq order, so
+// ~/.local/bin came first and the gate's `gc` ran the older copy. Here several
+// directories hold competing copies, and every tool must run exactly the binary
+// the controller resolved.
+func TestConditionPATHPinsEachToolWhenDirectoriesHoldCompetingCopies(t *testing.T) {
+	origPath := os.Getenv("PATH")
+	t.Cleanup(func() { _ = os.Setenv("PATH", origPath) })
+	t.Setenv("GC_HOME", t.TempDir())
+
+	writeTool := func(dir, name, says string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho "+says+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newDir, localDir, jqDir := t.TempDir(), t.TempDir(), t.TempDir()
+	writeTool(newDir, "gc", "gc-new")
+	writeTool(localDir, "bd", "bd-local")
+	writeTool(localDir, "gc", "gc-older")
+	writeTool(localDir, "dolt", "dolt-local")
+	writeTool(jqDir, "jq", "jq-usr")
+	writeTool(jqDir, "dolt", "dolt-older")
+	if err := os.Setenv("PATH", newDir+":"+localDir+":"+jqDir+":"+SafePATH); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"gc": "gc-new", "bd": "bd-local", "dolt": "dolt-local", "jq": "jq-usr"}
+
+	gatePATH := conditionPATH()
+	for name, says := range want {
+		found, ok := firstExecutableOnPATH(gatePATH, name)
+		if !ok {
+			t.Fatalf("gate `%s` with PATH=%s: not found", name, gatePATH)
+		}
+		script, err := os.ReadFile(found)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(strings.TrimPrefix(string(script), "#!/bin/sh\necho ")); got != says {
+			t.Errorf("gate `%s` ran %q, want %q (the binary the controller resolved); PATH=%s", name, got, says, gatePATH)
+		}
+	}
+}
+
+// firstExecutableOnPATH resolves name the way a POSIX shell does for a gate
+// command: the first executable regular file named name in pathList's
+// directory order. Resolving it here, rather than asking a real shell, keeps
+// these tests free of subprocesses while proving the same thing: which binary
+// a gate's bare command runs.
+func firstExecutableOnPATH(pathList, name string) (string, bool) {
+	for _, dir := range filepath.SplitList(pathList) {
+		if dir == "" {
+			continue
+		}
+		candidate := filepath.Join(dir, name)
+		info, err := os.Stat(candidate)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+			continue
+		}
+		return candidate, true
+	}
+	return "", false
 }

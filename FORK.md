@@ -1,5 +1,7 @@
 # This fork
 
+<!-- Revision 2026-12-01.1; native build proof for burn during bd/gc pairing; Marlon Costa <marlon.costa@datacosmos.com.br>; Datacosmos. -->
+
 This repository is a fork of its GitHub parent. Its integration branch (the
 repository's default branch) tracks the parent's default branch, plus a small
 set of fork plumbing and a few product patches. Fork releases are prereleases
@@ -22,6 +24,17 @@ records the upstream commit the release is built on.
   existing configuration key, environment variable, extension point or
   upstream commit.
 
+## Lane and language boundary
+
+This fork integrates on `dc-use` (rig `gct` in the Gas City at `~/gc`). Every change
+uses a dedicated worktree and a change branch cut from `origin/dc-use`, a PR against
+`dc-use`, and `merge --no-ff`; never rebase or force-push (`~/agents` ADR-0036 and
+`rules/coordination/flext-gascity-roe.md`). `main` only syncs upstream
+(`gastownhall/gascity`) and is never a lane; upstream reaches `dc-use` by
+`git merge --no-ff`. The `main` branch guidance above applies to upstream
+contributions. Code here is idiomatic Go validated by this repository's root
+Makefile and `TESTING.md`; no flext/Python facade rule applies.
+
 ## Sync with upstream
 
 ```bash
@@ -29,17 +42,18 @@ scripts/fork/fork.sh sync
 ```
 
 `sync` does the following:
-1. Fetches the parent's default branch and creates
-   `lane/<default-branch>-<upstream-branch>-<sha>` in a linked worktree next to
-   the other worktrees.
-2. Branches from that upstream commit and merges the default branch in with
-   `-s ours`, so the tree equals upstream and the PR merges completely.
-3. Re-applies the fork delta (`git diff <last-synced-upstream> origin/<default-branch>`)
-   with `git apply --3way`. A conflict stops the script.
-4. Refreshes the bd pairing, where this repository has one.
-5. Pushes the lane and opens a draft PR.
+1. Fetches the parent's default branch and, when the integration branch does
+   not contain it yet, creates `sync/<default-branch>-<upstream-branch>-<sha>`
+   from the integration branch in a linked worktree next to the checkout.
+2. Merges the upstream head into that lane with `git merge --no-ff`. Lanes
+   integrate by merge, never by rebase or replay, so history keeps both sides.
+   A conflict stops the script: resolve each one at its cause in the worktree,
+   commit, and run the gates (`make check`, runtime proof, `make test`) before
+   pushing.
+3. Refreshes the bd pairing, where this repository has one.
+4. Pushes the lane and opens a draft PR against the integration branch.
 
-When the default branch already contains the upstream head, `sync` prints
+When the integration branch already contains the upstream head, `sync` prints
 `already at upstream <branch> <sha>` and changes nothing.
 
 ## Release
@@ -73,3 +87,13 @@ library it links, as an exact string. In the gascity fork,
 
 `scripts/check-gomod-replace.sh` accepts exactly that replace and nothing
 else. Release the bd fork first, then pair and release gc.
+
+The split-city `mol burn` guard also has an exact native-build contract. Its
+members-only deletion proof currently covers `v1.3.4-dc.1` at
+`d202fffd7d349b675109db4eeed1572b29bb2df5`, with clean Go build metadata read
+from the admitted executable and tied to its SHA-256. For a new paired
+release, verify the published artifact's checksum, inspect its own module,
+revision and modified status, review the deletion owner at that revision,
+and renew the contract only with the native integration proof of the actual
+deleted set and surviving dependents. Unknown, dirty or absent build metadata
+retains the wider guard; an inventory's source commit alone is insufficient.

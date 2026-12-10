@@ -24,9 +24,9 @@ name: Go Vulnerability Scan
 
 on:
   push:
-    branches: [main]
+    branches: [main, dc-use]
   pull_request:
-    branches: [main]
+    branches: [main, dc-use, 'hotfix/**', 'release/**']
     types:
       - opened
       - reopened
@@ -54,7 +54,8 @@ env:
 jobs:
   runner-policy:
     name: Runner policy
-    runs-on: ${{ github.event_name == 'pull_request' && contains(fromJSON('["julianknutsen","csells","sjarmak","quad341"]'), github.event.pull_request.user.login) && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    if: ${{ github.repository == 'gastownhall/gascity' }}
+    runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     outputs:
       use_blacksmith: ${{ steps.policy.outputs.use_blacksmith }}
       reason: ${{ steps.policy.outputs.reason }}
@@ -75,6 +76,7 @@ jobs:
 
   govulncheck:
     name: Go module vulnerabilities
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs: runner-policy
     runs-on: ${{ needs.runner-policy.outputs.runner_8vcpu }}
     timeout-minutes: 20
@@ -90,6 +92,8 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         with:
           go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-mod-download
 
       - name: Install govulncheck
         run: |
