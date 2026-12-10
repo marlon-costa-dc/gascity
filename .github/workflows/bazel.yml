@@ -149,6 +149,7 @@ permissions:
 jobs:
   rbe:
     name: execution mode
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     # Blacksmith in gastownhall only; a fork repository's own CI has none
     # (mode local, ubuntu-24.04: the header).
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
@@ -463,7 +464,7 @@ jobs:
     needs: rbe
     # Every mode yields lanes; should the list ever be empty, an empty
     # matrix is an error, so the job is skipped instead and the gate fails.
-    if: needs.rbe.outputs.lanes != '[]'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.rbe.outputs.lanes != '[]') }}
     # Unit and acceptance get 8 vCPU, every other lane 4. Local modes (cache,
     # local) execute here, and so may fork-ro/fork-rw (a refused certificate
     # falls back to the read-only cache). In mode remote the runner is only a
@@ -1094,7 +1095,7 @@ jobs:
   rrc-seed:
     name: bazel / repo contents cache seed
     needs: rbe
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.rbe.outputs.mode == 'remote' && needs.rbe.outputs.rrc != 'off'
+    if: ${{ github.repository == 'gastownhall/gascity' && (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.rbe.outputs.mode == 'remote' && needs.rbe.outputs.rrc != 'off') }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 30
     permissions:
@@ -1159,7 +1160,7 @@ jobs:
   split-strict-alert:
     name: bazel / split-strict alert
     needs: [rbe, lane]
-    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.rbe.result == 'success' }}
+    if: ${{ github.repository == 'gastownhall/gascity' && (!cancelled() && github.event_name == 'schedule' && needs.rbe.result == 'success') }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
@@ -1215,7 +1216,7 @@ jobs:
   rrc-verify:
     name: bazel / repo contents cache verify
     needs: rbe
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.rbe.outputs.mode == 'remote' && needs.rbe.outputs.rrc != 'off'
+    if: ${{ github.repository == 'gastownhall/gascity' && ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.rbe.outputs.mode == 'remote' && needs.rbe.outputs.rrc != 'off') }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 45
     permissions:
@@ -1305,7 +1306,7 @@ jobs:
   bep-summary:
     name: bazel / test cache report
     needs: [rbe, lane]
-    if: always() && needs.rbe.result == 'success' && needs.rbe.outputs.lanes != '[]'
+    if: ${{ github.repository == 'gastownhall/gascity' && (always() && needs.rbe.result == 'success' && needs.rbe.outputs.lanes != '[]') }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:
@@ -1387,7 +1388,7 @@ jobs:
   coverage:
     name: bazel / coverage
     needs: rbe
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.rbe.outputs.mode == 'remote'
+    if: ${{ github.repository == 'gastownhall/gascity' && ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.rbe.outputs.mode == 'remote') }}
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 90
     permissions:
@@ -1543,6 +1544,7 @@ jobs:
   # pure Go and never load that library.
   sync-check:
     name: BUILD files in sync
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs: rbe
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 15
@@ -1618,6 +1620,7 @@ jobs:
   # never runs with farm secrets.
   worker-host:
     name: rbe worker host
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs: rbe
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 25
@@ -1756,7 +1759,7 @@ jobs:
   gate:
     name: bazel test (side-by-side)
     needs: [rbe, lane, sync-check, worker-host]
-    if: always()
+    if: ${{ github.repository == 'gastownhall/gascity' && (always()) }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:

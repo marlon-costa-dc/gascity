@@ -27,6 +27,7 @@ permissions:
 jobs:
   runner-policy:
     name: Runner policy
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     outputs:
       use_blacksmith: ${{ steps.policy.outputs.use_blacksmith }}
@@ -48,6 +49,7 @@ jobs:
 
   analyze:
     name: Analyze (${{ matrix.language }})
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs: runner-policy
     # A merge group runs only the merge-group step: a 2 vCPU runner.
     runs-on: ${{ github.event_name == 'merge_group' && needs.runner-policy.outputs.runner_2vcpu || needs.runner-policy.outputs.runner_16vcpu }}

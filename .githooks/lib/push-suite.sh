@@ -28,6 +28,7 @@
 #          (with the same banner and the reason) only when bazel cannot run
 #          locally, or when the loader probe says a local run would fail or
 #          cannot say. Only auto probes; the explicit modes are never replaced.
+#   build  go build ./... and go vet ./... with -p 2 (the fork's minimal gate); no tests.
 #
 # Remote execution also needs a current worker-env pin (worker_env_refusal
 # below): rbe-west's workers serve only main's pin. On a stale pin, or an open
@@ -36,6 +37,11 @@ set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
+# Fork-only defaults (upstream has no such file); an explicit env var still wins.
+if [ -f "$repo_root/.githooks/fork.env" ]; then
+  # shellcheck source=../fork.env
+  . "$repo_root/.githooks/fork.env"
+fi
 # shellcheck source=local-runtime.sh
 . "$repo_root/.githooks/lib/local-runtime.sh"
 
@@ -266,7 +272,7 @@ auto)
     fi
   fi
   ;;
-go | cache) ;;
+go | cache | build) ;;
 rbe)
   if have_bazel; then
     probe_executor
@@ -282,12 +288,16 @@ rbe)
   fi
   ;;
 *)
-  echo "pre-push: GC_PREPUSH_SUITE=$mode is not one of auto, rbe, cache, go" >&2
+  echo "pre-push: GC_PREPUSH_SUITE=$mode is not one of auto, rbe, cache, go, build" >&2
   exit 2
   ;;
 esac
 
 case "$mode" in
+build)
+  echo "pre-push: GC_PREPUSH_SUITE=build: go build + go vet only (fork minimal gate; no tests)" >&2
+  run_suite sh -c 'go build -p 2 ./... && go vet -p 2 ./...'
+  ;;
 go)
   announce_go_suite
   run_suite make test-fast-parallel
