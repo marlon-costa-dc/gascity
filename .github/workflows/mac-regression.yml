@@ -110,6 +110,7 @@ env:
 jobs:
   runner-policy:
     name: Runner policy
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     outputs:
       use_blacksmith: ${{ steps.policy.outputs.use_blacksmith }}
@@ -136,6 +137,7 @@ jobs:
   # the same trigger expression (ga-hd99jq D1).
   gate:
     name: Mac regression / gate
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs: runner-policy
     runs-on: ${{ needs.runner-policy.outputs.runner_2vcpu }}
     outputs:
@@ -236,7 +238,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_smoke == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.gate.outputs.run_smoke == 'true') }}
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     timeout-minutes: 60
     steps:
@@ -294,7 +296,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_smoke == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.gate.outputs.run_smoke == 'true') }}
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     timeout-minutes: 60
     steps:
@@ -320,7 +322,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_smoke == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.gate.outputs.run_smoke == 'true') }}
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     # A soak (go_test_count above 1) runs each shard's tests that many times.
     # Allow cold compilation and setup before the unchanged test timeout.
@@ -362,7 +364,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_smoke == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.gate.outputs.run_smoke == 'true') }}
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     timeout-minutes: 60
     steps:
@@ -399,7 +401,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_full == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.gate.outputs.run_full == 'true') }}
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     timeout-minutes: 25
     steps:
@@ -434,7 +436,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_full == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.gate.outputs.run_full == 'true') }}
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
@@ -495,7 +497,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_full == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.gate.outputs.run_full == 'true') }}
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     timeout-minutes: 60
     env:
@@ -530,7 +532,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_full == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.gate.outputs.run_full == 'true') }}
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
@@ -594,7 +596,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_review_formulas == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.gate.outputs.run_review_formulas == 'true') }}
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     timeout-minutes: 90
     env:
@@ -634,7 +636,7 @@ jobs:
   # check.
   mac-regression-summary:
     name: Mac regression summary
-    if: always()
+    if: ${{ github.repository == 'gastownhall/gascity' && (always()) }}
     needs:
       - runner-policy
       - gate

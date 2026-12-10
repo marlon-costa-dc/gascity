@@ -10,6 +10,7 @@ permissions: read-all
 jobs:
   analysis:
     name: Scorecard analysis
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     continue-on-error: true

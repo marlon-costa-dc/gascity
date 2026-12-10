@@ -29,8 +29,9 @@ jobs:
   flag-cancelled-while-queued:
     name: Flag CI run cancelled while queued
     if: >
+      github.repository == 'gastownhall/gascity' && (
       github.event.workflow_run.conclusion == 'cancelled' &&
-      github.event.workflow_run.event == 'push'
+      github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     permissions:
       checks: write
