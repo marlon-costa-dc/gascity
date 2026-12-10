@@ -9,6 +9,7 @@ permissions: {}
 
 jobs:
   close-needs-info:
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ubuntu-latest
     permissions:
       issues: write
