@@ -361,8 +361,57 @@ const (
 	// file, a header) and two upload steps added; no new job, trigger, needs
 	// entry or permission (permissions stay contents: read), and the
 	// selectors, -count=1, filters and timeouts are unchanged.
-	// Fork integration also retains its GitHub-hosted runner-policy bootstrap.
-	expectedCIExecutionHash     = "0082cbb21e216f8486ec944786537905f84f1f0222da874fc55875385d37d51b"
+	//
+	// Bumped again (native lane release mode, ga-c9fooii1 ruling): one job-level
+	// env var (CGO_ENABLED=0) on windows-lane-test, plus one header field
+	// (cgo=$(go env CGO_ENABLED)) in its allowlist step; no new job, trigger,
+	// needs entry or permission.
+	//
+	// Bumped again (Windows-only native list, ga-1gujgibq): the
+	// windows-lane-test job gains one step, "Test the Windows-only list",
+	// after "Test the Windows allowlist" and before the log upload. It runs
+	// unless the run is canceled (so an allowlist failure does not hide it),
+	// under pwsh: `go run ./scripts/windows-only-tests select` prints one
+	// package and anchored -run pattern per line of
+	// .github/windows-lane/test-windows-only.txt, and for each, `go test -v
+	// -count=1 -run <pattern> <package>` appends to the same windows-native.log
+	// and `windows-only-tests verify` then needs a top-level `--- PASS:` line
+	// for every selected name; each native exit code fails the job. Reviewed
+	// delta: one step added to an existing job; no new job, trigger, needs
+	// entry, permission, secret or action, and the allowlist step, its
+	// unfiltered go test, the upload and the 30m timeout are unchanged.
+	//
+	// Bumped again (empty-list notice, ga-84x6sjmw review round 1): that same
+	// step gains one branch. When the selector prints nothing (the list is
+	// empty) it appends the line "windows-only-tests: the Windows-only list is
+	// empty; nothing to run" to windows-native.log through Tee-Object, so the
+	// job log and the retained artifact say the step ran and selected nothing
+	// instead of leaving no trace. Reviewed delta: one `if` block in an
+	// existing step's run script; no new step, job, trigger, needs entry,
+	// permission, secret or action, and the selector, verifier, go test flags
+	// and timeout are unchanged.
+	//
+	// Rehashed for the merge of both bumps above: the job-level CGO_ENABLED=0
+	// env also covers the Windows-only list step; neither delta alters the other.
+	//
+	// Bumped again (ga-c6388sbg, whole-module Windows compile): windows-lane's
+	// two Windows steps become GOOS=windows go build ./... and the same
+	// -vet=off -run '^$' -exec /bin/true test compile of ./..., so build.txt
+	// and test-build.txt are retired; the nogo and darwin steps and
+	// windows-lane-test are unchanged. Check and CI / required now also fail
+	// when windows-lane or windows-lane-test is absent from their needs
+	// snapshot. Reviewed delta: two step commands and one set-difference in
+	// each of two summary scripts; no new job, trigger, permission or needs
+	// entry.
+	//
+	// Rehashed for the merge of the whole-module compile bump above with the
+	// Windows evidence, release-mode and Windows-only-list bumps; none alters another.
+	// F1: one named herdr prompt-suffix test in the existing native Windows job,
+	// retaining its verbose output and exit status in windows-native.log.
+	// Fork integration also retains its GitHub-hosted runner-policy bootstrap,
+	// and re-hashed for the upstream sync (PR #55): upstream's windows-lane and
+	// native-list bumps above merged onto the fork's ci.yml gates.
+	expectedCIExecutionHash     = "7cffb263329dc1752f079dd13860f1d70fcd08c2b0ef438506664155b9293968"
 	expectedNightlyTriggersHash = "0a4400a09ac567e90adf8be1232eef1f14e36efd8dba3e143aa6e36f5b7a36f5"
 	// Nightly: reviewed delta Beads v1.3.0-rc.2 -> v1.3.0, then (round3 review,
 	// completeness) one new job, beads-proxied-perf: ubuntu-latest,
@@ -414,7 +463,9 @@ const (
 	// resolve-bd-current-source.sh (paired beads fork release). Reviewed
 	// delta: one job removed and its fan-in references; no new job, trigger,
 	// permission or secret.
-	expectedNightlyExecutionHash = "0af77d13823d46c7ced618498551c6c864dae39ab963e8145239daa4ac95656e"
+	// Re-hashed for the fork's repository gates on every nightly job (the
+	// upstream-sync merge, PR #55, keeps them).
+	expectedNightlyExecutionHash = "e6d112fd5f15c8980cf915304def8147accb4a455d81dba29bcb9a80d1d4bd05"
 	// Setup action: reviewed delta (Go module fetch resilience) is setup-go
 	// `cache: false` and one step right after it,
 	// `uses: ./.github/actions/go-mod-download`. Then the claude-version
