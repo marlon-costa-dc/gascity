@@ -1,7 +1,9 @@
 name: fork-verify
 
 # The fork's minimal CI gate: build, vet, and the go.mod replace-directive
-# policy. It is the only PR gate on the fork; every heavy upstream job
+# policy. It is the only PR gate on the fork and also runs on every push to
+# dc-use, so the integration tip always carries an executed check (an all-
+# skipped tip is red); every heavy upstream job
 # (bazel, ci, mac, security, nightly, ...) is gated to
 # github.repository == 'gastownhall/gascity' and does not run here.
 #
@@ -16,11 +18,17 @@ on:
   pull_request:
     branches: [dc-use]
   push:
-    branches: ["wip/**", "feat/**", "fix/**"]
+    branches: [dc-use, "wip/**", "feat/**", "fix/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# One run per ref: a newer push to the same branch (dc-use included)
+# supersedes the older run instead of racing it.
+concurrency:
+  group: fork-verify-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
