@@ -30,6 +30,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,6 +39,7 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	beadslib "github.com/steveyegge/beads"
 
 	"github.com/gastownhall/gascity/internal/beads"
 	helpers "github.com/gastownhall/gascity/test/acceptance/helpers"
@@ -97,6 +99,10 @@ func proxiedScopeSQL(t *testing.T, scopeRoot string) *sql.DB {
 	cfg.ReadTimeout = 30 * time.Second
 	cfg.WriteTimeout = 30 * time.Second
 	cfg.AllowNativePasswords = true
+	// bd's proxy authenticates its data port: bd's client makes the handshake.
+	cfg.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return beadslib.DialProxyData(ctx, root, "127.0.0.1", record.Port)
+	}
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		t.Fatalf("build a proxy connector: %v", err)
@@ -342,6 +348,13 @@ func TestProxiedNativeSafety(t *testing.T) {
 		}
 		delete(controlEnv, "BEADS_DOLT_SERVER_MODE")
 		delete(controlEnv, "BEADS_DOLT_AUTO_START")
+		// The scratch scope is not proxied, and bd never auto-starts a server
+		// for an open that goes through a proxy root. Nor does it for a port
+		// supplied by the environment, which names a server managed elsewhere
+		// (doltserver.ResolveServerMode, rule 2c): without one the scope is
+		// bd-owned, and its open must reach the auto-start.
+		delete(controlEnv, "BEADS_DOLT_SERVER_PROXY_ROOT")
+		delete(controlEnv, "BEADS_DOLT_SERVER_PORT")
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -639,15 +652,16 @@ func proxiedAuthorWindowEnv(t *testing.T, scopeRoot string, city *helpers.City) 
 	var metadata proxiedBeadsMetadata
 	readJSONFile(t, filepath.Join(scopeRoot, ".beads", "metadata.json"), &metadata)
 	return map[string]string{
-		"BEADS_DOLT_SERVER_MODE":     "1",
-		"BEADS_DOLT_SERVER_HOST":     "127.0.0.1",
-		"BEADS_DOLT_SERVER_PORT":     strconv.Itoa(record.Port),
-		"BEADS_DOLT_SERVER_USER":     "root",
-		"BEADS_DOLT_SERVER_DATABASE": strings.TrimSpace(metadata.DoltDatabase),
-		"BEADS_DOLT_AUTO_START":      "0",
-		"BEADS_DOLT_MAX_CONNS":       "1",
-		"GIT_AUTHOR_NAME":            "gc",
-		"GIT_AUTHOR_EMAIL":           "gc@" + proxiedCityName(t, city),
+		"BEADS_DOLT_SERVER_MODE":       "1",
+		"BEADS_DOLT_SERVER_HOST":       "127.0.0.1",
+		"BEADS_DOLT_SERVER_PORT":       strconv.Itoa(record.Port),
+		"BEADS_DOLT_SERVER_USER":       "root",
+		"BEADS_DOLT_SERVER_DATABASE":   strings.TrimSpace(metadata.DoltDatabase),
+		"BEADS_DOLT_SERVER_PROXY_ROOT": root,
+		"BEADS_DOLT_AUTO_START":        "0",
+		"BEADS_DOLT_MAX_CONNS":         "1",
+		"GIT_AUTHOR_NAME":              "gc",
+		"GIT_AUTHOR_EMAIL":             "gc@" + proxiedCityName(t, city),
 	}
 }
 
