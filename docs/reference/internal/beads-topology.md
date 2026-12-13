@@ -167,6 +167,32 @@ If you want a true cross-rig view, query Dolt directly using the port from
 `my-city/.beads/dolt-server.port`. The `bd` CLI is intentionally not the tool
 for that — its job is to enforce per-scope namespacing.
 
+## Registered rigs with env-first stores (dc fork)
+
+The layout above is the upstream file-based contract. This fork adds a
+registered-rig mode on top of it (local decision ADR-0044): a registered
+rig's store can live in the city instead of the checkout.
+
+- `city.toml` declares `store_dir` per rig, defaulting to
+  `<city>/rigs/<rig>/.beads`. The rig checkout carries no `.beads/`,
+  `.gascity/` or `.envrc.ai-hub`.
+- Shell identity for a rig comes from the ai-hub direnv library
+  (`~/.config/direnv/lib/ai-hub.sh`), which exports `GC_CITY_PATH`,
+  `GC_RIG` and `BEADS_DIR`. `bd` treats `BEADS_DIR` as authoritative and
+  disables upward discovery, so worktrees and subprojects resolve to the
+  same store.
+- The Dolt port keeps one live authority: the city's
+  `.gc/runtime/packs/dolt/dolt-state.json`. The rig's
+  `.beads/dolt-server.port` mirror is transitional, used only while a rig
+  is not migrated.
+- A contradiction between a file and the environment is an explicit
+  error, never a silent precedence. Never set `BEADS_DIR`,
+  `BEADS_DOLT_*` or the user-global `~/.beads` by hand outside that
+  library.
+
+Prefix scoping is unchanged: each scope still carries its own
+`issue_prefix`, and `bd` still filters every query by it.
+
 ## Going further
 
 - [`bd` CLI](https://github.com/gastownhall/beads) — upstream documentation for
