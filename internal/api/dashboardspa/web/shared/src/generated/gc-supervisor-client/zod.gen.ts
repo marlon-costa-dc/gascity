@@ -1824,6 +1824,7 @@ export const zRigPatch = z.object({
     Name: z.string(),
     Path: z.string().nullable(),
     Prefix: z.string().nullable(),
+    StoreDir: z.string().nullable(),
     Suspended: z.boolean().nullable(),
     SuspendedOnStart: z.boolean().nullable()
 });

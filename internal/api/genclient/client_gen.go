@@ -5155,6 +5155,7 @@ type RigPatch struct {
 	Name                    string             `json:"Name"`
 	Path                    *string            `json:"Path"`
 	Prefix                  *string            `json:"Prefix"`
+	StoreDir                *string            `json:"StoreDir"`
 	Suspended               *bool              `json:"Suspended"`
 	SuspendedOnStart        *bool              `json:"SuspendedOnStart"`
 }

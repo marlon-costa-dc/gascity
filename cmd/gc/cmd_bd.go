@@ -1390,7 +1390,7 @@ func bdRigFromCwd(cfg *config.City, cityPath string) (config.Rig, bool, error) {
 
 func bdRigScopeTarget(cityPath string, rig config.Rig) execStoreTarget {
 	return execStoreTarget{
-		ScopeRoot: resolveStoreScopeRoot(cityPath, rig.Path),
+		ScopeRoot: resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()),
 		ScopeKind: "rig",
 		Prefix:    rig.EffectivePrefix(),
 		RigName:   rig.Name,

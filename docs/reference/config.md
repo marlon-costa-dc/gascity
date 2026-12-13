@@ -848,6 +848,7 @@ Rig defines an external project registered in the city.
 |-------|------|----------|---------|-------------|
 | `name` | string | **yes** |  | Name is the unique identifier for this rig. |
 | `path` | string |  |  | Path is the absolute filesystem path to the rig's repository. |
+| `store_dir` | string |  |  | StoreDir is the absolute filesystem path to the rig's bead store directory (the directory that holds config.yaml, metadata.json and the Dolt state). When empty, the store is assumed to live at &lt;Path&gt;/.beads for backwards compatibility with rigs that have not been migrated to an external store location (see resolveStoreScopeRoot). |
 | `prefix` | string |  |  | Prefix overrides the auto-derived bead ID prefix for this rig. |
 | `default_branch` | string |  |  | DefaultBranch is the rig repository's mainline branch (e.g. "main", "master", "develop"). When set, routing formulas use this as the default merge target instead of probing origin/HEAD at sling time. Captured by `gc rig add` from the rig's git config; set manually for rigs whose mainline isn't reachable via origin/HEAD. |
 | `default_merge_strategy` | string |  |  | DefaultMergeStrategy is the merge strategy `gc sling` stamps on a bead routed into this rig when the caller passes no --merge flag. One of "direct", "mr", or "local"; empty leaves the bead unstamped, which consumers read as their own implicit default. Set it to "mr" on rigs that deliver work through a pull request instead of a push to the target branch, so a bare `gc sling` records the shape the rig actually uses rather than one every caller has to remember to pass. |
@@ -877,6 +878,7 @@ RigPatch modifies an existing rig identified by Name.
 |-------|------|----------|---------|-------------|
 | `name` | string | **yes** |  | Name is the targeting key (required). Must match an existing rig's name. |
 | `path` | string |  |  | Path overrides the rig's filesystem path. |
+| `store_dir` | string |  |  | StoreDir overrides the rig's bead store directory. |
 | `prefix` | string |  |  | Prefix overrides the bead ID prefix. |
 | `default_branch` | string |  |  | DefaultBranch overrides the rig's recorded mainline branch. |
 | `default_merge_strategy` | string |  |  | DefaultMergeStrategy overrides the merge strategy `gc sling` stamps on beads routed into this rig. Set to "" to clear the rig's default and go back to leaving merge_strategy unstamped. |

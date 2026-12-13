@@ -35,7 +35,7 @@ func recordedScopeDoltPorts(rigs []resolverRig, fs fsys.FS) map[int]string {
 		return out
 	}
 	for _, rig := range rigs {
-		data, err := fs.ReadFile(filepath.Join(rig.Path, ".beads", "dolt-server.port"))
+		data, err := fs.ReadFile(filepath.Join(rig.EffectiveStoreDir(), "dolt-server.port"))
 		if err != nil {
 			continue
 		}

@@ -317,7 +317,7 @@ func cityScopeRoots(cityPath string, cfg *config.City) map[string]bool {
 		if strings.TrimSpace(rig.Path) == "" {
 			continue
 		}
-		root := resolveStoreScopeRoot(cityPath, rig.Path)
+		root := resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot())
 		if !filepath.IsAbs(root) {
 			root = filepath.Join(cityPath, root)
 		}

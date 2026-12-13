@@ -740,7 +740,7 @@ func bdEndpointScope(cityPath string, cfg *config.City, id, fallback string) str
 		consider(config.EffectiveHQPrefix(cfg), cityPath)
 		for _, rig := range cfg.Rigs {
 			if strings.TrimSpace(rig.Path) != "" {
-				consider(rig.EffectivePrefix(), resolveStoreScopeRoot(cityPath, rig.Path))
+				consider(rig.EffectivePrefix(), resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()))
 			}
 		}
 	}

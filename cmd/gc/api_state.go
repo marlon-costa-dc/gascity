@@ -3385,14 +3385,14 @@ func (cs *controllerState) RigComplete(rigName string) (bool, string, string) {
 		if r.Name != rigName {
 			continue
 		}
-		rigPath := r.Path
-		if strings.TrimSpace(rigPath) == "" {
+		storeDir := r.EffectiveStoreDir()
+		if strings.TrimSpace(storeDir) == "" {
 			return false, "", ""
 		}
-		if !filepath.IsAbs(rigPath) {
-			rigPath = filepath.Join(cs.cityPath, rigPath)
+		if !filepath.IsAbs(storeDir) {
+			storeDir = filepath.Join(cs.cityPath, storeDir)
 		}
-		if _, err := os.Stat(filepath.Join(rigPath, ".beads", "metadata.json")); err != nil {
+		if _, err := os.Stat(filepath.Join(storeDir, "metadata.json")); err != nil {
 			return false, "", ""
 		}
 		return true, r.EffectivePrefix(), r.EffectiveDefaultBranch()

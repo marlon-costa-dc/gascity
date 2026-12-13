@@ -216,7 +216,7 @@ func convoyCreateStoreDir(cfg *config.City, cityPath, rigName string, issueIDs [
 		if strings.TrimSpace(rig.Path) == "" {
 			return "", fmt.Errorf("rig %q is declared but has no path binding — run `gc rig add <dir> --name %s` to bind it", rig.Name, rig.Name)
 		}
-		root := resolveStoreScopeRoot(cityPath, rig.Path)
+		root := resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot())
 		provider, store := openedStoreForScope(cityPath, root)
 		for _, id := range issueIDs {
 			routedProvider, routed := openedStoreForScope(cityPath, convoyCreateStoreRoot(cfg, cityPath, id))
@@ -589,10 +589,10 @@ func convoyStoreCandidatesWithProvider(cfg *config.City, cityPath, beadID string
 		legacyCityOnly := true
 		if cfg != nil {
 			for _, rig := range cfg.Rigs {
-				if strings.TrimSpace(rig.Path) == "" {
+				if strings.TrimSpace(rig.Path) == "" && strings.TrimSpace(rig.StoreDir) == "" {
 					continue
 				}
-				scopeRoot := resolveStoreScopeRoot(cityPath, rig.Path)
+				scopeRoot := resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot())
 				if providerForScope(scopeRoot) != "file" || (!samePath(scopeRoot, cityPath) && scopeUsesFileStoreContract(scopeRoot)) {
 					legacyCityOnly = false
 					break
@@ -621,16 +621,25 @@ func convoyStoreCandidatesWithProvider(cfg *config.City, cityPath, beadID string
 	}
 	if cfg != nil {
 		if rd := rigDirForBead(cfg, beadID); rd != "" {
-			add(resolveStoreScopeRoot(cityPath, rd))
+			storeRoot := rd
+			for _, r := range cfg.Rigs {
+				if samePath(r.Path, rd) || samePath(filepath.Join(cityPath, r.Path), rd) {
+					if s := r.EffectiveStoreRoot(); strings.TrimSpace(s) != "" {
+						storeRoot = s
+					}
+					break
+				}
+			}
+			add(resolveStoreScopeRoot(cityPath, storeRoot))
 		}
 	}
 	add(cityPath)
 	if cfg != nil {
 		for _, rig := range cfg.Rigs {
-			if strings.TrimSpace(rig.Path) == "" {
+			if strings.TrimSpace(rig.Path) == "" && strings.TrimSpace(rig.StoreDir) == "" {
 				continue
 			}
-			add(resolveStoreScopeRoot(cityPath, rig.Path))
+			add(resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()))
 		}
 	}
 	return candidates
@@ -1218,7 +1227,7 @@ func suspendedRigStoreRoots(cfg *config.City, cityPath string) map[string][]stri
 		if strings.TrimSpace(rig.Path) == "" {
 			continue
 		}
-		root := normalizePathForCompare(resolveStoreScopeRoot(cityPath, rig.Path))
+		root := normalizePathForCompare(resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()))
 		if suspended[rig.Name] {
 			asleep[root] = append(asleep[root], rig.Name)
 		} else {

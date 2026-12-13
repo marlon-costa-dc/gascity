@@ -3520,6 +3520,7 @@ export type RigPatch = {
     Name: string;
     Path: string | null;
     Prefix: string | null;
+    StoreDir: string | null;
     Suspended: boolean | null;
     SuspendedOnStart: boolean | null;
 };

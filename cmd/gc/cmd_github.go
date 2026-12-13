@@ -267,7 +267,7 @@ func ensureGitHubPRRepairBead(cityPath string, cfg *config.City, monitor config.
 	if !ok {
 		return githubPRRepairOutcome{}, fmt.Errorf("rig %q not found", monitor.Rig)
 	}
-	scopeRoot := resolveStoreScopeRoot(cityPath, rig.Path)
+	scopeRoot := resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot())
 	store, err := openGitHubPRRepairStore(cityPath, scopeRoot)
 	if err != nil {
 		return githubPRRepairOutcome{}, err

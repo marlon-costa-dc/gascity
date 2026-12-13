@@ -195,7 +195,7 @@ func resolveBeadsMetadataCASStore(cfg *config.City, cityPath, storeRef string) (
 			if strings.TrimSpace(rig.Path) == "" {
 				return "", "", fmt.Errorf("rig store %q has no configured local path", name)
 			}
-			return resolveStoreScopeRoot(cityPath, rig.Path), "rig:" + name, nil
+			return resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()), "rig:" + name, nil
 		}
 		return "", "", fmt.Errorf("rig store %q is not configured in city %q", name, loadedCityName(cfg, cityPath))
 	default:

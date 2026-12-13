@@ -146,7 +146,7 @@ func rigRecordSpeaksFor(path, storeRoot string) bool {
 
 // rigStoreRoot is the canonical scope root a rig's records name.
 func rigStoreRoot(cityPath string, rig config.Rig) string {
-	return resolveStoreScopeRoot(cityPath, rig.Path)
+	return resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot())
 }
 
 // readManifest reads the rig's manifest. It is trusted only behind the
@@ -225,7 +225,7 @@ var rigImportHashConfigOpener = defaultRigImportHashConfigOpener
 
 // defaultRigImportHashConfigOpener is the production rigImportHashConfigOpener.
 func defaultRigImportHashConfigOpener(cityPath string, cfg *config.City, rig config.Rig) (rigHashLengthConfig, error) {
-	root := resolveStoreScopeRoot(cityPath, rig.Path)
+	root := resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot())
 	switch provider := authoritativeBeadsProviderForScope(root, cityPath); {
 	case provider == "file":
 		return nil, nil
@@ -1736,7 +1736,7 @@ func rigsWithoutImportRecord(cityPath string, cfg *config.City, target infraBind
 		if strings.TrimSpace(rig.Path) == "" || !rigNameIsFileSafe(rig.Name) {
 			continue
 		}
-		if samePath(resolveStoreScopeRoot(cityPath, rig.Path), resolveStoreScopeRoot(cityPath, cityPath)) {
+		if samePath(resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()), resolveStoreScopeRoot(cityPath, cityPath)) {
 			continue
 		}
 		loc := newRigImportLocation(target, cityPath, rig.Name)

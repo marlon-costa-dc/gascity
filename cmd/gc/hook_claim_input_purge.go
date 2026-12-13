@@ -247,7 +247,7 @@ func unreadRigStore(cityPath string, rig config.Rig, asleep map[string][]string)
 	if strings.TrimSpace(rig.Path) == "" {
 		return "has no path binding, so its store cannot be read"
 	}
-	if len(asleep[normalizePathForCompare(resolveStoreScopeRoot(cityPath, rig.Path))]) > 0 {
+	if len(asleep[normalizePathForCompare(resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()))]) > 0 {
 		return "is suspended, so its store is not read"
 	}
 	return ""

@@ -176,7 +176,7 @@ func rigNameForScopeDir(cityPath, storePath string, rigs []config.Rig) (string, 
 		if strings.TrimSpace(rig.Path) == "" {
 			continue
 		}
-		if samePath(resolveStoreScopeRoot(cityPath, rig.Path), scopeRoot) {
+		if samePath(resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()), scopeRoot) {
 			return rig.Name, true
 		}
 	}

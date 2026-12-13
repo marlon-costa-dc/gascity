@@ -518,7 +518,7 @@ func issuePrefixForScope(scopeRoot, cityPath string, cfg *config.City) string {
 		return config.EffectiveHQPrefix(cfg)
 	}
 	for i := range cfg.Rigs {
-		rigPath := resolveStoreScopeRoot(cityPath, cfg.Rigs[i].Path)
+		rigPath := resolveStoreScopeRoot(cityPath, cfg.Rigs[i].EffectiveStoreRoot())
 		if filepath.Clean(rigPath) == scopeRoot {
 			return cfg.Rigs[i].EffectivePrefix()
 		}
@@ -1889,12 +1889,26 @@ func applyResolvedCityDoltEnvContext(ctx context.Context, env map[string]string,
 func rigConfigForScopeRoot(cityPath, rigPath string, rigs []config.Rig) *config.Rig {
 	rigPath = filepath.Clean(rigPath)
 	for i := range rigs {
+		// Match by the rig's repo path (legacy scope root) first.
 		rp := rigs[i].Path
-		if !filepath.IsAbs(rp) {
-			rp = filepath.Join(cityPath, rp)
+		if strings.TrimSpace(rp) != "" {
+			if !filepath.IsAbs(rp) {
+				rp = filepath.Join(cityPath, rp)
+			}
+			if samePath(rp, rigPath) {
+				return &rigs[i]
+			}
 		}
-		if samePath(rp, rigPath) {
-			return &rigs[i]
+		// Then by the rig's effective store scope root, so a rig whose
+		// store lives outside its repository (store_dir) still resolves.
+		sr := rigs[i].EffectiveStoreRoot()
+		if strings.TrimSpace(sr) != "" {
+			if !filepath.IsAbs(sr) {
+				sr = filepath.Join(cityPath, sr)
+			}
+			if samePath(sr, rigPath) {
+				return &rigs[i]
+			}
 		}
 	}
 	return nil
@@ -2042,14 +2056,26 @@ func bdRuntimeEnvForRigReportingContext(ctx context.Context, cityPath string, cf
 	// Pin the rig store explicitly. The gc-beads-bd provider derives its Dolt
 	// data root from GC_CITY_PATH unless BEADS_DIR is set, so cwd-based
 	// discovery is not sufficient for rig-scoped operations.
-	env["BEADS_DIR"] = filepath.Join(rigPath, ".beads")
 	env["GC_RIG_ROOT"] = rigPath
 	var explicitRig *config.Rig
 	if cfg != nil {
 		explicitRig = rigConfigForScopeRoot(cityPath, rigPath, cfg.Rigs)
 		if explicitRig != nil {
 			env["GC_RIG"] = explicitRig.Name
+			storeDir := explicitRig.EffectiveStoreDir()
+			if storeDir != "" {
+				if !filepath.IsAbs(storeDir) {
+					storeDir = filepath.Join(cityPath, storeDir)
+				}
+				env["BEADS_DIR"] = storeDir
+			} else {
+				env["BEADS_DIR"] = filepath.Join(rigPath, ".beads")
+			}
+		} else {
+			env["BEADS_DIR"] = filepath.Join(rigPath, ".beads")
 		}
+	} else {
+		env["BEADS_DIR"] = filepath.Join(rigPath, ".beads")
 	}
 	rigDoltlite := scopeBackendIsDoltlite(cityPath, rigPath)
 	cityDoltlite := scopeBackendIsDoltlite(cityPath, cityPath)

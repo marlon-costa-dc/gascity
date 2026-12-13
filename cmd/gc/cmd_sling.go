@@ -724,7 +724,7 @@ func resolveSlingStoreRoot(cfg *config.City, cityPath, beadOrFormula string, a c
 			return storeDir
 		}
 		if rig, found := findRigByPrefix(cfg, bp); found && strings.TrimSpace(rig.Path) != "" {
-			return resolveStoreScopeRoot(cityPath, rig.Path)
+			return resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot())
 		}
 	}
 	if rd := rigDirForAgent(cfg, a); rd != "" {
@@ -822,7 +822,7 @@ func slingSourceStoreRootForCandidate(cfg *config.City, cityPath, beadID string)
 	if !found || strings.TrimSpace(rig.Path) == "" {
 		return "", "", false
 	}
-	return resolveStoreScopeRoot(cityPath, rig.Path), bp, true
+	return resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()), bp, true
 }
 
 func canInferSlingDefaultTargetFromBead(cfg *config.City, beadOrFormula string) bool {

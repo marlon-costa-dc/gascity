@@ -8369,6 +8369,12 @@
               "null"
             ]
           },
+          "StoreDir": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "Suspended": {
             "type": [
               "boolean",
@@ -8385,6 +8391,7 @@
         "required": [
           "Name",
           "Path",
+          "StoreDir",
           "Prefix",
           "DefaultBranch",
           "DefaultMergeStrategy",
