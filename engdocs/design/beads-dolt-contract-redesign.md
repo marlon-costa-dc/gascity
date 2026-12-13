@@ -1886,5 +1886,5 @@ ai-hub artifacts, and its store lives in the city.
   generic "could not be confirmed", so the operator sees the actual gap.
 
 Full decision and consequences: `~/agents/docs/adr/ADR-0045-registered-
-rigs-carry-no-tooling-artifacts.md`. Migration is tracked by the
+projects-carry-no-tool-artifacts.md`. Migration is tracked by the
 `gc-6ypns.13` epic in the city store.
