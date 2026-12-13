@@ -33,24 +33,10 @@ func TestWatchdogWorkflow_TriggerSetIsExact(t *testing.T) {
 		t.Fatalf("workflow 'on' must be a mapping, got %T", doc["on"])
 	}
 	if len(on) != 1 {
-		t.Fatalf("workflow must trigger on pull_request_target only, got triggers: %v", on)
+		t.Fatalf("upstream-only workflow must trigger manually in this fork, got triggers: %v", on)
 	}
-	prTarget, ok := on["pull_request_target"].(map[string]any)
-	if !ok {
-		t.Fatalf("workflow must trigger on pull_request_target, got: %v", on)
-	}
-	types, ok := prTarget["types"].([]any)
-	if !ok {
-		t.Fatalf("pull_request_target must declare explicit types, got: %v", prTarget["types"])
-	}
-	want := []string{"opened", "reopened", "synchronize", "ready_for_review"}
-	if len(types) != len(want) {
-		t.Fatalf("pull_request_target.types = %v, want exactly %v", types, want)
-	}
-	for i, w := range want {
-		if types[i] != w {
-			t.Fatalf("pull_request_target.types[%d] = %v, want %q", i, types[i], w)
-		}
+	if _, ok := on["workflow_dispatch"]; !ok {
+		t.Fatalf("workflow must declare workflow_dispatch, got: %v", on)
 	}
 }
 
