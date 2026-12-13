@@ -16,9 +16,9 @@ name: fork-verify
 
 on:
   pull_request:
-    branches: [dc-use]
+    branches: [main, dc-use, "hotfix/**", "release/**"]
   push:
-    branches: [dc-use, "wip/**", "feat/**", "fix/**"]
+    branches: [dc-use]
   workflow_dispatch:
 
 permissions:

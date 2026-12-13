@@ -8,7 +8,7 @@ name: Census growth report
 
 on:
   pull_request:
-    branches: [main, 'hotfix/**', 'release/**']
+    branches: [main, dc-use, 'hotfix/**', 'release/**']
     types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
 
 permissions:
