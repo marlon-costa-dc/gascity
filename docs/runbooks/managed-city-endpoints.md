@@ -88,7 +88,7 @@ the file once.
 
 ### Env-first registered rigs (dc fork)
 
-This fork adds a registered-rig mode (local decision ADR-0044): the
+This fork adds a registered-rig mode (local decision ADR-0045): the
 rig's store lives in the city at `<city>/rigs/<rig>/.beads` (declared as
 `store_dir` in `city.toml`), and the checkout carries no `.beads/`,
 `.gascity/` or `.envrc.ai-hub`.

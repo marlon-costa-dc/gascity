@@ -170,7 +170,7 @@ for that — its job is to enforce per-scope namespacing.
 ## Registered rigs with env-first stores (dc fork)
 
 The layout above is the upstream file-based contract. This fork adds a
-registered-rig mode on top of it (local decision ADR-0044): a registered
+registered-rig mode on top of it (local decision ADR-0045): a registered
 rig's store can live in the city instead of the checkout.
 
 - `city.toml` declares `store_dir` per rig, defaulting to

@@ -1863,7 +1863,7 @@ open, not architecture-shaped ones:
 - whether the topology journal should live under `.gc/runtime/` or a
   sibling GC-owned local path
 
-## Local bridge: env-first registered rigs (dc fork, ADR-0044)
+## Local bridge: env-first registered rigs (dc fork, ADR-0045)
 
 This fork adopts a local decision that reuses this contract instead of
 replacing it: a project registered as a rig carries no beads, Gas City or
@@ -1885,6 +1885,6 @@ ai-hub artifacts, and its store lives in the city.
 - The preflight reports the real reason (`LegacyMinimal`) instead of the
   generic "could not be confirmed", so the operator sees the actual gap.
 
-Full decision and consequences: `~/agents/docs/adr/ADR-0044-registered-
+Full decision and consequences: `~/agents/docs/adr/ADR-0045-registered-
 rigs-carry-no-tooling-artifacts.md`. Migration is tracked by the
 `gc-6ypns.13` epic in the city store.
