@@ -25,10 +25,10 @@ func resolveRigForDir(cfg *config.City, cityPath, dir string) (config.Rig, bool,
 func rigOwningDir(cfg *config.City, cityPath, dir string) (config.Rig, bool, error) {
 	dir = normalizePathForCompare(dir)
 	for _, rig := range cfg.Rigs {
-		if strings.TrimSpace(rig.Path) == "" {
+		if strings.TrimSpace(rig.Path) == "" && strings.TrimSpace(rig.StoreDir) == "" {
 			continue
 		}
-		rigPath := normalizePathForCompare(resolveStoreScopeRoot(cityPath, rig.Path))
+		rigPath := normalizePathForCompare(resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()))
 		if pathWithinScope(dir, rigPath) {
 			return rig, true, nil
 		}
@@ -60,10 +60,10 @@ func rigFromRedirectedBeadsDir(cfg *config.City, cityPath, dir string) (config.R
 			continue
 		}
 		for _, rig := range cfg.Rigs {
-			if strings.TrimSpace(rig.Path) == "" {
+			if strings.TrimSpace(rig.Path) == "" && strings.TrimSpace(rig.StoreDir) == "" {
 				continue
 			}
-			rigBeadsDir := normalizePathForCompare(filepath.Join(resolveStoreScopeRoot(cityPath, rig.Path), ".beads"))
+			rigBeadsDir := normalizePathForCompare(filepath.Join(resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()), ".beads"))
 			if targetBeadsDir == rigBeadsDir {
 				return rig, true, nil
 			}

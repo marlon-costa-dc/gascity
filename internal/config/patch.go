@@ -221,6 +221,8 @@ type RigPatch struct {
 	Name string `toml:"name" jsonschema:"required"`
 	// Path overrides the rig's filesystem path.
 	Path *string `toml:"path,omitempty"`
+	// StoreDir overrides the rig's bead store directory.
+	StoreDir *string `toml:"store_dir,omitempty"`
 	// Prefix overrides the bead ID prefix.
 	Prefix *string `toml:"prefix,omitempty"`
 	// DefaultBranch overrides the rig's recorded mainline branch.
@@ -748,6 +750,9 @@ func applyRigPatch(cfg *City, patch *RigPatch) error {
 		if r.Name == patch.Name {
 			if patch.Path != nil {
 				r.Path = *patch.Path
+			}
+			if patch.StoreDir != nil {
+				r.StoreDir = *patch.StoreDir
 			}
 			if patch.Prefix != nil {
 				r.Prefix = *patch.Prefix

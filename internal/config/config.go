@@ -594,6 +594,12 @@ type Rig struct {
 	Name string `toml:"name" jsonschema:"required"`
 	// Path is the absolute filesystem path to the rig's repository.
 	Path string `toml:"path,omitempty"`
+	// StoreDir is the absolute filesystem path to the rig's bead store
+	// directory (the directory that holds config.yaml, metadata.json and
+	// the Dolt state). When empty, the store is assumed to live at
+	// <Path>/.beads for backwards compatibility with rigs that have not
+	// been migrated to an external store location (see resolveStoreScopeRoot).
+	StoreDir string `toml:"store_dir,omitempty"`
 	// Prefix overrides the auto-derived bead ID prefix for this rig.
 	Prefix string `toml:"prefix,omitempty"`
 	// DefaultBranch is the rig repository's mainline branch (e.g. "main",
@@ -1230,6 +1236,33 @@ func (r *Rig) EffectivePrefix() string {
 		return r.Prefix
 	}
 	return DeriveBeadsPrefix(r.Name)
+}
+
+// EffectiveStoreDir returns the absolute path to the rig's bead store
+// directory (the directory holding config.yaml, metadata.json and the Dolt
+// state). When StoreDir is set it takes precedence; otherwise the store is
+// assumed to live at <Path>/.beads for backwards compatibility with rigs
+// that have not been migrated to an external store location.
+func (r *Rig) EffectiveStoreDir() string {
+	if s := strings.TrimSpace(r.StoreDir); s != "" {
+		return s
+	}
+	if strings.TrimSpace(r.Path) == "" {
+		return ""
+	}
+	return filepath.Join(r.Path, ".beads")
+}
+
+// EffectiveStoreRoot returns the directory that contains the rig's bead
+// store directory (i.e. the parent of EffectiveStoreDir). It is the value
+// callers should pass to resolveStoreScopeRoot as the store path. Returns ""
+// when the rig has no store.
+func (r *Rig) EffectiveStoreRoot() string {
+	dir := r.EffectiveStoreDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Dir(dir)
 }
 
 // Coordination class names. They are part of the [beads.classes.<name>] config

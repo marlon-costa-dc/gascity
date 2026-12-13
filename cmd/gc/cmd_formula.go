@@ -1571,7 +1571,7 @@ func resolveFormulaScope(cfg *config.City, cityPath string, stderr io.Writer) (f
 
 func rigFormulaScope(cfg *config.City, cityPath string, rig config.Rig) formulaScope {
 	return formulaScope{
-		storeRoot:   resolveStoreScopeRoot(cityPath, rig.Path),
+		storeRoot:   resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()),
 		searchPaths: cfg.FormulaLayers.SearchPaths(rig.Name),
 		rig:         rig.Name,
 	}

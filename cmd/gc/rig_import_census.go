@@ -120,7 +120,7 @@ func censusRig(cityPath, cityName string, cfg *config.City, target infraBindingT
 		row.State, row.Why = rigCensusSkipped, "unbound"
 		return row
 	}
-	if samePath(resolveStoreScopeRoot(cityPath, rig.Path), resolveStoreScopeRoot(cityPath, cityPath)) {
+	if samePath(resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()), resolveStoreScopeRoot(cityPath, cityPath)) {
 		row.State, row.Why = rigCensusSkipped, "its store is the city work store"
 		return row
 	}
@@ -548,6 +548,6 @@ func emitRigResidue(rec events.Recorder, stderr io.Writer, logPrefix string, tar
 // rigScopeHasNoStore reports whether the rig's scope has no store on disk at
 // all, so it holds no row.
 func rigScopeHasNoStore(cityPath string, r config.Rig) bool {
-	root := resolveStoreScopeRoot(cityPath, r.Path)
+	root := resolveStoreScopeRoot(cityPath, r.EffectiveStoreRoot())
 	return !fileExists(filepath.Join(root, ".beads")) && !fileExists(filepath.Join(root, ".gc", "beads.json"))
 }

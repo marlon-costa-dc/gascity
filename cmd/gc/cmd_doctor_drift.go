@@ -129,7 +129,7 @@ func (c *doltDriftCheck) Run(_ *doctor.CheckContext) *doctor.CheckResult {
 		// Cases B and D: the rig port file disagrees with, or lacks, the
 		// managed city port.
 		if managedPort != "" {
-			rigPortFile := filepath.Join(rig.Path, ".beads", "dolt-server.port")
+			rigPortFile := filepath.Join(rig.EffectiveStoreDir(), "dolt-server.port")
 			data, err := os.ReadFile(rigPortFile)
 			got := strings.TrimSpace(string(data))
 			switch {

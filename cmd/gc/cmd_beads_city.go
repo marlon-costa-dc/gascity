@@ -440,7 +440,7 @@ func snapshotCityManagedPortFiles(fs fsys.FS, cityPath string, plans []cityRigEn
 	seen := map[string]struct{}{}
 	paths := []string{filepath.Join(cityPath, ".beads", "dolt-server.port")}
 	for _, plan := range plans {
-		paths = append(paths, filepath.Join(plan.Rig.Path, ".beads", "dolt-server.port"))
+		paths = append(paths, filepath.Join(plan.Rig.EffectiveStoreDir(), "dolt-server.port"))
 	}
 	snapshots := make([]fileSnapshot, 0, len(paths))
 	for _, path := range paths {

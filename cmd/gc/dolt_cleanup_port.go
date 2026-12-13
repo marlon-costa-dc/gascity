@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -36,9 +37,22 @@ type PortResolverInput struct {
 // intentionally not the same type as RigListItem so the resolver does not
 // reach into HTTP/CLI types.
 type resolverRig struct {
-	Name string
-	Path string
-	HQ   bool
+	Name     string
+	Path     string
+	StoreDir string
+	HQ       bool
+}
+
+// EffectiveStoreDir returns the rig's bead store directory, honoring StoreDir
+// and falling back to <Path>/.beads for backwards compatibility.
+func (r resolverRig) EffectiveStoreDir() string {
+	if s := strings.TrimSpace(r.StoreDir); s != "" {
+		return s
+	}
+	if strings.TrimSpace(r.Path) == "" {
+		return ""
+	}
+	return filepath.Join(r.Path, ".beads")
 }
 
 // PortResolution describes the outcome of the dolt port discovery chain.

@@ -1381,9 +1381,10 @@ func loadResolverRigs(cityPath string, cfg *config.City) []resolverRig {
 	})
 	for _, r := range rigs {
 		out = append(out, resolverRig{
-			Name: r.Name,
-			Path: r.Path,
-			HQ:   false,
+			Name:     r.Name,
+			Path:     r.Path,
+			StoreDir: r.StoreDir,
+			HQ:       false,
 		})
 	}
 	return out

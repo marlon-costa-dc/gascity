@@ -1389,11 +1389,11 @@ func isBdAlreadyInitializedError(err error) bool {
 // cmd_supervisor, cmd_convoy_dispatch.
 func resolveRigPaths(cityPath string, rigs []config.Rig) {
 	for i := range rigs {
-		if strings.TrimSpace(rigs[i].Path) == "" {
-			continue
-		}
-		if !filepath.IsAbs(rigs[i].Path) {
+		if strings.TrimSpace(rigs[i].Path) != "" && !filepath.IsAbs(rigs[i].Path) {
 			rigs[i].Path = filepath.Join(cityPath, rigs[i].Path)
+		}
+		if strings.TrimSpace(rigs[i].StoreDir) != "" && !filepath.IsAbs(rigs[i].StoreDir) {
+			rigs[i].StoreDir = filepath.Join(cityPath, rigs[i].StoreDir)
 		}
 	}
 }
@@ -2580,7 +2580,7 @@ func waitForAllBeadsScopesReadyAfterRecovery(ctx context.Context, cityPath strin
 		if strings.TrimSpace(rig.Path) == "" || suspended.Suspended(rig.Path) {
 			continue
 		}
-		if err := waitForBeadsScopeReadyAfterRecovery(ctx, resolveStoreScopeRoot(cityPath, rig.Path), cityPath, deadline); err != nil {
+		if err := waitForBeadsScopeReadyAfterRecovery(ctx, resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()), cityPath, deadline); err != nil {
 			return fmt.Errorf("rig %q store not ready: %w", rig.Name, err)
 		}
 	}
@@ -3447,8 +3447,11 @@ func syncDesiredRigDoltConfigState(cityPath string, rig config.Rig, cityState co
 }
 
 func normalizedRigConfig(cityPath string, rig config.Rig) config.Rig {
-	if !filepath.IsAbs(rig.Path) {
+	if strings.TrimSpace(rig.Path) != "" && !filepath.IsAbs(rig.Path) {
 		rig.Path = filepath.Join(cityPath, rig.Path)
+	}
+	if strings.TrimSpace(rig.StoreDir) != "" && !filepath.IsAbs(rig.StoreDir) {
+		rig.StoreDir = filepath.Join(cityPath, rig.StoreDir)
 	}
 	return rig
 }

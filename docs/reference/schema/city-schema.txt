@@ -2949,6 +2949,10 @@
           "type": "string",
           "description": "Path is the absolute filesystem path to the rig's repository."
         },
+        "store_dir": {
+          "type": "string",
+          "description": "StoreDir is the absolute filesystem path to the rig's bead store\ndirectory (the directory that holds config.yaml, metadata.json and\nthe Dolt state). When empty, the store is assumed to live at\n\u003cPath\u003e/.beads for backwards compatibility with rigs that have not\nbeen migrated to an external store location (see resolveStoreScopeRoot)."
+        },
         "prefix": {
           "type": "string",
           "description": "Prefix overrides the auto-derived bead ID prefix for this rig."
@@ -3072,6 +3076,10 @@
         "path": {
           "type": "string",
           "description": "Path overrides the rig's filesystem path."
+        },
+        "store_dir": {
+          "type": "string",
+          "description": "StoreDir overrides the rig's bead store directory."
         },
         "prefix": {
           "type": "string",

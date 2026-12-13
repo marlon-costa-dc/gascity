@@ -1283,7 +1283,7 @@ func doRigSuspend(fs fsys.FS, cityPath, rigName string, stdout, stderr io.Writer
 	}
 	for _, r := range cfg.Rigs {
 		if r.Name == rigName {
-			retireSuspendedScopesWithoutController(cityPath, []string{resolveStoreScopeRoot(cityPath, r.Path)}, false, stderr)
+			retireSuspendedScopesWithoutController(cityPath, []string{resolveStoreScopeRoot(cityPath, r.EffectiveStoreRoot())}, false, stderr)
 		}
 	}
 

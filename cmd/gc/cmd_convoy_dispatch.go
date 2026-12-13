@@ -2408,7 +2408,7 @@ func openSourceWorkflowStoreRef(cfg *config.City, cityPath, storeRef string) (co
 			if rig.Name != rigName {
 				continue
 			}
-			rigPath := resolveStoreScopeRoot(cityPath, rig.Path)
+			rigPath := resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot())
 			store, err := openStoreAtForCity(rigPath, cityPath)
 			if err != nil {
 				return convoyStoreView{}, "", fmt.Errorf("opening rig store %s: %w", rigName, err)
@@ -2852,7 +2852,7 @@ func workflowDeleteStoreLabel(cfg *config.City, cityPath, scopePath string) stri
 			if strings.TrimSpace(rig.Path) == "" {
 				continue
 			}
-			if resolveStoreScopeRoot(cityPath, rig.Path) == scopePath {
+			if resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()) == scopePath {
 				return "rig:" + rig.Name
 			}
 		}

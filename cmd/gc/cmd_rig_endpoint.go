@@ -611,11 +611,11 @@ func removeResolvedDoltPortFile(fs fsys.FS, dir string) error {
 }
 
 func printRigEndpointDryRun(stdout io.Writer, rig config.Rig, current, target contract.ConfigState) {
-	fmt.Fprintln(stdout, "WOULD UPDATE: rig endpoint")                                    //nolint:errcheck // best-effort stdout
-	fmt.Fprintf(stdout, "  rig: %s\n", rig.Name)                                          //nolint:errcheck // best-effort stdout
-	fmt.Fprintf(stdout, "  from: %s\n", describeRigEndpointState(current))                //nolint:errcheck // best-effort stdout
-	fmt.Fprintf(stdout, "  to:   %s\n", describeRigEndpointState(target))                 //nolint:errcheck // best-effort stdout
-	fmt.Fprintf(stdout, "  file: %s\n", filepath.Join(rig.Path, ".beads", "config.yaml")) //nolint:errcheck // best-effort stdout
+	fmt.Fprintln(stdout, "WOULD UPDATE: rig endpoint")                                         //nolint:errcheck // best-effort stdout
+	fmt.Fprintf(stdout, "  rig: %s\n", rig.Name)                                               //nolint:errcheck // best-effort stdout
+	fmt.Fprintf(stdout, "  from: %s\n", describeRigEndpointState(current))                     //nolint:errcheck // best-effort stdout
+	fmt.Fprintf(stdout, "  to:   %s\n", describeRigEndpointState(target))                      //nolint:errcheck // best-effort stdout
+	fmt.Fprintf(stdout, "  file: %s\n", filepath.Join(rig.EffectiveStoreDir(), "config.yaml")) //nolint:errcheck // best-effort stdout
 }
 
 func printRigEndpointResult(stdout io.Writer, rig config.Rig, state contract.ConfigState) {

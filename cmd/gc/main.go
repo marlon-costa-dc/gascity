@@ -1657,7 +1657,7 @@ func effectiveFileStorePrefix(scopeRoot, cityPath string) string {
 		if strings.TrimSpace(rig.Path) == "" {
 			continue
 		}
-		if samePath(resolveStoreScopeRoot(cityPath, rig.Path), scopeRoot) {
+		if samePath(resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()), scopeRoot) {
 			return rig.EffectivePrefix()
 		}
 	}

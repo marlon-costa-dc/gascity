@@ -139,7 +139,7 @@ func activeWorkStepScopeStore(cfg *config.City, cityPath string, cityStore beads
 		if strings.TrimSpace(rig.Path) == "" {
 			continue
 		}
-		if samePath(resolveStoreScopeRoot(cityPath, rig.Path), scope) {
+		if samePath(resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()), scope) {
 			return rigStores[rig.Name]
 		}
 	}
