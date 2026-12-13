@@ -2940,6 +2940,11 @@ type DoctorConfig struct {
 	// unpushed commits) — never by role identity.
 	NestedWorktreePrune bool `toml:"nested_worktree_prune,omitempty" jsonschema:"default=false"`
 
+	// CheckTimeout is the default per-check time budget for gc doctor
+	// when --check-timeout is not passed. A Go duration string ("2m");
+	// empty keeps the CLI default (60s) and "0" disables the budget.
+	CheckTimeout string `toml:"check_timeout,omitempty"`
+
 	// Checks holds city-local inline doctor checks declared via
 	// [[doctor.check]] in city.toml.
 	Checks []LocalDoctorCheck `toml:"check,omitempty"`

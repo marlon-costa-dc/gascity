@@ -898,6 +898,40 @@ func TestAgentSessionsCheck_SkipsSuspended(t *testing.T) {
 	}
 }
 
+// A scaled pool agent that is allowed to run zero sessions has no guaranteed
+// session: its absence is the allocator's decision, not a missing session.
+func TestAgentSessionsCheck_SkipsScaledPoolWithZeroFloor(t *testing.T) {
+	sp := runtime.NewFake()
+
+	cfg := &config.City{Agents: []config.Agent{{
+		Name:              "worker",
+		MinActiveSessions: intPtr(0),
+		MaxActiveSessions: intPtr(2),
+		ScaleCheck:        "true",
+	}}}
+	r := NewAgentSessionsCheck(cfg, "test", "", sp, nil, false).Run(&CheckContext{})
+	if r.Status != StatusOK {
+		t.Errorf("status = %d, want OK (scaled pool may stay at zero); msg = %s", r.Status, r.Message)
+	}
+}
+
+// A pool agent with a floor of one must keep a session; its absence is still
+// reported even though the agent scales.
+func TestAgentSessionsCheck_PoolWithFloorWarns(t *testing.T) {
+	sp := runtime.NewFake()
+
+	cfg := &config.City{Agents: []config.Agent{{
+		Name:              "worker",
+		MinActiveSessions: intPtr(1),
+		MaxActiveSessions: intPtr(2),
+		ScaleCheck:        "true",
+	}}}
+	r := NewAgentSessionsCheck(cfg, "test", "", sp, nil, false).Run(&CheckContext{})
+	if r.Status != StatusWarning {
+		t.Errorf("status = %d, want Warning (floor of one); msg = %s", r.Status, r.Message)
+	}
+}
+
 // A pool instance or bead-named session is named after its session row, not
 // after agent.SessionNameFor; a running one the registry maps to an agent gives
 // that agent a session, and an agent whose registered sessions are not running

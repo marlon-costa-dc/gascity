@@ -516,7 +516,10 @@ func NewAgentSessionsCheck(cfg *config.City, cityName, sessionTemplate string, s
 // Name returns the check identifier.
 func (c *AgentSessionsCheck) Name() string { return "agent-sessions" }
 
-// Run checks that each non-suspended agent has a running session.
+// Run checks that each non-suspended agent that must keep a session has a
+// running one. A scaled pool agent with a zero floor is skipped: the
+// allocator may legitimately keep it at zero, so its absence is not a
+// missing session.
 func (c *AgentSessionsCheck) Run(_ *CheckContext) *CheckResult {
 	r := &CheckResult{Name: c.Name()}
 	registered, err := c.registry.read()
@@ -536,6 +539,13 @@ func (c *AgentSessionsCheck) Run(_ *CheckContext) *CheckResult {
 	var missing []string
 	for _, a := range c.cfg.Agents {
 		if a.Suspended {
+			continue
+		}
+		// A pool agent allowed to run zero sessions has no guaranteed
+		// session: the allocator may legitimately keep it at zero, so its
+		// absence is not a missing session. Agents with a floor of one and
+		// non-pool agents are still required to be running.
+		if a.EffectiveMinActiveSessions() == 0 && (a.MinActiveSessions != nil || strings.TrimSpace(a.ScaleCheck) != "") {
 			continue
 		}
 		if !c.hasRunningSession(listed, byAgent[a.QualifiedName()], a.QualifiedName()) {

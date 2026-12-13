@@ -156,6 +156,9 @@ func ValidateDurations(cfg *City, source string) []string {
 		}
 	}
 
+	// Doctor config durations.
+	check("[doctor]", "check_timeout", cfg.Doctor.CheckTimeout)
+
 	// Mail config durations.
 	check("[mail]", "retention_ttl", cfg.Mail.RetentionTTL)
 	check("[mail]", "unread_retention_ttl", cfg.Mail.UnreadRetentionTTL)
