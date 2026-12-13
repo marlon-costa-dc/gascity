@@ -379,6 +379,20 @@ func (c PreflightChecker) checkDoltModeSafe(metadata preflightMetadata, ctx Pref
 	}
 }
 
+// scopeConfigIsLegacyMinimal reports whether the scope's .beads/config.yaml
+// resolves to a legacy-minimal endpoint config (no endpoint declared at all).
+func (c PreflightChecker) scopeConfigIsLegacyMinimal(scope string) bool {
+	files := c.FS
+	if files == nil {
+		files = fsys.OSFS{}
+	}
+	cfg, ok, err := ReadConfigState(files, filepath.Join(scope, ".beads", "config.yaml"))
+	if err != nil || !ok {
+		return false
+	}
+	return IsLegacyMinimalEndpointConfig(cfg)
+}
+
 func (c PreflightChecker) checkIdentityMatch(scope string, metadata preflightMetadata) PreflightCheckResult {
 	details := PreflightDetails{MetadataProjectID: metadata.ProjectID}
 	if metadata.ProjectID == "" {
@@ -404,6 +418,15 @@ func (c PreflightChecker) checkIdentityMatch(scope string, metadata preflightMet
 		// failure is not silently ignored.
 		if c.DeferIdentityToNativeOpen != nil && c.DeferIdentityToNativeOpen(scope) {
 			return NewPreflightCheckResult(PreflightCheckIdentityMatch, PreflightCheckPass, "database identity deferred to native-open verification (external endpoint)", details)
+		}
+		// A scope whose .beads/config.yaml declares no endpoint at all is
+		// legacy-minimal: the control plane has nothing to probe, so it cannot
+		// honestly report a project_id match or mismatch. Degrade (WARN) with
+		// the concrete repair instead of claiming a confirmation that was never
+		// made — or, worse, a FAIL that blames metadata for a condition that is
+		// really the missing endpoint declaration.
+		if c.scopeConfigIsLegacyMinimal(scope) {
+			return NewPreflightCheckResult(PreflightCheckIdentityMatch, PreflightCheckWarn, "scope config legacy-minimal: no endpoint declared; declare an endpoint with `gc rig set-endpoint <rig> --inherit` or store it in the city", details)
 		}
 		return NewPreflightCheckResult(PreflightCheckIdentityMatch, PreflightCheckWarn, "database project_id could not be confirmed", details)
 	}

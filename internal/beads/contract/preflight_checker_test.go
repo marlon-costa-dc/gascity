@@ -302,6 +302,50 @@ func TestPreflightRespectsSkipOverrideAsRecoveryOnly(t *testing.T) {
 	assertCheckState(t, result, PreflightCheckIdentityMatch, PreflightCheckFail)
 }
 
+func TestPreflightWarnsWhenScopeConfigIsLegacyMinimal(t *testing.T) {
+	scope := "/city"
+	fs := fsys.NewFake()
+	fs.Dirs[filepath.Join(scope, ".beads")] = true
+	fs.Files[filepath.Join(scope, ".beads", "metadata.json")] = []byte(preflightMetadataJSON(`{
+		"backend": "dolt",
+		"dolt_mode": "server",
+		"dolt_database": "gascity",
+		"project_id": "metadata-id"
+	}`))
+	// Legacy-minimal scope: no endpoint declared at all.
+	fs.Files[filepath.Join(scope, ".beads", "config.yaml")] = []byte("")
+	checker := PreflightChecker{
+		FS:                  fs,
+		Provider:            "bd",
+		BeadsLibraryVersion: "1.0.4",
+		BDContext: func(string) (PreflightBDContext, error) {
+			return PreflightBDContext{Backend: "dolt", DoltMode: "server", BDVersion: "1.0.4"}, nil
+		},
+		DatabaseProjectID: func(string) (string, bool, error) {
+			return "", false, errors.New("dial dolt")
+		},
+		SchemaLatestVersion:        1,
+		SchemaLatestIgnoredVersion: 1,
+		DatabaseSchemaCursors: func(string) (PreflightSchemaCursors, bool, error) {
+			return PreflightSchemaCursors{Main: 1, Ignored: 1, IgnoredChecked: true}, true, nil
+		},
+	}
+
+	result, err := checker.Check(scope)
+	if err != nil {
+		t.Fatalf("Check() error = %v", err)
+	}
+
+	assertCheckState(t, result, PreflightCheckIdentityMatch, PreflightCheckWarn)
+	check := findPreflightCheck(t, result, PreflightCheckIdentityMatch)
+	if !strings.Contains(strings.ToLower(check.Summary), "legacy-minimal") {
+		t.Fatalf("identity summary = %q, want it to cite legacy-minimal", check.Summary)
+	}
+	if !strings.Contains(check.Summary, "gc rig set-endpoint") {
+		t.Fatalf("identity summary = %q, want it to cite the repair command", check.Summary)
+	}
+}
+
 func TestPreflightWarnsWhenDatabaseIdentityUnavailable(t *testing.T) {
 	scope := "/city"
 	checker := testPreflightChecker(preflightMetadataJSON(`{
