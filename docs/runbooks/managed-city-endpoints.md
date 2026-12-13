@@ -86,6 +86,25 @@ change only when you refresh it. Rolling back to a Gas City build from
 before this opt-out existed rewrites `export.auto` back to `false` and reaps
 the file once.
 
+### Env-first registered rigs (dc fork)
+
+This fork adds a registered-rig mode (local decision ADR-0045): the
+rig's store lives in the city at `<city>/rigs/<rig>/.beads` (declared as
+`store_dir` in `city.toml`), and the checkout carries no `.beads/`,
+`.gascity/` or `.envrc.ai-hub`.
+
+- Identity arrives by environment from the ai-hub direnv library
+  (`~/.config/direnv/lib/ai-hub.sh`): `GC_CITY_PATH`, `GC_RIG`,
+  `BEADS_DIR`. It is transparent for worktrees and subprojects.
+- `dolt-state.json` remains the only live port authority; the
+  per-rig `dolt-server.port` mirror is transitional during migration.
+- A contradiction between a file and the environment is an explicit
+  error, never a silent precedence.
+- Migration is per rig: copy the store, declare `store_dir`, prove it in
+  repo, worktree and subproject, only then remove the checkout copy.
+- Do not set `BEADS_DIR`, `BEADS_DOLT_*` or the user-global `~/.beads`
+  by hand outside that library.
+
 ## What NOT to do
 
 These are the edits mayors try first, all of which self-revert at

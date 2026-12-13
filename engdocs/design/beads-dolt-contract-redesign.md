@@ -1862,3 +1862,29 @@ open, not architecture-shaped ones:
   enforcement suite
 - whether the topology journal should live under `.gc/runtime/` or a
   sibling GC-owned local path
+
+## Local bridge: env-first registered rigs (dc fork, ADR-0045)
+
+This fork adopts a local decision that reuses this contract instead of
+replacing it: a project registered as a rig carries no beads, Gas City or
+ai-hub artifacts, and its store lives in the city.
+
+- The rig store is `<city>/rigs/<rig>/.beads`, declared by `store_dir` in
+  `city.toml`; `Rig` gains the field and the ~20 `rig.Path/.beads` call
+  sites resolve through one resolver built on `resolveStoreScopeRoot`.
+- When the file has no endpoint keys, `ResolveScopeConfigState` accepts
+  `GC_RIG` + `GC_CITY_PATH` as an inherited origin; a contradiction
+  between file and environment is an explicit error. Worktrees map to
+  their rig through `--git-common-dir` in `registeredRigBindingsByPath`.
+- The Dolt port keeps this design's single authority
+  (`.gc/runtime/packs/dolt/dolt-state.json`); `.beads/dolt-server.port`
+  stays compatibility-only during migration.
+- `bd` already treats `BEADS_DIR` as authoritative and disables upward
+  discovery (`beads/internal/beads/beads.go`), so the env delivery needs
+  no new beads code.
+- The preflight reports the real reason (`LegacyMinimal`) instead of the
+  generic "could not be confirmed", so the operator sees the actual gap.
+
+Full decision and consequences: `~/agents/docs/adr/ADR-0045-registered-
+projects-carry-no-tool-artifacts.md`. Migration is tracked by the
+`gc-6ypns.13` epic in the city store.
