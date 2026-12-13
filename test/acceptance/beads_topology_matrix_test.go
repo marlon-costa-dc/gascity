@@ -33,6 +33,7 @@ import (
 	"github.com/gastownhall/gascity/internal/fsys"
 	helpers "github.com/gastownhall/gascity/test/acceptance/helpers"
 	"github.com/go-sql-driver/mysql"
+	beadslib "github.com/steveyegge/beads"
 )
 
 func TestBeadsInitTopologyMatrix(t *testing.T) {
@@ -215,11 +216,15 @@ func assertProjectIdentityConverged(t *testing.T, scopeRoot string, env *helpers
 		Timeout:              10 * time.Second,
 		ReadTimeout:          10 * time.Second,
 	}
-	dsn := dsnConfig.FormatDSN()
-	db, err := sql.Open("mysql", dsn)
-	if err != nil {
-		t.Fatalf("open M1 Dolt identity reader: %v", err)
+	// bd's proxy authenticates its data port: bd's client makes the handshake.
+	dsnConfig.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return beadslib.DialProxyData(ctx, root, proxyendpoint.Host, endpoint.Record.Port)
 	}
+	connector, err := mysql.NewConnector(&dsnConfig)
+	if err != nil {
+		t.Fatalf("build M1 Dolt identity connector: %v", err)
+	}
+	db := sql.OpenDB(connector)
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

@@ -184,15 +184,16 @@ func TestProxiedOpenEnvForPinGolden(t *testing.T) {
 			env := nativeDoltProxiedOpenEnvForPin("demo", pin, tc.longLived)
 
 			want := map[string]string{
-				"BEADS_DOLT_SERVER_MODE":     "1",
-				"BEADS_DOLT_SERVER_HOST":     "127.0.0.1",
-				"BEADS_DOLT_SERVER_PORT":     "44561",
-				"BEADS_DOLT_SERVER_USER":     "root",
-				"BEADS_DOLT_SERVER_DATABASE": "beads",
-				"BEADS_DOLT_AUTO_START":      "0",
-				"BEADS_DOLT_MAX_CONNS":       tc.maxConns,
-				"GIT_AUTHOR_NAME":            "gc",
-				"GIT_AUTHOR_EMAIL":           "gc@demo",
+				"BEADS_DOLT_SERVER_MODE":       "1",
+				"BEADS_DOLT_SERVER_HOST":       "127.0.0.1",
+				"BEADS_DOLT_SERVER_PORT":       "44561",
+				"BEADS_DOLT_SERVER_USER":       "root",
+				"BEADS_DOLT_SERVER_DATABASE":   "beads",
+				"BEADS_DOLT_SERVER_PROXY_ROOT": pin.Root(),
+				"BEADS_DOLT_AUTO_START":        "0",
+				"BEADS_DOLT_MAX_CONNS":         tc.maxConns,
+				"GIT_AUTHOR_NAME":              "gc",
+				"GIT_AUTHOR_EMAIL":             "gc@demo",
 			}
 			if !reflect.DeepEqual(env, want) {
 				t.Fatalf("proxied open env =\n%s\nwant\n%s", renderEnv(env), renderEnv(want))

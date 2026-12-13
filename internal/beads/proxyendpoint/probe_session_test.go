@@ -1,6 +1,7 @@
 package proxyendpoint
 
 import (
+	"bufio"
 	"context"
 	"database/sql/driver"
 	"encoding/binary"
@@ -8,16 +9,20 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/gastownhall/gascity/internal/doltpool"
 	mysql "github.com/go-sql-driver/mysql"
+	beadslib "github.com/steveyegge/beads"
 )
 
 // TestProbeSessionClosesEveryConnectionItOpens is the fence under the hard
@@ -89,7 +94,7 @@ func TestProbeSessionLeavesNoSocketOpenOnARealListener(t *testing.T) {
 	// ends this session, and the test is about what it leaves behind.
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
-	if _, err := DefaultProbeIO(proxy.port, "beads").Session(ctx); err == nil {
+	if _, err := probeIOWithDriverTimeout(plainDial(proxy.port), proxy.port, "beads", probeDriverTimeout(ProbeSessionTimeout)).Session(ctx); err == nil {
 		t.Fatal("a listener that never greets produced a successful session")
 	}
 
@@ -125,12 +130,12 @@ func TestProbeSessionLeavesNoSocketOpenOnARealListener(t *testing.T) {
 func TestProbeSessionIsOneDialWhenTheHandshakeFailsAsABadConnection(t *testing.T) {
 	const budget = 2 * time.Second
 	proxy := startProbeListener(t, listenerClosesAtOnce)
-	connector, err := probeConnector(proxy.port, "beads", probeDriverTimeout(budget))
+	connector, err := probeConnector(plainDial(proxy.port), proxy.port, "beads", probeDriverTimeout(budget))
 	if err != nil {
 		t.Fatalf("probeConnector: %v", err)
 	}
 	bait := &badConnHandshakeConnector{Connector: connector}
-	probeIO := probeIOWithDriverTimeout(proxy.port, "beads", probeDriverTimeout(budget))
+	probeIO := probeIOWithDriverTimeout(plainDial(proxy.port), proxy.port, "beads", probeDriverTimeout(budget))
 	dials := 0
 	var sessionErr error
 	result := probeWithBudget(context.Background(), ProbeIO{
@@ -182,7 +187,7 @@ func TestProbeSessionNeverRedialsAPinnedConnection(t *testing.T) {
 			proxy := startProbeListener(t, tc.behavior)
 			ctx, cancel := context.WithTimeout(context.Background(), ProbeSessionTimeout)
 			defer cancel()
-			_, err := DefaultProbeIO(proxy.port, "beads").Session(ctx)
+			_, err := probeIOWithDriverTimeout(plainDial(proxy.port), proxy.port, "beads", probeDriverTimeout(ProbeSessionTimeout)).Session(ctx)
 			if !IsPostAcceptFailure(err) {
 				t.Fatalf("the session failed with %v, want a post-accept connection failure", err)
 			}
@@ -303,7 +308,7 @@ func TestProbeOnARealSocketNeverCallsASlowProxyAZombie(t *testing.T) {
 	for _, arm := range arms {
 		t.Run(arm.name, func(t *testing.T) {
 			proxy := startProbeListener(t, listenerStaysSilent)
-			probeIO := probeIOWithDriverTimeout(proxy.port, "beads", arm.driverTimeout)
+			probeIO := probeIOWithDriverTimeout(plainDial(proxy.port), proxy.port, "beads", arm.driverTimeout)
 			dials := 0
 			outcomes := map[string]int{}
 			for i := 0; i < probes; i++ {
@@ -345,7 +350,7 @@ func TestProbeOnARealSocketNeverCallsASlowProxyAZombie(t *testing.T) {
 func TestProbeOnARealSocketStillNamesAProxyWhoseChildIsGone(t *testing.T) {
 	const budget = 200 * time.Millisecond
 	proxy := startProbeListener(t, listenerClosesAtOnce)
-	probeIO := probeIOWithDriverTimeout(proxy.port, "beads", probeDriverTimeout(budget))
+	probeIO := probeIOWithDriverTimeout(plainDial(proxy.port), proxy.port, "beads", probeDriverTimeout(budget))
 	dials := 0
 	result := probeWithBudget(context.Background(), ProbeIO{
 		Session: probeIO.Session,
@@ -385,6 +390,10 @@ const (
 	// listenerAnswersPingThenResets completes the handshake, answers the Ping,
 	// and resets the connection before the session's first statement.
 	listenerAnswersPingThenResets
+	// listenerRejectsHello reads one line, bd's data-port hello, and hangs up
+	// without answering it: what a proxy does to a token from another secret.
+	// It shuts only its sending side, so it still sees the client close.
+	listenerRejectsHello
 )
 
 // probeListener is one loopback listener standing in for a proxy's data port.
@@ -435,12 +444,31 @@ func startProbeListener(t *testing.T, behavior probeListenerBehavior) probeListe
 					// The deferred close IS the behavior: no greeting, and the
 					// peer learns about it immediately.
 					return
+				case listenerRejectsHello:
+					// The client's BDPROXY1 hello is one line; reading it is what
+					// makes this a rejection rather than a silent listener. A peer
+					// that connects without a hello (the test's confirming dial
+					// and sentinel) closes first, so EOF is expected here.
+					if _, readErr := bufio.NewReader(conn).ReadString('\n'); readErr != nil && !errors.Is(readErr, io.EOF) {
+						t.Errorf("read client hello: %v", readErr)
+					}
+					// Hang up the sending side only: the client reads the same
+					// EOF a full close gives it, and the read below still sees
+					// whether the client then closes its own socket.
+					if tcp, ok := conn.(*net.TCPConn); ok {
+						// A peer that already hung up leaves the socket no
+						// longer connected: the expected race, not a failure.
+						if closeErr := tcp.CloseWrite(); closeErr != nil && !errors.Is(closeErr, syscall.ENOTCONN) {
+							t.Errorf("half-close rejected hello: %v", closeErr)
+						}
+					}
 				case listenerGreetsThenResets, listenerAnswersPingThenResets:
 					serveThenReset(conn, behavior == listenerAnswersPingThenResets)
 					return
 				}
-				// No greeting, ever: the read returns only when the client
-				// closes, which is what the socket-lifetime test waits for.
+				// No greeting, ever (or, for a rejected hello, no answer): the
+				// read returns only when the client closes, which is what the
+				// socket-lifetime tests wait for.
 				_, _ = io.Copy(io.Discard, conn)
 				select {
 				case gone <- struct{}{}:
@@ -914,4 +942,57 @@ func (r *fakeProbeRows) Next(dest []driver.Value) error {
 	r.done = true
 	dest[0] = r.value
 	return nil
+}
+
+// plainDial dials the listener under test directly. These tests are about the
+// MySQL session the driver runs over an accepted connection; bd's data-port
+// handshake in front of it is bd's to test.
+func plainDial(port int) dataDialer {
+	return func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", net.JoinHostPort(Host, strconv.Itoa(port)))
+	}
+}
+
+// TestDefaultProbeIOReadsARejectedHandshakeAsUnknown drives the production
+// dialer against a listener that reads bd's data-port hello and hangs up,
+// which is what a proxy does to a token minted from another secret. A plain
+// dial to that listener succeeds, so a rejected handshake classified like a
+// dropped greeting would report accepted_no_greeting — the zombie signature —
+// against a proxy that is serving fine.
+func TestDefaultProbeIOReadsARejectedHandshakeAsUnknown(t *testing.T) {
+	proxy := startProbeListener(t, listenerRejectsHello)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "proxy.secret"), []byte(strings.Repeat("ab", 32)+"\n"), 0o600); err != nil {
+		t.Fatalf("write proxy secret: %v", err)
+	}
+
+	result := Probe(context.Background(), DefaultProbeIO(root, proxy.port, "beads"))
+	if !errors.Is(result.Err, beadslib.ErrProxyDataAuth) {
+		t.Fatalf("probe error = %v, want the rejected handshake", result.Err)
+	}
+	if result.Outcome != ProbeUnknown {
+		t.Fatalf("a rejected handshake classified as %s, want %s", result.Outcome, ProbeUnknown)
+	}
+
+	// Every connection the probe made — the rejected handshake and any
+	// confirming dial — must be closed within the wait after it answered,
+	// seen from the proxy's side as in
+	// TestProbeSessionLeavesNoSocketOpenOnARealListener. The sentinel
+	// acceptsBefore dials is closed too, so it is counted with them.
+	accepted := proxy.acceptsBefore(t) + 1
+	closed := 0
+	deadline := time.After(10 * time.Second)
+	for closed < accepted {
+		select {
+		case <-proxy.gone:
+			closed++
+			continue
+		case <-deadline:
+		}
+		break
+	}
+	if open := accepted - closed; open != 0 {
+		t.Fatalf("%d of the %d connection(s) the proxy accepted are still open after the probe returned; a connection a failed handshake leaves open blocks bd's idle watcher for as long as it is held", open, accepted)
+	}
 }

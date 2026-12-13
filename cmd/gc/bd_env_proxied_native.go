@@ -73,10 +73,13 @@ func nativeDoltProxiedOpenEnvForPin(cityName string, pin beads.Pin, longLived bo
 		"BEADS_DOLT_SERVER_PORT":     strconv.Itoa(pin.Port()),
 		"BEADS_DOLT_SERVER_USER":     proxiedNativeDoltUser,
 		"BEADS_DOLT_SERVER_DATABASE": pin.Database(),
-		"BEADS_DOLT_AUTO_START":      "0",
-		"BEADS_DOLT_MAX_CONNS":       strconv.Itoa(maxConns),
-		"GIT_AUTHOR_NAME":            proxiedNativeAuthorName,
-		"GIT_AUTHOR_EMAIL":           proxiedNativeAuthorEmail(cityName),
+		// bd's proxy authenticates its data port: every connection the library
+		// opens makes the proxy handshake under this root's secret.
+		"BEADS_DOLT_SERVER_PROXY_ROOT": pin.Root(),
+		"BEADS_DOLT_AUTO_START":        "0",
+		"BEADS_DOLT_MAX_CONNS":         strconv.Itoa(maxConns),
+		"GIT_AUTHOR_NAME":              proxiedNativeAuthorName,
+		"GIT_AUTHOR_EMAIL":             proxiedNativeAuthorEmail(cityName),
 	}
 }
 
