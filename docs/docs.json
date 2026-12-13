@@ -264,6 +264,25 @@
             ]
           }
         ]
+      },
+      {
+        "group": "Planning",
+        "pages": [
+          "plano",
+          {
+            "group": "Components",
+            "pages": [
+              "plano/01-runtime-e-sessoes",
+              "plano/02-supervisor-controller-e-reconciliacao",
+              "plano/03-despacho-e-trabalho",
+              "plano/04-beads-e-armazenamento-dolt",
+              "plano/05-control-plane-api-cli-e-eventos",
+              "plano/06-packs-e-configuracao",
+              "plano/07-doctor-manutencao-e-saude",
+              "plano/08-governanca-docs-e-gates"
+            ]
+          }
+        ]
       }
     ]
   }
