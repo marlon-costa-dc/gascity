@@ -65,7 +65,8 @@ listed.`,
   gc doctor --check controller --check events-log
   gc doctor --check controller,events-log --json`,
 		Args: cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts.CheckTimeoutSet = cmd.Flags().Changed("check-timeout")
 			return exitForCode(doDoctor(opts, stdout, stderr))
 		},
 	}
@@ -87,6 +88,9 @@ type doctorOpts struct {
 	Verbose      bool
 	JSON         bool
 	CheckTimeout time.Duration
+	// CheckTimeoutSet records whether --check-timeout was passed explicitly,
+	// so [doctor].check_timeout cannot override an explicit flag value.
+	CheckTimeoutSet bool
 	// CityPath overrides city resolution (env/cwd) when set. Used by tests
 	// and by callers that already know the city root, so the process-global
 	// GC_CITY env var cannot race between parallel tests in one binary.
@@ -747,6 +751,16 @@ func gatherSupervisorUnitOwnership(pid int) doctor.SupervisorUnitOwnership {
 	}
 }
 
+// resolveDoctorCheckTimeout picks the per-check budget: an explicit
+// --check-timeout wins, then [doctor].check_timeout from the city config,
+// then the flag default.
+func resolveDoctorCheckTimeout(flagValue time.Duration, flagSet bool, configured string) (time.Duration, error) {
+	if flagSet || strings.TrimSpace(configured) == "" {
+		return flagValue, nil
+	}
+	return time.ParseDuration(strings.TrimSpace(configured))
+}
+
 // doDoctor runs the health checks and prints results. With opts.Checks set it
 // runs only those checks and derives the exit code from them alone.
 func doDoctor(opts doctorOpts, stdout, stderr io.Writer) int {
@@ -775,6 +789,12 @@ func doDoctor(opts doctorOpts, stdout, stderr io.Writer) int {
 	cfg, cfgErr := loadCityConfig(cityPath, stderr)
 	if cfgErr == nil {
 		resolveRigPaths(cityPath, cfg.Rigs)
+		timeout, timeoutErr := resolveDoctorCheckTimeout(opts.CheckTimeout, opts.CheckTimeoutSet, cfg.Doctor.CheckTimeout)
+		if timeoutErr != nil {
+			fmt.Fprintf(stderr, "gc doctor: [doctor] check_timeout: %v\n", timeoutErr) //nolint:errcheck // best-effort stderr
+			return 1
+		}
+		d.CheckTimeout = timeout
 	}
 	controllerRunning := doctor.IsControllerRunning(cityPath)
 	supervisorPID := supervisorAliveHook()

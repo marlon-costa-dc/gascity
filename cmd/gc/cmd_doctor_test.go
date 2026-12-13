@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/beads/contract"
@@ -1235,6 +1236,40 @@ func TestWriteDoctorJSONOKReflectsBlockingFailed(t *testing.T) {
 			}
 			if results, _ := raw["results"].([]any); len(results) != len(tt.report.Results) {
 				t.Errorf("results = %v, want %d entries", raw["results"], len(tt.report.Results))
+			}
+		})
+	}
+}
+
+func TestResolveDoctorCheckTimeout(t *testing.T) {
+	cases := []struct {
+		name       string
+		flagValue  time.Duration
+		flagSet    bool
+		configured string
+		want       time.Duration
+		wantErr    bool
+	}{
+		{name: "explicit flag wins over config", flagValue: 90 * time.Second, flagSet: true, configured: "2m", want: 90 * time.Second},
+		{name: "config applies when flag absent", flagValue: time.Minute, configured: "2m", want: 2 * time.Minute},
+		{name: "config zero disables", flagValue: time.Minute, configured: "0", want: 0},
+		{name: "empty config keeps flag default", flagValue: time.Minute, want: time.Minute},
+		{name: "invalid config fails", flagValue: time.Minute, configured: "2min", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveDoctorCheckTimeout(tc.flagValue, tc.flagSet, tc.configured)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("err = nil, want error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
 	}
