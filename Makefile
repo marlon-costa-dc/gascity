@@ -467,7 +467,7 @@ lint:
 lint-changed:
 	@case "$(LINT_CHANGED_SCOPE)" in \
 		staged) \
-			files="$$(git diff --cached --name-only --diff-filter=ACMRT -- '*.go')"; \
+			. ./.githooks/lib/staged-paths.sh; files="$$(staged_paths ACMRT '*.go')"; \
 			;; \
 		tracked) \
 			files="$$(git diff --name-only --diff-filter=ACMRT "$(LINT_CHANGED_REF)" -- '*.go')"; \
@@ -475,7 +475,7 @@ lint-changed:
 		worktree) \
 			files="$$( \
 				git diff --name-only --diff-filter=ACMRT "$(LINT_CHANGED_REF)" -- '*.go'; \
-				git diff --cached --name-only --diff-filter=ACMRT -- '*.go'; \
+				. ./.githooks/lib/staged-paths.sh; staged_paths ACMRT '*.go'; \
 				git ls-files --others --exclude-standard -- '*.go'; \
 			)"; \
 			;; \
@@ -541,7 +541,7 @@ fmt: $(GOLANGCI_LINT)
 .PHONY: fmt-staged
 ## fmt-staged: format staged Go files with the repository's pinned formatter
 fmt-staged: $(GOLANGCI_LINT)
-	@set -e; files=$$(git diff --cached --name-only --diff-filter=ACM -- '*.go'); \
+	@set -e; . ./.githooks/lib/staged-paths.sh; files=$$(staged_paths ACM '*.go'); \
 	printf '%s\n' "$$files" | scripts/precommit-format-staged-go "$(GOLANGCI_LINT)"
 
 ## TEST_ENV: env -i wrapper for `go test` invocations. Strips host env so
@@ -802,7 +802,7 @@ test-cmd-gc-process:
 
 ## test-productmetrics-testhook: run the focused tagged product-metrics contracts
 test-productmetrics-testhook:
-	$(TEST_ENV) scripts/go-test-observable test-productmetrics-testhook -- -tags productmetrics_testhook -count=1 -run '^(TestProductMetricsTaggedBinaryProcessContracts|TestProductMetricsTesthookEndpointAcceptsOnlyLoopbackHTTPS|TestProductMetricsTaggedRunnerReadsInjectionOnlyAtInvocation|TestProductMetricsTesthookCAReadIsBounded|TestProductMetricsTaggedProcessFixtureIsEnabled|TestProductMetricsTestOnlyCensusEscapeIsNarrow)$$' ./cmd/gc
+	$(TEST_ENV) scripts/go-test-observable test-productmetrics-testhook -- -tags productmetrics_testhook -count=1 -run '^(TestProductMetricsTaggedBinaryProcessContracts|TestProductMetricsTesthookEndpointAcceptsOnlyLoopbackHTTPS|TestProductMetricsTaggedRunnerReadsInjectionOnlyAtInvocation|TestProductMetricsTesthookCAReadIsBounded|TestProductMetricsTaggedProcessFixtureIsEnabled|TestProductMetricsTestOnlyCensusEscapeIsNarrow|TestProductMetricsControlPTYPeer)$$' ./cmd/gc
 
 CMD_GC_PROCESS_SHARD ?= 1
 CMD_GC_PROCESS_TOTAL ?= 6
@@ -1524,7 +1524,8 @@ help:
 ## bazel-sync: regenerate bazel BUILD files (gazelle) and the hermetic repo
 ## source tree used by whole-repo scan guards, apply the hermeticity
 ## ledger's go_test tags (test/bazel-hermeticity.toml), and regenerate the
-## integration lane's package suite (//test:integration_packages). Run after
+## integration lane's package suite (//test:integration_packages) and the
+## darwin compile-and-lint check's target list (//tools/darwincheck). Run after
 ## adding packages.
 .PHONY: bazel-sync
 # BAZEL_SYNC_FLAGS: CI passes --config=remote-exec, so gazelle and its Go
@@ -1534,6 +1535,7 @@ bazel-sync:
 	python3 tools/bazel/repo_tree.py
 	python3 tools/bazel/hermetic_tags.py
 	python3 tools/bazel/integration_suite.py
+	python3 tools/bazel/darwin_check.py
 
 .PHONY: build-bazel test-bazel
 ## build-bazel: compile the complete Bazel inventory

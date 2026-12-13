@@ -37,6 +37,7 @@ jobs:
   # run yet, an expired artifact, an API error) means fresh.
   decide:
     name: fresh on host drift
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -88,7 +89,7 @@ jobs:
     needs: decide
     # A failed or cancelled decide job never skips the nightly: its empty
     # output is "not false", so the run is fresh (fail open, the safe side).
-    if: ${{ !cancelled() }}
+    if: ${{ github.repository == 'gastownhall/gascity' && (!cancelled()) }}
     # A called workflow's jobs get at most the caller job's token
     # permissions: bazel.yml's rbe job dispatches the worker pool (actions:
     # write), its lanes read worker-env drift issues (issues: read), and its
@@ -130,7 +131,7 @@ jobs:
   remember:
     name: remember the fresh run
     needs: [decide, bazel]
-    if: needs.decide.outputs.key != '' && needs.decide.outputs.fresh == 'true' && needs.bazel.result == 'success'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.decide.outputs.key != '' && needs.decide.outputs.fresh == 'true' && needs.bazel.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

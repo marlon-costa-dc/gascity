@@ -9,7 +9,7 @@ import (
 
 // City + per-rig store checks skipped on outage-shaped preflight; keep in sync with buildDoctorChecks.
 const (
-	doctorCityStoreCheckCount   = 25
+	doctorCityStoreCheckCount   = 26
 	doctorPerRigStoreCheckCount = 3
 )
 

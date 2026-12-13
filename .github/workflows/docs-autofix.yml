@@ -45,8 +45,9 @@ jobs:
   autofix:
     name: Apply reference docs regeneration to PR
     if: >
+      github.repository == 'gastownhall/gascity' && (
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion == 'failure'
+      github.event.workflow_run.conclusion == 'failure')
     runs-on: ubuntu-latest
     # Grants the job read access to this environment's secrets; its
     # deployment-branch policy restricts that to jobs running on main

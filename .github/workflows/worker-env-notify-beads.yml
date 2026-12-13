@@ -137,7 +137,7 @@ jobs:
   dispatch:
     name: dispatch the re-pin to gastownhall/beads
     needs: repin
-    if: needs.repin.outputs.moved == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.repin.outputs.moved == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Grants this job read access to the App's key; the environment's
@@ -209,7 +209,7 @@ jobs:
   grace:
     name: publish rbe-west's worker-env grace record
     needs: repin
-    if: needs.repin.outputs.moved == 'true' || needs.repin.outputs.unfetched == 'true'
+    if: ${{ github.repository == 'gastownhall/gascity' && (needs.repin.outputs.moved == 'true' || needs.repin.outputs.unfetched == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

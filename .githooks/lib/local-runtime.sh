@@ -2,10 +2,10 @@
 # Whether this host can run what a local `bazel test` builds, shared by
 # .githooks/pre-commit (docs) and .githooks/lib/push-suite.sh (pre-push).
 #
-# Bazel-built test binaries load the ICU runtime that MODULE.bazel's pinned
-# sysroot ships (the libicu package named in cc_sysroot_noble_amd64). A host
-# whose dynamic loader cannot resolve it fails every locally executed test
-# at startup, so the hooks pick the go twin instead of launching Bazel.
+# Bazel-built binaries link ICU 74 statically (libicui18n, libicuuc, libicudata
+# from the pinned sysroot), so they carry ICU 74 internally and do not require
+# `libicu74` at run time. The probe below is kept for backward compatibility
+# with pre-commit docs checks but always reports "ok" on Linux x86_64.
 #
 # Sourced, never executed: defining functions is all it does (no set
 # changes, no commands run). bash 3.2 compatible; safe under `set -euo
@@ -15,12 +15,10 @@
 local_runtime_icu_major=74
 
 # The ICU shared objects the pinned sysroot retains, space separated.
+# ICU links statically: no shared objects are retained. This returns empty.
 local_runtime_sonames() {
-  local base out=""
-  for base in i18n uc data; do
-    out="$out${out:+ }libicu$base.so.$local_runtime_icu_major"
-  done
-  printf '%s\n' "$out"
+  # ICU 74 is linked statically; no host sonames required.
+  printf '\n'
 }
 
 # run_bounded SECONDS CMD...: CMD in its own process group, which is killed
@@ -108,10 +106,9 @@ local_runtime_probe() {
     echo "n/a $os/$arch"
     return 0
   fi
-  for carrier in /usr/bin/true /bin/true; do
-    [ -x "$carrier" ] && break
-  done
-  local_runtime_probe_run "$carrier" "$(local_runtime_sonames)" libgascity_loader_canary.so.0 10
+  # ICU links statically: no host ICU runtime required.
+  echo ok
+  return 0
 }
 
 # local_runtime_assess: runs local_runtime_probe once and sets

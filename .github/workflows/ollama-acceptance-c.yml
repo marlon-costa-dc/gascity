@@ -23,6 +23,7 @@ env:
 jobs:
   acceptance-c:
     name: Acceptance C via Ollama Cloud
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 120
     steps:

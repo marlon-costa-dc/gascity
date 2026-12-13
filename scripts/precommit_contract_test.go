@@ -342,6 +342,7 @@ func TestPreCommitReachesDashboardBlockWhenOnlySpecFileStaged(t *testing.T) {
 	// The hook resolves its beads chain relative to `git rev-parse
 	// --show-toplevel`, which is this temp repo — install the real forwarder
 	// there rather than re-implementing it.
+	installStagedPathsForTempRepo(t, repoRoot, tmpRepo)
 	chain, err := os.ReadFile(filepath.Join(repoRoot, ".githooks", "lib", "beads-chain.sh"))
 	if err != nil {
 		t.Fatalf("read beads-chain.sh: %v", err)
@@ -674,6 +675,13 @@ func restrictedPathWithoutNpm(t *testing.T, stubs map[string]string) string {
 	return binDir
 }
 
+// installStagedPathsForTempRepo copies the staged-path helper the hook sources
+// into a temp repo's .githooks/lib.
+func installStagedPathsForTempRepo(t *testing.T, repoRoot, tmpRepo string) {
+	t.Helper()
+	writeTestFile(t, filepath.Join(tmpRepo, stagedPathsLib), readFile(t, repoRoot, stagedPathsLib))
+}
+
 // installBeadsChainForTempRepo copies the real beads-chain forwarder into a
 // fixture repo. The real pre-commit hook resolves the chain via
 // `git rev-parse --show-toplevel`, which is the temp repo, so the fixture
@@ -689,6 +697,7 @@ func installBeadsChainForTempRepo(t *testing.T, repoRoot, tmpRepo string) {
 		t.Fatalf("mkdir .githooks/lib: %v", err)
 	}
 	writeExecutable(t, chainPath, string(chain))
+	installStagedPathsForTempRepo(t, repoRoot, tmpRepo)
 	installLocalRuntimeProbe(t, repoRoot, tmpRepo, "ok", "")
 }
 

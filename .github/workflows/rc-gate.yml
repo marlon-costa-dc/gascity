@@ -23,6 +23,7 @@ jobs:
   # Reuse the shared CI graph so RC inherits new parity checks automatically.
   ci_parity:
     name: CI parity
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
@@ -36,6 +37,7 @@ jobs:
   # and tutorial chain waits on CI parity only, so it still runs.
   probes_parity:
     name: Advisory probes parity
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     permissions:
       contents: read
     uses: ./.github/workflows/advisory-probes.yml
@@ -53,6 +55,7 @@ jobs:
   # mac_regression's native one.
   bazel_parity:
     name: Bazel parity
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     permissions:
       contents: read
       actions: write # bazel.yml's rbe job pre-warms the worker pool
@@ -78,6 +81,7 @@ jobs:
   # (scripts/check-embedded-pins).
   ubuntu_embedded_pins:
     name: ubuntu / embedded pins are the latest releases
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -93,6 +97,7 @@ jobs:
 
   ubuntu_acceptance_a:
     name: ubuntu / acceptance A / ${{ matrix.label }}
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs: ci_parity
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.timeout_minutes }}
@@ -157,6 +162,7 @@ jobs:
 
   ubuntu_acceptance_b:
     name: ubuntu / acceptance B / ${{ matrix.shard_index }} of 3
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
@@ -179,6 +185,7 @@ jobs:
 
   ubuntu_acceptance_c:
     name: ubuntu / acceptance C / ${{ matrix.shard_index }} of 5
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs: ubuntu_acceptance_a
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 60
@@ -215,6 +222,7 @@ jobs:
 
   ubuntu_integration_shards:
     name: ubuntu / integration / ${{ matrix.shard_name }}
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs: ubuntu_acceptance_c
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.timeout_minutes }}
@@ -339,6 +347,7 @@ jobs:
 
   ubuntu_tutorial:
     name: ubuntu / tutorial goldens / ${{ matrix.shard_index }} of 6
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     needs: ubuntu_integration_shards
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 110
@@ -376,6 +385,7 @@ jobs:
 
   ubuntu_goreleaser_snapshot:
     name: ubuntu / goreleaser snapshot
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
@@ -410,6 +420,7 @@ jobs:
 
   mac_regression:
     name: Mac regression
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     permissions:
       contents: read
     uses: ./.github/workflows/mac-regression.yml
@@ -420,7 +431,7 @@ jobs:
 
   rc_summary:
     name: RC summary
-    if: ${{ always() }}
+    if: ${{ github.repository == 'gastownhall/gascity' && (always()) }}
     runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     needs:
       - ci_parity

@@ -51,6 +51,7 @@ jobs:
   # pull request is path-routed, and the summary classifies that skip.
   route:
     name: Route kind smoke
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     # The route job selects the pool, so it cannot itself require that pool:
     # a repository without Blacksmith (this fork) queued it forever and the
     # smoke never started (run 46653090903).
@@ -100,7 +101,7 @@ jobs:
   smoke:
     name: kind smoke (probe)
     needs: route
-    if: ${{ github.event_name != 'pull_request' || needs.route.outputs.smoke == 'true' }}
+    if: ${{ github.repository == 'gastownhall/gascity' && (github.event_name != 'pull_request' || needs.route.outputs.smoke == 'true') }}
     runs-on: ${{ needs.route.outputs.runner_16vcpu }}
     timeout-minutes: 40
     env:
@@ -142,7 +143,7 @@ jobs:
   summary:
     name: kind smoke summary
     needs: [route, smoke]
-    if: ${{ always() }}
+    if: ${{ github.repository == 'gastownhall/gascity' && (always()) }}
     runs-on: ${{ needs.route.outputs.runner_2vcpu || 'ubuntu-latest' }}
     timeout-minutes: 10
     env:

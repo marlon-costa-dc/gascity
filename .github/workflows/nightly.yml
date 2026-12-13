@@ -15,6 +15,7 @@ env:
 jobs:
   tier-b:
     name: Tier B acceptance tests
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -52,6 +53,7 @@ jobs:
   # beads library in go.mod reach the same upstream commit.
   beads-proxied-perf:
     name: Beads / proxied-native perf lane
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -112,6 +114,7 @@ jobs:
   # the pack-gate pin check in ci.yml.
   bundled-pack-pins:
     name: Bundled gastown pack pin check
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -152,6 +155,7 @@ jobs:
   # maintainer city's audit order runs the identical artifact.
   waiver-clock:
     name: Waiver expiry clock audit
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -178,7 +182,7 @@ jobs:
       - beads-proxied-perf
       - bundled-pack-pins
       - waiver-clock
-    if: ${{ always() }}
+    if: ${{ github.repository == 'gastownhall/gascity' && (always()) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

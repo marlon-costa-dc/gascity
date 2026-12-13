@@ -1,10 +1,8 @@
 name: Auto-label new issues and PRs
 
+# Upstream-only jobs have no automatic triggers in this fork.
 on:
-  issues:
-    types: [opened, reopened]
-  pull_request_target:
-    types: [opened, reopened, ready_for_review]
+  workflow_dispatch:
 
 permissions: {}
 
@@ -12,6 +10,7 @@ jobs:
   # pull_request_target is safe here because this job never checks out or runs
   # pull request code; it only labels the issue/PR from event metadata.
   add-triage-label:
+    if: ${{ github.repository == 'gastownhall/gascity' }}
     runs-on: ubuntu-latest
     permissions:
       issues: write
