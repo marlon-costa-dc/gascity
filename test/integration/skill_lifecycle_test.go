@@ -37,7 +37,9 @@ import (
 // Phase 3B fingerprint machinery uses.
 func TestSkillLifecycle_AddEditDeleteRename(t *testing.T) {
 	cityPath := t.TempDir()
-	sinkDir := filepath.Join(cityPath, ".claude", "skills")
+	// The materializer is exercised directly here; a sink outside the
+	// city fixture keeps the "never write into a checkout" contract.
+	sinkDir := filepath.Join(t.TempDir(), ".claude", "skills")
 	packSkills := filepath.Join(cityPath, "skills")
 
 	// Isolate bootstrap discovery so the test doesn't pick up the
@@ -106,7 +108,7 @@ func TestSkillLifecycle_AddEditDeleteRename(t *testing.T) {
 // directory is preserved."
 func TestSkillLifecycle_UserContentPreserved(t *testing.T) {
 	cityPath := t.TempDir()
-	sinkDir := filepath.Join(cityPath, ".claude", "skills")
+	sinkDir := filepath.Join(t.TempDir(), ".claude", "skills")
 	packSkills := filepath.Join(cityPath, "skills")
 	t.Setenv("GC_HOME", t.TempDir())
 

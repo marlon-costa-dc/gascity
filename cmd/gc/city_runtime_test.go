@@ -6738,6 +6738,7 @@ func writeSkillMaterializationTestConfig(t *testing.T, tomlPath string, extra ..
 // code's own "runs on every tick" comment. reloadConfigTraced must also
 // materialize on every applied reload, not just at city start.
 func TestCityRuntimeReloadMaterializesNewlyAddedSkill(t *testing.T) {
+	home := isolateSkillGlobalDir(t)
 	cityPath := t.TempDir()
 	tomlPath := filepath.Join(cityPath, "city.toml")
 	clearInheritedBeadsEnv(t)
@@ -6782,7 +6783,7 @@ func TestCityRuntimeReloadMaterializesNewlyAddedSkill(t *testing.T) {
 	lastProviderName := "tmux"
 	cr.reloadConfig(context.Background(), &lastProviderName, cityPath)
 
-	link := filepath.Join(cityPath, ".claude", "skills", "plan")
+	link := filepath.Join(home, ".claude", "skills", "plan")
 	info, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("skill not materialized after reload: lstat %q: %v; stdout=%q stderr=%q", link, err, stdout.String(), stderr.String())
@@ -6802,6 +6803,7 @@ func TestCityRuntimeReloadMaterializesNewlyAddedSkill(t *testing.T) {
 // half-written/conflicting symlink is produced, and a collision warning
 // is surfaced to the operator.
 func TestCityRuntimeReloadRejectsCollidingSkillMaterialization(t *testing.T) {
+	home := isolateSkillGlobalDir(t)
 	cityPath := t.TempDir()
 	tomlPath := filepath.Join(cityPath, "city.toml")
 	clearInheritedBeadsEnv(t)
@@ -6853,7 +6855,7 @@ func TestCityRuntimeReloadRejectsCollidingSkillMaterialization(t *testing.T) {
 	}
 
 	// (b) No conflicting symlink was written — materialization was skipped.
-	link := filepath.Join(cityPath, ".claude", "skills", "plan")
+	link := filepath.Join(home, ".claude", "skills", "plan")
 	if _, err := os.Lstat(link); !os.IsNotExist(err) {
 		t.Fatalf("expected no materialized skill on collision, lstat %q err = %v", link, err)
 	}

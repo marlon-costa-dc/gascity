@@ -1640,3 +1640,192 @@ func TestRunDryRunPlansMissingSinkAndLegacyStub(t *testing.T) {
 		t.Fatalf("DryRun created the sink, stat err = %v", err)
 	}
 }
+
+// TestGlobalSink pins the provider → user-global skills directory mapping
+// and its env overrides. Sources (2026-12): code.claude.com/docs/en/skills,
+// developers.openai.com/codex/skills, pi.dev/docs/latest/configuration,
+// geminicli.com/docs/cli/skills, opencode.ai/docs/skills,
+// mimo.xiaomi.com/mimocode/config-overrides.
+func TestGlobalSink(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, k := range []string{"CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR", "MIMOCODE_HOME"} {
+		t.Setenv(k, "")
+	}
+
+	for _, c := range []struct {
+		provider string
+		want     string
+	}{
+		{"claude", filepath.Join(home, ".claude", "skills")},
+		{"codex", filepath.Join(home, ".agents", "skills")},
+		{"gemini", filepath.Join(home, ".gemini", "skills")},
+		{"opencode", filepath.Join(home, ".config", "opencode", "skills")},
+		{"mimocode", filepath.Join(home, ".config", "mimocode", "skills")},
+		{"pi", filepath.Join(home, ".pi", "agent", "skills")},
+	} {
+		got, ok := GlobalSink(c.provider)
+		if !ok || got != c.want {
+			t.Errorf("GlobalSink(%q) = (%q, %v), want (%q, true)", c.provider, got, ok, c.want)
+		}
+	}
+
+	for _, provider := range []string{"copilot", "cursor", "omp", "unknown", ""} {
+		if got, ok := GlobalSink(provider); ok {
+			t.Errorf("GlobalSink(%q) = (%q, true), want no sink", provider, got)
+		}
+	}
+
+	// Env overrides, as forwarded by gc to agent sessions.
+	t.Setenv("CLAUDE_CONFIG_DIR", "/cfg/claude")
+	t.Setenv("XDG_CONFIG_HOME", "/cfg/xdg")
+	t.Setenv("PI_CODING_AGENT_DIR", "/cfg/pi")
+	t.Setenv("MIMOCODE_HOME", "/cfg/mimo")
+	for _, c := range []struct {
+		provider string
+		want     string
+	}{
+		{"claude", "/cfg/claude/skills"},
+		{"opencode", "/cfg/xdg/opencode/skills"},
+		{"mimocode", "/cfg/mimo/config/skills"},
+		{"pi", "/cfg/pi/skills"},
+	} {
+		got, ok := GlobalSink(c.provider)
+		if !ok || got != c.want {
+			t.Errorf("GlobalSink(%q) with overrides = (%q, %v), want (%q, true)", c.provider, got, ok, c.want)
+		}
+	}
+
+	// Relative XDG/MIMOCODE roots are invalid per each vendor's rules and
+	// fall back to the defaults.
+	t.Setenv("XDG_CONFIG_HOME", "relative/xdg")
+	t.Setenv("MIMOCODE_HOME", "relative/mimo")
+	if got, _ := GlobalSink("opencode"); got != filepath.Join(home, ".config", "opencode", "skills") {
+		t.Errorf("opencode with relative XDG = %q, want default", got)
+	}
+	if got, _ := GlobalSink("mimocode"); got != filepath.Join(home, ".config", "mimocode", "skills") {
+		t.Errorf("mimocode with relative MIMOCODE_HOME = %q, want XDG default", got)
+	}
+}
+
+// TestLoadCityCatalogDedupesSameSourceAcrossBindings is the duplicate-name
+// collapse regression: the same pack source reached through two bindings
+// (a rig importing it as "gc", the city as "gascity") must contribute one
+// entry, keeping the higher-precedence (first) binding.
+func TestLoadCityCatalogDedupesSameSourceAcrossBindings(t *testing.T) {
+	t.Setenv("GC_HOME", "")
+	pack := t.TempDir()
+	skillsDir := filepath.Join(pack, "skills")
+	mkSkill(t, skillsDir, "mayor")
+
+	cat, err := LoadCityCatalog("",
+		config.DiscoveredSkillCatalog{SourceDir: skillsDir, PackName: "gascity", BindingName: "gc"},
+		config.DiscoveredSkillCatalog{SourceDir: skillsDir, PackName: "gascity", BindingName: "gascity"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Entries) != 1 || cat.Entries[0].Name != "gc.mayor" {
+		t.Fatalf("entries = %+v, want exactly gc.mayor (first binding wins)", cat.Entries)
+	}
+	if len(cat.Shadowed) != 1 ||
+		cat.Shadowed[0].Name != "gascity.mayor" ||
+		cat.Shadowed[0].Winner != "gc" ||
+		cat.Shadowed[0].Loser != "gascity" {
+		t.Fatalf("shadowed = %+v, want gascity.mayor shadowed by gc", cat.Shadowed)
+	}
+	if len(cat.OwnedRoots) != 1 {
+		t.Fatalf("owned roots = %v, want the source dir once", cat.OwnedRoots)
+	}
+}
+
+// TestRunManifestOwnerScopedAcrossCities pins the shared-global-sink safety
+// contract: a link recorded by another city's owner is never deleted or
+// re-pointed while it resolves; only its owner reconciles it. A dangling
+// link serves nobody and is adopted.
+func TestRunManifestOwnerScopedAcrossCities(t *testing.T) {
+	srcA := t.TempDir()
+	mkSkill(t, srcA, "alpha")
+	srcB := t.TempDir()
+	mkSkill(t, srcB, "alpha")
+	other := t.TempDir()
+	mkSkill(t, other, "beta")
+	sink := filepath.Join(t.TempDir(), "skills")
+
+	// City A owns alpha.
+	if _, err := Run(Request{
+		SinkDir:    sink,
+		Owner:      "city-a",
+		Desired:    []SkillEntry{{Name: "alpha", Source: filepath.Join(srcA, "alpha")}},
+		OwnedRoots: []string{srcA},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// City B wants beta and a conflicting alpha. beta is created; alpha is
+	// reported as another city's and left pointing at A's source.
+	res, err := Run(Request{
+		SinkDir:    sink,
+		Owner:      "city-b",
+		Desired:    []SkillEntry{{Name: "alpha", Source: filepath.Join(srcB, "alpha")}, {Name: "beta", Source: filepath.Join(other, "beta")}},
+		OwnedRoots: []string{srcB, other},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(res.Materialized, []string{"beta"}) {
+		t.Fatalf("city B materialized = %v, want [beta]", res.Materialized)
+	}
+	if len(res.Skipped) != 1 || res.Skipped[0].Name != "alpha" || !strings.Contains(res.Skipped[0].Reason, "another gc city") {
+		t.Fatalf("city B skipped = %+v, want alpha reported as another city's", res.Skipped)
+	}
+	if got, _ := os.Readlink(filepath.Join(sink, "alpha")); got != filepath.Join(srcA, "alpha") {
+		t.Fatalf("alpha target = %q, want city A's %q", got, filepath.Join(srcA, "alpha"))
+	}
+
+	// City B with an empty desired set must not delete city A's link.
+	if _, err := Run(Request{SinkDir: sink, Owner: "city-b"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(sink, "alpha")); err != nil {
+		t.Fatalf("city B deleted city A's link: %v", err)
+	}
+
+	// A dangling foreign link is adopted: it serves nobody.
+	if err := os.RemoveAll(filepath.Join(srcA, "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(Request{
+		SinkDir:    sink,
+		Owner:      "city-b",
+		Desired:    []SkillEntry{{Name: "alpha", Source: filepath.Join(srcB, "alpha")}},
+		OwnedRoots: []string{srcB},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.Readlink(filepath.Join(sink, "alpha")); got != filepath.Join(srcB, "alpha") {
+		t.Fatalf("dangling alpha not adopted: target = %q, want %q", got, filepath.Join(srcB, "alpha"))
+	}
+
+	// The original owner still cleans its own names up.
+	if _, err := Run(Request{SinkDir: sink, Owner: "city-a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(sink, "beta")); !os.IsNotExist(err) {
+		t.Fatalf("beta should have been removed by its owner, err = %v", err)
+	}
+}
+
+// TestLoadOwnershipManifestReadsLegacyTargets pins backward compatibility
+// with manifests written before owner scoping (bare target strings).
+func TestLoadOwnershipManifestReadsLegacyTargets(t *testing.T) {
+	sink := t.TempDir()
+	if err := os.WriteFile(filepath.Join(sink, ownershipManifestFile), []byte(`{"targets":{"alpha":"/old/target"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := loadOwnershipManifest(sink)
+	e, ok := m.Targets["alpha"]
+	if !ok || e.Target != "/old/target" || e.Owner != "" {
+		t.Fatalf("legacy entry = %+v (ok=%v), want target /old/target with empty owner", e, ok)
+	}
+}

@@ -653,12 +653,11 @@ func TestResolveTemplateAppendsAssignedSkillsPrompt(t *testing.T) {
 		}
 	})
 
-	t.Run("subprocess workdir differs skipped", func(t *testing.T) {
-		// subprocess is stage-1-eligible (host scope root is
+	t.Run("subprocess workdir differs gets appendix", func(t *testing.T) {
+		// subprocess is stage-1-eligible (host filesystem is
 		// reachable) but NOT stage-2-eligible (no PreStart execution).
-		// When WorkDir != scope root, stage 1 delivers to the scope
-		// root but not the workdir, and stage 2 doesn't run — so the
-		// agent's workdir sink stays empty. No appendix.
+		// The sink is provider-global now, so stage 1 delivers no
+		// matter what the session WorkDir is; the appendix is honest.
 		params := buildParams()
 		params.sessionProvider = "subprocess"
 		a := &config.Agent{
@@ -671,8 +670,8 @@ func TestResolveTemplateAppendsAssignedSkillsPrompt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(tp.Prompt, "Skills available to this session") {
-			t.Errorf("subprocess worktree session got the appendix despite stage-2 ineligibility:\n%s", tp.Prompt)
+		if !strings.Contains(tp.Prompt, "Skills available to this session") {
+			t.Errorf("subprocess session should get the appendix (global sink):\n%s", tp.Prompt)
 		}
 	})
 

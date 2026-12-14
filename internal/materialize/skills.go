@@ -7,10 +7,10 @@
 // Two callers are expected:
 //
 //   - The supervisor (gc start, every supervisor tick) walks all agents
-//     and materializes into each agent's scope-root sink.
+//     and materializes into each provider's user-global skills directory.
 //   - `gc internal materialize-skills`, injected as a PreStart entry for
-//     stage-2-eligible runtimes whose session WorkDir differs from the
-//     scope root, materializes into the per-session worktree sink.
+//     stage-2-eligible runtimes, re-materializes the same global sink for
+//     one agent (the workdir only locates the shared-catalog snapshot).
 //
 // Both callers funnel through MaterializeAgent. Materialization is
 // idempotent — repeated passes converge on the same on-disk shape.
@@ -50,47 +50,44 @@ import (
 	"github.com/gastownhall/gascity/internal/config"
 	"github.com/gastownhall/gascity/internal/fsys"
 	"github.com/gastownhall/gascity/internal/pathutil"
+	"github.com/gastownhall/gascity/internal/platform/filelock"
 )
 
-// vendorSinks maps an agent provider to the relative directory under the
-// agent's scope-root or session WorkDir where skills are materialized.
+// projectSkillSinks records, per supported provider, the project-scoped
+// skills directory its CLI scans (relative to a checkout root). Global
+// sinks are resolved at call time by GlobalSink, which honors provider env
+// overrides.
 //
-// Each path is the project-scoped skills directory that the provider's own
-// CLI actually scans (a directory of <name>/SKILL.md), verified against
-// vendor docs (2026-06):
+// Verified against vendor docs (2026-12):
 //
-//	claude   → .claude/skills   (code.claude.com/docs/en/skills)
-//	codex    → .agents/skills   (developers.openai.com/codex/skills — Codex
-//	                             scans .agents/skills from cwd up to the repo
-//	                             root; it does NOT read a project-scoped
-//	                             .codex/skills, only ~/.codex for user state)
-//	gemini   → .gemini/skills   (github.com/google-gemini/gemini-cli docs/cli/skills.md)
-//	opencode → .opencode/skills (opencode.ai/docs/skills)
-//	mimocode → .mimocode/skills (mimo.xiaomi.com/mimocode/skills)
-//	pi       → .agents/skills   (pi docs/skills.md "Locations", verified
-//	                             against pi 0.84.2 — see below)
+//	claude   project .claude/skills   global $CLAUDE_CONFIG_DIR/skills or ~/.claude/skills
+//	         (code.claude.com/docs/en/skills; personal skills are global,
+//	          project skills are also read, and a symlinked skill folder is
+//	          explicitly supported)
+//	codex    project .agents/skills   global ~/.agents/skills
+//	         (developers.openai.com/codex/skills; scans .agents/skills from
+//	          cwd up to the repo root; $CODEX_HOME/skills still loads but the
+//	          docs mark it deprecated, so gc does not target it; symlinked
+//	          skill folders are explicitly supported)
+//	pi       project .agents/skills   global $PI_CODING_AGENT_DIR/skills or ~/.pi/agent/skills
+//	         (pi.dev/docs/latest/configuration and docs/skills.md; also
+//	          reads ~/.agents/skills globally; the loader follows symlinks)
+//	gemini   project .gemini/skills   global ~/.gemini/skills
+//	         (geminicli.com/docs/cli/skills; ~/.agents/skills is an alias
+//	          that wins within the same tier; `gemini skills link` creates
+//	          symlinks, so symlinked skill folders are supported)
+//	opencode project .opencode/skills global $XDG_CONFIG_HOME/opencode/skills or ~/.config/opencode/skills
+//	         (opencode.ai/docs/skills; it also reads the global .claude and
+//	          .agents compatibility dirs, and scans with symlink following)
+//	mimocode project .mimocode/skills global $MIMOCODE_HOME/config/skills or $XDG_CONFIG_HOME/mimocode/skills
+//	         (mimo.xiaomi.com/mimocode/skills and /config-overrides; it also
+//	          reads ~/.agents/skills by default; symlink following is not
+//	          documented, recorded as a known risk in the spec)
 //
-// pi is the one provider that shares another's sink. It scans two
-// project-scoped locations, .pi/skills and .agents/skills, and .agents/skills
-// is the correct target for three reasons:
-//
-//   - The only behavioral difference between them does not apply here. Both
-//     discover <name>/SKILL.md directories recursively; .pi/skills
-//     additionally discovers root .md files as individual skills, which this
-//     package never writes — it materializes exclusively as <name> symlinks
-//     to skill directories.
-//   - pi documents .agents/skills as the cross-harness location, and relaxes
-//     the Agent Skills name-matches-directory rule specifically because it is
-//     "suboptimal for shared skill directories used across multiple agent
-//     harnesses".
-//   - Materializing to a separate .pi/skills alongside a codex agent's
-//     .agents/skills would make pi scan both and hit its name-collision path
-//     ("warn and keep the first skill found") on every shared skill.
-//
-// The other providers recognized by hooks.go (copilot, cursor, omp)
-// intentionally have no entry — VendorSink returns ok=false so the caller
-// can log a single skip line per session.
-var vendorSinks = map[string]string{
+// The other providers recognized by hooks.go (copilot, cursor, omp) have no
+// entry: the resolver returns ok=false and callers log one skip line per
+// session.
+var projectSkillSinks = map[string]string{
 	"claude":   ".claude/skills",
 	"codex":    ".agents/skills",
 	"gemini":   ".gemini/skills",
@@ -99,21 +96,79 @@ var vendorSinks = map[string]string{
 	"pi":       ".agents/skills",
 }
 
-// VendorSink returns the sink subdirectory for a provider, relative to
-// an agent's workdir. Returns ok=false when the provider has no v0.15.1
-// sink mapping — callers should skip materialization and log once per
-// session.
+// VendorSink returns the provider's project-scoped skills subdirectory,
+// relative to a checkout root. It is retained for compatibility with
+// project-scoped readers and for documentation of each provider's
+// convention; gc's materializer no longer writes there (see GlobalSink).
+// Returns ok=false when the provider has no skill sink mapping.
 func VendorSink(provider string) (string, bool) {
-	sink, ok := vendorSinks[provider]
+	sink, ok := projectSkillSinks[provider]
 	return sink, ok
+}
+
+// GlobalSink returns the provider's user-global skills directory: the
+// per-user location its CLI scans in every project, and the only place gc
+// materializes pack skills. Returns ok=false when the provider has no sink
+// mapping or the home directory cannot be resolved.
+//
+// Provider env overrides are honored when present in the environment
+// (gc forwards several of them to agent sessions): CLAUDE_CONFIG_DIR
+// (claude), XDG_CONFIG_HOME (opencode, mimocode), MIMOCODE_HOME
+// (mimocode), PI_CODING_AGENT_DIR (pi). codex's
+// documented user location is $HOME/.agents/skills; $CODEX_HOME only
+// relocates its deprecated legacy skills dir, which gc deliberately does
+// not target.
+func GlobalSink(provider string) (string, bool) {
+	if _, ok := projectSkillSinks[provider]; !ok {
+		return "", false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", false
+	}
+	switch provider {
+	case "claude":
+		return filepath.Join(envDir("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude")), "skills"), true
+	case "codex":
+		return filepath.Join(home, ".agents", "skills"), true
+	case "pi":
+		return filepath.Join(envDir("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent")), "skills"), true
+	case "gemini":
+		return filepath.Join(home, ".gemini", "skills"), true
+	case "opencode":
+		return filepath.Join(xdgConfigHome(home), "opencode", "skills"), true
+	case "mimocode":
+		if root := strings.TrimSpace(os.Getenv("MIMOCODE_HOME")); root != "" && filepath.IsAbs(root) {
+			return filepath.Join(root, "config", "skills"), true
+		}
+		return filepath.Join(xdgConfigHome(home), "mimocode", "skills"), true
+	}
+	return "", false
+}
+
+// envDir returns the value of key when set and non-empty, else fallback.
+func envDir(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// xdgConfigHome returns $XDG_CONFIG_HOME when it is an absolute path (as
+// the XDG spec requires) and home/.config otherwise.
+func xdgConfigHome(home string) string {
+	if v := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); v != "" && filepath.IsAbs(v) {
+		return v
+	}
+	return filepath.Join(home, ".config")
 }
 
 // SupportedVendors returns the set of providers with materialization
 // sinks. Stable across calls; callers should not mutate the returned
 // slice.
 func SupportedVendors() []string {
-	out := make([]string, 0, len(vendorSinks))
-	for v := range vendorSinks {
+	out := make([]string, 0, len(projectSkillSinks))
+	for v := range projectSkillSinks {
 		out = append(out, v)
 	}
 	sort.Strings(out)
@@ -148,14 +203,15 @@ type SkillEntry struct {
 }
 
 // ShadowedEntry records a name that was provided by more than one source
-// in the shared catalog. The winner kept its place; the loser was
-// silently replaced. Surfaced for diagnostic logging.
+// in the shared catalog, or an entry whose source directory another entry
+// already owns. The winner kept its place; the loser was silently
+// dropped. Surfaced for diagnostic logging.
 type ShadowedEntry struct {
-	// Name is the skill name involved in the collision.
+	// Name is the skill name of the entry that lost.
 	Name string
 	// Winner is the origin label of the entry kept.
 	Winner string
-	// Loser is the origin label of the entry shadowed.
+	// Loser is the origin label of the entry dropped.
 	Loser string
 }
 
@@ -210,12 +266,39 @@ type AgentCatalog struct {
 // empty, but upgraded installs may still carry compatibility state.
 func LoadCityCatalog(packSkillsDir string, imported ...config.DiscoveredSkillCatalog) (CityCatalog, error) {
 	var (
-		cat       CityCatalog
-		nameOwner = make(map[string]int) // name → index into cat.Entries
-		ownedSet  = make(map[string]struct{})
+		cat         CityCatalog
+		nameOwner   = make(map[string]int) // name → index into cat.Entries
+		sourceOwner = make(map[string]int) // canonical source dir → index into cat.Entries
+		ownedSet    = make(map[string]struct{})
 	)
 
+	// addEntry dedupes two ways, first-wins in both:
+	//
+	//   - by canonical skill source directory, so one on-disk catalog
+	//     reached through two bindings (e.g. the same pack imported as
+	//     "gc" by a rig and "gascity" by the city) contributes one entry,
+	//     not two differently-named symlinks to the same target;
+	//   - by sink name, so distinct sources under one name keep the
+	//     higher-precedence entry.
+	//
+	// Callers order catalogs by precedence (rig before city), so the
+	// first catalog to reach a source directory owns its entries.
 	addEntry := func(entry SkillEntry) {
+		canonSource, _ := canonicalizePath(entry.Source)
+		if existing, dup := sourceOwner[canonSource]; dup {
+			winner := cat.Entries[existing]
+			slog.Debug("skill shared-catalog source shadowed",
+				"source", entry.Source,
+				"winner", winner.Name,
+				"loser", entry.Name,
+			)
+			cat.Shadowed = append(cat.Shadowed, ShadowedEntry{
+				Name:   entry.Name,
+				Winner: winner.Origin,
+				Loser:  entry.Origin,
+			})
+			return
+		}
 		if existing, dup := nameOwner[entry.Name]; dup {
 			winner := cat.Entries[existing].Origin
 			slog.Debug("skill shared-catalog name shadowed",
@@ -230,6 +313,7 @@ func LoadCityCatalog(packSkillsDir string, imported ...config.DiscoveredSkillCat
 			})
 			return
 		}
+		sourceOwner[canonSource] = len(cat.Entries)
 		nameOwner[entry.Name] = len(cat.Entries)
 		cat.Entries = append(cat.Entries, entry)
 	}
@@ -354,10 +438,17 @@ func EffectiveSet(city CityCatalog, agent AgentCatalog) []SkillEntry {
 // Request specifies one materialization pass into a single
 // vendor sink.
 type Request struct {
-	// SinkDir is the absolute path of the sink directory, typically
-	// `<workdir>/<vendor-sink-relative>`. The materializer creates this
-	// directory if it does not exist.
+	// SinkDir is the absolute path of the sink directory, normally the
+	// provider's user-global skills directory from GlobalSink. The
+	// materializer creates this directory if it does not exist.
 	SinkDir string
+	// Owner identifies the gc instance that manages this pass (callers
+	// use the canonical city path). Global sinks are shared by every city
+	// on the machine, so the ownership manifest records it per entry: a
+	// link another owner recorded is never deleted or re-pointed (a
+	// conflicted desired name is reported in Result.Skipped instead).
+	// Empty keeps the historical single-owner behavior.
+	Owner string
 	// Desired is the post-precedence list of entries to materialize.
 	Desired []SkillEntry
 	// OwnedRoots is the union of every gc-managed source root the
@@ -431,7 +522,8 @@ type Result struct {
 const ownershipManifestFile = ".gc-skill-ownership.json"
 
 // ownershipManifest durably records, per sink entry name, the last
-// canonicalized absolute target this materializer wrote a symlink to.
+// canonicalized absolute target this materializer wrote a symlink to and
+// which gc owner wrote it.
 // It exists solely so a symlink can still be recognized as gc's own once
 // its target's root falls out of the CURRENT pass's OwnedRoots — e.g. a
 // pinned pack sha bump moves an imported catalog's root to a new
@@ -443,13 +535,40 @@ const ownershipManifestFile = ".gc-skill-ownership.json"
 // occupied path and reports "user-owned symlink at sink path" forever
 // (gastownhall/gascity#4130).
 //
+// Global sinks are shared by every city on the machine, so the owner is
+// recorded alongside the target: entries written by another owner are
+// respected (never deleted or re-pointed) while their link still
+// resolves. Legacy manifests hold bare target strings; those decode as
+// entries with an empty owner, which keeps the historical behavior.
+//
 // A missing or corrupt manifest is treated as empty: ownership
 // recognition falls back to today's targetUnderOwnedRoot-only behavior,
 // so there is no migration step and no new failure mode for existing
 // sinks — self-healing only starts working going forward from the first
 // pass that writes a manifest entry for a given name.
 type ownershipManifest struct {
-	Targets map[string]string `json:"targets"`
+	Targets map[string]manifestEntry `json:"targets"`
+}
+
+// manifestEntry is one sink name's recorded owner and target.
+type manifestEntry struct {
+	Target string `json:"target"`
+	Owner  string `json:"owner,omitempty"`
+}
+
+// UnmarshalJSON accepts both the current object form and the legacy bare
+// string form ({"targets":{"name":"/abs/target"}}).
+func (e *manifestEntry) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		return json.Unmarshal(data, &e.Target)
+	}
+	type plain manifestEntry
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	*e = manifestEntry(p)
+	return nil
 }
 
 // loadOwnershipManifest is best-effort: any read or parse failure (file
@@ -459,11 +578,11 @@ type ownershipManifest struct {
 func loadOwnershipManifest(absSink string) ownershipManifest {
 	data, err := os.ReadFile(filepath.Join(absSink, ownershipManifestFile))
 	if err != nil {
-		return ownershipManifest{Targets: map[string]string{}}
+		return ownershipManifest{Targets: map[string]manifestEntry{}}
 	}
 	var m ownershipManifest
 	if err := json.Unmarshal(data, &m); err != nil || m.Targets == nil {
-		return ownershipManifest{Targets: map[string]string{}}
+		return ownershipManifest{Targets: map[string]manifestEntry{}}
 	}
 	return m
 }
@@ -480,13 +599,43 @@ func saveOwnershipManifest(absSink string, m ownershipManifest) error {
 	return fsys.WriteFileAtomic(fsys.OSFS{}, filepath.Join(absSink, ownershipManifestFile), data, 0o644)
 }
 
-// manifestRecordsTarget reports whether the manifest's last-known target
-// for name matches canonTarget exactly — i.e. this materializer itself
-// wrote this symlink in a previous pass, even if canonTarget's root is no
-// longer in the current pass's OwnedRoots.
-func manifestRecordsTarget(m ownershipManifest, name, canonTarget string) bool {
+// manifestRecords reports the manifest entry for name when its last-known
+// target matches canonTarget exactly — i.e. a materializer wrote this
+// symlink in a previous pass, even if canonTarget's root is no longer in
+// the current pass's OwnedRoots.
+func manifestRecords(m ownershipManifest, name, canonTarget string) (manifestEntry, bool) {
 	recorded, ok := m.Targets[name]
-	return ok && recorded == canonTarget
+	if !ok || recorded.Target != canonTarget {
+		return manifestEntry{}, false
+	}
+	return recorded, true
+}
+
+// entryOwnedBy reports whether a manifest entry belongs to owner. An empty
+// owner on either side keeps the historical single-owner behavior (legacy
+// manifests and callers that do not set Request.Owner).
+func entryOwnedBy(recorded manifestEntry, owner string) bool {
+	return recorded.Owner == "" || owner == "" || recorded.Owner == owner
+}
+
+// lockSink takes an exclusive advisory lock on the sink directory for the
+// duration of a write pass. Global sinks are shared by every city on the
+// machine, so concurrent supervisor ticks and session PreStarts must
+// serialize their manifest read-modify-write. Returns a release func.
+func lockSink(absSink string) (func(), error) {
+	f, _, err := filelock.OpenDirectoryLock(absSink)
+	if err != nil {
+		return nil, fmt.Errorf("opening sink lock %q: %w", absSink, err)
+	}
+	lock, err := filelock.Acquire(f, filelock.Options{Mode: filelock.Exclusive, Label: absSink})
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("locking sink %q: %w", absSink, err)
+	}
+	return func() {
+		_ = lock.Release()
+		_ = f.Close()
+	}, nil
 }
 
 // Run runs one materialization pass for an agent's sink.
@@ -521,6 +670,11 @@ func Run(req Request) (Result, error) {
 		if err := os.MkdirAll(absSink, 0o755); err != nil {
 			return Result{}, fmt.Errorf("creating sink dir %q: %w", absSink, err)
 		}
+		release, err := lockSink(absSink)
+		if err != nil {
+			return Result{}, err
+		}
+		defer release()
 	}
 	// pendingRemoval holds legacy stub directories a DryRun would have
 	// removed, so the create step plans them as free paths.
@@ -548,6 +702,25 @@ func Run(req Request) (Result, error) {
 
 	manifest := loadOwnershipManifest(absSink)
 	manifestDirty := false
+
+	// recordOwned updates a name's manifest entry after a write, unless
+	// another owner holds it (their entry is never stolen). Legacy
+	// callers that leave Request.Owner empty preserve a recorded owner.
+	recordOwned := func(name, canonTarget string) {
+		existing, ok := manifest.Targets[name]
+		if ok && !entryOwnedBy(existing, req.Owner) {
+			return
+		}
+		owner := req.Owner
+		if owner == "" && ok {
+			owner = existing.Owner
+		}
+		if existing.Target == canonTarget && existing.Owner == owner {
+			return
+		}
+		manifest.Targets[name] = manifestEntry{Target: canonTarget, Owner: owner}
+		manifestDirty = true
+	}
 
 	legacyOwned := make([]string, 0, len(req.LegacyOwnedRoots))
 	for _, root := range req.LegacyOwnedRoots {
@@ -609,8 +782,11 @@ func Run(req Request) (Result, error) {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("canonicalize target %q: %v", target, terr))
 			continue
 		}
+		recorded, recordedMatch := manifestRecords(manifest, name, canonTarget)
+		foreignOwner := recordedMatch && !entryOwnedBy(recorded, req.Owner)
+
 		legacyTarget := false
-		if !targetUnderOwnedRoot(canonTarget, owned) && !manifestRecordsTarget(manifest, name, canonTarget) {
+		if !targetUnderOwnedRoot(canonTarget, owned) && !recordedMatch {
 			// Not under any currently-owned root, and not a target this
 			// materializer's own manifest remembers writing for this name
 			// in a previous pass. Retired gc-managed roots
@@ -625,6 +801,12 @@ func Run(req Request) (Result, error) {
 		}
 		desired, want := desiredByName[name]
 		if !want {
+			if foreignOwner {
+				// Another gc owner recorded this link in a shared global
+				// sink. Its owner reconciles it; deleting it here would
+				// steal their skills.
+				continue
+			}
 			if legacyTarget {
 				// Stranded legacy-root links are removed only once they
 				// dangle; a still-resolving link for an undesired name may
@@ -662,14 +844,25 @@ func Run(req Request) (Result, error) {
 		if canonTarget == canonDesired {
 			// Already correct — record and move on. The create loop
 			// will see this name has been satisfied via desiredByName
-			// removal below.
-			if manifest.Targets[name] != canonTarget {
-				manifest.Targets[name] = canonTarget
-				manifestDirty = true
-			}
+			// removal below. A foreign owner's entry is left untouched.
+			recordOwned(name, canonTarget)
 			result.Materialized = append(result.Materialized, name)
 			delete(desiredByName, name)
 			continue
+		}
+		if foreignOwner {
+			// Another gc owner recorded this link. A live link may be
+			// serving their skills, so leave it and report the conflict;
+			// a dangling one serves nobody and is safe to adopt.
+			if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+				result.Skipped = append(result.Skipped, SkippedConflict{
+					Name:   name,
+					Path:   path,
+					Reason: fmt.Sprintf("owned by another gc city (%s)", recorded.Owner),
+				})
+				delete(desiredByName, name)
+				continue
+			}
 		}
 		// Drifted target — atomic replace. Use the lexical desiredAbs
 		// (not canonicalized) so the on-disk symlink target remains the
@@ -679,8 +872,14 @@ func Run(req Request) (Result, error) {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("replacing symlink %q: %v", path, rerr))
 				continue
 			}
-			manifest.Targets[name] = canonDesired
-			manifestDirty = true
+			if foreignOwner {
+				// Adopting a dangling foreign link: take over its
+				// manifest entry, which recordOwned would refuse.
+				manifest.Targets[name] = manifestEntry{Target: canonDesired, Owner: req.Owner}
+				manifestDirty = true
+			} else {
+				recordOwned(name, canonDesired)
+			}
 		}
 		result.Relinked = append(result.Relinked, name)
 		result.Materialized = append(result.Materialized, name)
@@ -737,8 +936,7 @@ func Run(req Request) (Result, error) {
 				return result, fmt.Errorf("creating symlink %q -> %q: %w", path, desiredAbs, cerr)
 			}
 			if canonDesired, cerr := canonicalizePath(desiredAbs); cerr == nil {
-				manifest.Targets[name] = canonDesired
-				manifestDirty = true
+				recordOwned(name, canonDesired)
 			}
 		}
 		result.Created = append(result.Created, name)

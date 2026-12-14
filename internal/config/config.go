@@ -4352,7 +4352,7 @@ type Agent struct {
 	// "assigned skills" appendix to the agent's rendered prompt. The
 	// appendix lists every skill visible to this agent, partitioned
 	// into (assigned-to-you, shared-with-every-agent), so agents
-	// sharing a scope-root sink can tell which skills are their
+	// sharing a provider-global sink can tell which skills are their
 	// specialization vs which are the city-wide set.
 	//
 	// Pointer tri-state:

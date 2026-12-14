@@ -7,7 +7,18 @@ import (
 	"testing"
 
 	"github.com/gastownhall/gascity/internal/config"
+	"github.com/gastownhall/gascity/internal/materialize"
 )
+
+// isolateGlobalSink gives the test a throwaway HOME so GlobalSink is
+// independent of the developer's provider configuration.
+func isolateGlobalSink(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	for _, key := range []string{"CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR", "MIMOCODE_HOME"} {
+		t.Setenv(key, "")
+	}
+}
 
 // writeSkillMD creates a skill directory at <skillsDir>/<name>/ with a
 // minimal SKILL.md file so validation.listAgentLocalSkills sees it.
@@ -51,6 +62,11 @@ func TestSkillCollisionCheck_NoCollisions(t *testing.T) {
 }
 
 func TestSkillCollisionCheck_CityCollisionMessage(t *testing.T) {
+	isolateGlobalSink(t)
+	sink, ok := materialize.GlobalSink("claude")
+	if !ok {
+		t.Fatal("GlobalSink(claude) not found")
+	}
 	tmp := t.TempDir()
 	mayorSkills := mkSkillsDir(t, tmp, "mayor")
 	supervisorSkills := mkSkillsDir(t, tmp, "supervisor")
@@ -72,7 +88,7 @@ func TestSkillCollisionCheck_CityCollisionMessage(t *testing.T) {
 
 	msg := res.Message
 	wantSubstrings := []string{
-		"agent-local skill collision at scope root /path/to/city (claude)",
+		"agent-local skill collision at sink " + sink + " (claude)",
 		`"plan" is provided by both mayor and supervisor`,
 		"rename one of the colliding skills to resolve",
 	}
@@ -92,7 +108,12 @@ func TestSkillCollisionCheck_CityCollisionMessage(t *testing.T) {
 	}
 }
 
-func TestSkillCollisionCheck_RigCollisionUsesRigPath(t *testing.T) {
+func TestSkillCollisionCheck_RigAgentsShareGlobalSink(t *testing.T) {
+	isolateGlobalSink(t)
+	sink, ok := materialize.GlobalSink("claude")
+	if !ok {
+		t.Fatal("GlobalSink(claude) not found")
+	}
 	tmp := t.TempDir()
 	aSkills := mkSkillsDir(t, tmp, "a")
 	bSkills := mkSkillsDir(t, tmp, "b")
@@ -112,8 +133,8 @@ func TestSkillCollisionCheck_RigCollisionUsesRigPath(t *testing.T) {
 	if res.Status != StatusError {
 		t.Fatalf("status = %v, want Error; msg=%q", res.Status, res.Message)
 	}
-	if !strings.Contains(res.Message, "scope root /path/to/rig (claude)") {
-		t.Errorf("message should include rig path, got:\n%s", res.Message)
+	if !strings.Contains(res.Message, "sink "+sink+" (claude)") {
+		t.Errorf("message should include the global sink path, got:\n%s", res.Message)
 	}
 	if !strings.Contains(res.Message, `"plan" is provided by both pit/a and pit/b`) {
 		t.Errorf("message should include qualified agent names, got:\n%s", res.Message)

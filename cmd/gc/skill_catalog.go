@@ -7,6 +7,11 @@ import (
 	"github.com/gastownhall/gascity/internal/materialize"
 )
 
+// sharedSkillCatalogInputs returns the imported skill catalogs for an
+// agent's scope, highest precedence first. Rig catalogs precede city ones,
+// and LoadCityCatalog keeps the first entry for each canonical source
+// directory: when a rig imports a pack under one binding and the city
+// imports the same pack under another, only the rig-qualified names survive.
 func sharedSkillCatalogInputs(cfg *config.City, rigName string) []config.DiscoveredSkillCatalog {
 	if cfg == nil {
 		return nil

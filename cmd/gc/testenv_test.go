@@ -112,6 +112,27 @@ func clearGCEnv(t *testing.T) {
 	t.Chdir(td)
 }
 
+// isolateSkillGlobalDir points every provider-global skill sink at a
+// throwaway HOME so materialization tests never touch the developer's real
+// skills. It returns the isolated HOME. Must run after clearGCEnv (which
+// does not touch HOME).
+func isolateSkillGlobalDir(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, k := range []string{
+		"CLAUDE_CONFIG_DIR",
+		"XDG_CONFIG_HOME",
+		"XDG_STATE_HOME",
+		"PI_CODING_AGENT_DIR",
+		"MIMOCODE_HOME",
+		"CODEX_HOME",
+	} {
+		t.Setenv(k, "")
+	}
+	return home
+}
+
 func clearProcessLiveEnvForTests() {
 	for _, k := range liveEnvKeysForTests() {
 		_ = os.Unsetenv(k)

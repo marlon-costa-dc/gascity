@@ -20,6 +20,7 @@ go_test(
     embed = [":validation"],
     deps = [
         "//internal/config",
+        "//internal/materialize",
         "//internal/testenv",
     ],
 )
