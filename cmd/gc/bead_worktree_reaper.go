@@ -45,9 +45,10 @@ type reapReport struct {
 
 // reapClosedBeadWorktrees discovers per-bead git worktrees under
 // <worktrees root>/<rig>/, the configured worktrees root
-// (workdir.WorktreesRoot), and removes any whose associated bead is closed
-// and that pass every safety gate. It returns a reapReport describing what was
-// reaped and what was protected.
+// (workdir.WorktreesRoot), and under <rig>/worktrees/, the rig-native
+// directory formulas create inside the registered project, and removes any
+// whose associated bead is closed and that pass every safety gate. It returns
+// a reapReport describing what was reaped and what was protected.
 //
 // Discovery is authoritative at any nesting depth: for each rig it runs
 // `git worktree list --porcelain` from the rig's own repository (the repo that
@@ -155,13 +156,20 @@ func reapClosedBeadWorktrees(
 			continue
 		}
 		rigWorktreeDir := filepath.Join(wtRoot, rigName)
+		// Formulas also create per-bead worktrees inside the registered
+		// project at <rig>/worktrees/<bead>/. They belong to the same rig and
+		// get the same discardability judgment as the city-owned population;
+		// only their location differs.
+		rigNativeWorktreeDir := filepath.Join(rigRoot, "worktrees")
 
 		// discoverWorktreeLiveness is the single shared scan: it enumerates
-		// every worktree git knows about for this rig — including ones
-		// outside .gc/worktrees entirely — and computes liveness for each
+		// every worktree git knows about for this rig repository — including
+		// ones outside .gc/worktrees entirely, such as the rig-native
+		// <rig>/worktrees/ trees and the many sibling lane worktrees checked
+		// out from the same repository — and computes liveness for each
 		// against the pass's authoritative live set. Pass 1 below still
-		// narrows to gc-owned candidates before anything is ever reaped;
-		// pass 2 reuses the liveness already computed here instead of
+		// narrows to this rig's declared populations before anything is ever
+		// reaped; pass 2 reuses the liveness already computed here instead of
 		// re-scanning per candidate.
 		worktreeLivenessResults, err := discoverWorktreeLiveness(rigRoot, live, liveSessionDirs)
 		if err != nil {
@@ -182,15 +190,22 @@ func reapClosedBeadWorktrees(
 		for _, wt := range worktreeLivenessResults {
 			worktreePath := wt.Path
 
-			// Only per-bead worktrees under this rig's .gc/worktrees/<rig>/
-			// subtree are in scope. This excludes the rig's main working tree
-			// and any worktree checked out elsewhere.
-			if !pathutil.PathWithin(rigWorktreeDir, worktreePath) || pathutil.SamePath(rigWorktreeDir, worktreePath) {
+			// Only per-bead worktrees under one of this rig's two worktree
+			// populations are in scope: the city-owned .gc/worktrees/<rig>/
+			// subtree and the rig-native <rig>/worktrees/ directory formulas
+			// create inside the project. This excludes the rig's main working
+			// tree and any worktree checked out elsewhere.
+			boundary := rigWorktreeDir
+			switch {
+			case pathutil.PathWithin(rigWorktreeDir, worktreePath) && !pathutil.SamePath(rigWorktreeDir, worktreePath):
+			case pathutil.PathWithin(rigNativeWorktreeDir, worktreePath) && !pathutil.SamePath(rigNativeWorktreeDir, worktreePath):
+				boundary = rigNativeWorktreeDir
+			default:
 				continue
 			}
 			// Defense in depth: never act on a path that is not strictly under
-			// the city worktree root.
-			if !isStrictlyUnderDir(wtRoot, worktreePath) {
+			// the matching declared worktree root.
+			if !isStrictlyUnderDir(boundary, worktreePath) {
 				continue
 			}
 
@@ -202,7 +217,7 @@ func reapClosedBeadWorktrees(
 			}
 
 			// Resolve which bead this worktree belongs to from its path.
-			beadID := extractBeadIDFromWorktreePath(cfg, rigWorktreeDir, worktreePath)
+			beadID := extractBeadIDFromWorktreePath(cfg, boundary, worktreePath)
 			if beadID == "" {
 				continue
 			}
