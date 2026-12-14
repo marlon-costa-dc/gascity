@@ -7,7 +7,18 @@ import (
 	"testing"
 
 	"github.com/gastownhall/gascity/internal/config"
+	"github.com/gastownhall/gascity/internal/materialize"
 )
+
+// isolateGlobalSink gives each test a throwaway HOME so GlobalSink never
+// depends on the developer's real provider configuration.
+func isolateGlobalSink(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	for _, key := range []string{"CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR", "MIMOCODE_HOME"} {
+		t.Setenv(key, "")
+	}
+}
 
 // writeAgentSkill creates a skill directory under baseSkillsDir with the
 // given name and a minimal SKILL.md file. Returns the path to the
@@ -35,6 +46,11 @@ func makeAgentSkillsDir(t *testing.T, root, agentName string) string {
 }
 
 func TestValidateSkillCollisionsProviderFamily(t *testing.T) {
+	isolateGlobalSink(t)
+	claudeSink, ok := materialize.GlobalSink("claude")
+	if !ok {
+		t.Fatal("GlobalSink(claude) not found")
+	}
 	claudeBase := "builtin:claude"
 	wrapperBase := "provider:myclaude"
 	customBase := ""
@@ -73,7 +89,7 @@ func TestValidateSkillCollisionsProviderFamily(t *testing.T) {
 			var want []SkillCollision
 			if tc.wantCollision {
 				want = []SkillCollision{{
-					ScopeRoot:  "<city>",
+					SinkDir:    claudeSink,
 					Vendor:     "claude",
 					SkillName:  "notes",
 					AgentNames: []string{"a", "b"},
@@ -87,6 +103,9 @@ func TestValidateSkillCollisionsProviderFamily(t *testing.T) {
 }
 
 func TestValidateSkillCollisions(t *testing.T) {
+	isolateGlobalSink(t)
+	claudeSink, _ := materialize.GlobalSink("claude")
+
 	t.Run("no agents returns nil", func(t *testing.T) {
 		if got := ValidateSkillCollisions(&config.City{}); got != nil {
 			t.Fatalf("want nil, got %+v", got)
@@ -117,7 +136,7 @@ func TestValidateSkillCollisions(t *testing.T) {
 		}
 	})
 
-	t.Run("same scope and vendor collide", func(t *testing.T) {
+	t.Run("same vendor collide", func(t *testing.T) {
 		tmp := t.TempDir()
 		mayorSkills := makeAgentSkillsDir(t, tmp, "mayor")
 		supervisorSkills := makeAgentSkillsDir(t, tmp, "supervisor")
@@ -142,7 +161,7 @@ func TestValidateSkillCollisions(t *testing.T) {
 		}
 		got := ValidateSkillCollisions(cfg)
 		want := []SkillCollision{{
-			ScopeRoot:  "<city>",
+			SinkDir:    claudeSink,
 			Vendor:     "claude",
 			SkillName:  "plan",
 			AgentNames: []string{"mayor", "supervisor"},
@@ -152,7 +171,7 @@ func TestValidateSkillCollisions(t *testing.T) {
 		}
 	})
 
-	t.Run("pi agents at one scope root collide", func(t *testing.T) {
+	t.Run("pi agents collide in the pi global sink", func(t *testing.T) {
 		tmp := t.TempDir()
 		aSkills := makeAgentSkillsDir(t, tmp, "a")
 		bSkills := makeAgentSkillsDir(t, tmp, "b")
@@ -165,9 +184,10 @@ func TestValidateSkillCollisions(t *testing.T) {
 				{Name: "b", Provider: "pi", Scope: "city", SkillsDir: bSkills},
 			},
 		}
+		piSink, _ := materialize.GlobalSink("pi")
 		got := ValidateSkillCollisions(cfg)
 		want := []SkillCollision{{
-			ScopeRoot:  "<city>",
+			SinkDir:    piSink,
 			Vendor:     "pi",
 			SkillName:  "plan",
 			AgentNames: []string{"a", "b"},
@@ -177,31 +197,21 @@ func TestValidateSkillCollisions(t *testing.T) {
 		}
 	})
 
-	t.Run("codex and pi share a sink and collide", func(t *testing.T) {
+	t.Run("codex and pi have distinct global sinks and do not collide", func(t *testing.T) {
 		tmp := t.TempDir()
 		aSkills := makeAgentSkillsDir(t, tmp, "a")
 		bSkills := makeAgentSkillsDir(t, tmp, "b")
 		writeAgentSkill(t, aSkills, "plan")
 		writeAgentSkill(t, bSkills, "plan")
 
-		// codex and pi both materialize into .agents/skills, so the
-		// gate must group them together even though the provider
-		// names differ.
 		cfg := &config.City{
 			Agents: []config.Agent{
 				{Name: "a", Provider: "codex", Scope: "city", SkillsDir: aSkills},
 				{Name: "b", Provider: "pi", Scope: "city", SkillsDir: bSkills},
 			},
 		}
-		got := ValidateSkillCollisions(cfg)
-		want := []SkillCollision{{
-			ScopeRoot:  "<city>",
-			Vendor:     "codex",
-			SkillName:  "plan",
-			AgentNames: []string{"a", "b"},
-		}}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("got %+v, want %+v", got, want)
+		if got := ValidateSkillCollisions(cfg); got != nil {
+			t.Fatalf("want nil (codex and pi write different global sinks), got %+v", got)
 		}
 	})
 
@@ -223,7 +233,7 @@ func TestValidateSkillCollisions(t *testing.T) {
 		}
 	})
 
-	t.Run("different scopes do not collide", func(t *testing.T) {
+	t.Run("different scopes collide because the global sink is shared", func(t *testing.T) {
 		tmp := t.TempDir()
 		citySkills := makeAgentSkillsDir(t, tmp, "city-agent")
 		rigSkills := makeAgentSkillsDir(t, tmp, "rig-agent")
@@ -237,8 +247,15 @@ func TestValidateSkillCollisions(t *testing.T) {
 				{Name: "rig-agent", Provider: "claude", Scope: "rig", Dir: "pit", SkillsDir: rigSkills},
 			},
 		}
-		if got := ValidateSkillCollisions(cfg); got != nil {
-			t.Fatalf("want nil, got %+v", got)
+		got := ValidateSkillCollisions(cfg)
+		want := []SkillCollision{{
+			SinkDir:    claudeSink,
+			Vendor:     "claude",
+			SkillName:  "plan",
+			AgentNames: []string{"city-agent", "pit/rig-agent"},
+		}}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %+v, want %+v", got, want)
 		}
 	})
 
@@ -261,7 +278,7 @@ func TestValidateSkillCollisions(t *testing.T) {
 		}
 		got := ValidateSkillCollisions(cfg)
 		want := []SkillCollision{{
-			ScopeRoot:  "/path/to/rig",
+			SinkDir:    claudeSink,
 			Vendor:     "claude",
 			SkillName:  "A",
 			AgentNames: []string{"pit/a", "pit/b"},
@@ -307,7 +324,7 @@ func TestValidateSkillCollisions(t *testing.T) {
 		}
 	})
 
-	t.Run("empty scope treated as rig", func(t *testing.T) {
+	t.Run("empty scope treated as rig but still one global sink", func(t *testing.T) {
 		tmp := t.TempDir()
 		aSkills := makeAgentSkillsDir(t, tmp, "a")
 		bSkills := makeAgentSkillsDir(t, tmp, "b")
@@ -323,7 +340,7 @@ func TestValidateSkillCollisions(t *testing.T) {
 		}
 		got := ValidateSkillCollisions(cfg)
 		want := []SkillCollision{{
-			ScopeRoot:  "/path/to/rig",
+			SinkDir:    claudeSink,
 			Vendor:     "claude",
 			SkillName:  "plan",
 			AgentNames: []string{"pit/a", "pit/b"},

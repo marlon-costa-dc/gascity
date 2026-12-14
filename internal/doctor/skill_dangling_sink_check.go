@@ -18,12 +18,14 @@ import (
 // (hq-38je). gc doctor previously reported only skill collisions, so
 // the fleet-wide breakage was invisible to the standard health check.
 //
-// The check walks a static sink list (agent scope-root × vendor sinks,
-// resolved by the caller from config) plus a lazily-evaluated live
-// session-workdir sink list, and Lstat/Readlinks every entry. Dangling
-// links are classified gc-owned (target under a legacy/cache root —
-// safe for --fix to remove; the next materialize pass recreates any
-// still-desired link) or user-owned (reported only).
+// The check walks a static sink list (each provider's user-global skills
+// directory, resolved by the caller from config) plus a lazily-evaluated
+// live-session sink list, and Lstat/Readlinks every entry. Dangling links
+// are classified gc-owned (target under a legacy/cache root — safe for
+// --fix to remove; the next materialize pass recreates any still-desired
+// link) or user-owned (reported only). Because global sinks are shared by
+// every city, --fix may remove another city's dangling link; a dangling
+// link serves nobody and its owner recreates it if still desired.
 type SkillDanglingSinkCheck struct {
 	staticSinks []string
 	gcRoots     []string

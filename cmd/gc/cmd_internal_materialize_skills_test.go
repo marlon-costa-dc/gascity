@@ -19,6 +19,7 @@ import (
 // city skill directory.
 func TestInternalMaterializeSkillsMaterializesClaude(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir()) // isolate bootstrap discovery
@@ -51,7 +52,7 @@ provider = "file"
 	}
 
 	// Symlink should exist at <workdir>/.claude/skills/plan -> <cityDir>/skills/plan
-	link := filepath.Join(workdir, ".claude", "skills", "plan")
+	link := filepath.Join(home, ".claude", "skills", "plan")
 	info, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("lstat(%s): %v", link, err)
@@ -68,17 +69,13 @@ provider = "file"
 		t.Fatalf("symlink target = %q, want %q", tgt, wantTarget)
 	}
 
-	absWorkdir, err := filepath.Abs(workdir)
-	if err != nil {
-		t.Fatalf("filepath.Abs(%s): %v", workdir, err)
-	}
-	sinkDir, ok := materialize.VendorSink("claude")
+	sinkDir, ok := materialize.GlobalSink("claude")
 	if !ok {
-		t.Fatal("materialize.VendorSink(claude) = not found")
+		t.Fatal("materialize.GlobalSink(claude) = not found")
 	}
 	wantStdout := fmt.Sprintf(
 		"materialized 8 skill(s) into %s: core.gc-agents, core.gc-city, core.gc-dashboard, core.gc-dispatch, core.gc-mail, core.gc-rigs, core.gc-work, plan\n",
-		filepath.Join(absWorkdir, sinkDir),
+		sinkDir,
 	)
 	if stdout.String() != wantStdout {
 		t.Errorf("stdout = %q, want %q", stdout.String(), wantStdout)
@@ -87,6 +84,7 @@ provider = "file"
 
 func TestInternalMaterializeSkillsMaterializesImportedSharedSkills(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	rootDir := t.TempDir()
 	cityDir := filepath.Join(rootDir, "city")
 	packDir := filepath.Join(rootDir, "helper")
@@ -123,7 +121,7 @@ provider = "file"
 		t.Fatalf("exit %d: stderr=%q stdout=%q", code, stderr.String(), stdout.String())
 	}
 
-	link := filepath.Join(workdir, ".claude", "skills", "helper.plan")
+	link := filepath.Join(home, ".claude", "skills", "helper.plan")
 	info, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("lstat(%s): %v", link, err)
@@ -143,6 +141,7 @@ provider = "file"
 
 func TestInternalMaterializeSkillsCityScopedDirMatchingRigDoesNotMaterializeRigSharedSkills(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	helperDir := filepath.Join(cityDir, "assets", "helper")
 	rigDir := filepath.Join(cityDir, "fe")
@@ -186,13 +185,14 @@ source = "./assets/helper"
 	if code != 0 {
 		t.Fatalf("exit %d: stderr=%q stdout=%q", code, stderr.String(), stdout.String())
 	}
-	if _, err := os.Lstat(filepath.Join(workdir, ".claude", "skills", "helper.plan")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(home, ".claude", "skills", "helper.plan")); !os.IsNotExist(err) {
 		t.Fatalf("city-scoped agent should not receive rig-shared skill, lstat err=%v", err)
 	}
 }
 
 func TestInternalMaterializeSkillsSharedCatalogFailurePrunesStaleSharedSymlink(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -221,7 +221,7 @@ provider = "file"
 	if code != 0 {
 		t.Fatalf("initial exit %d: stderr=%q stdout=%q", code, stderr.String(), stdout.String())
 	}
-	link := filepath.Join(workdir, ".claude", "skills", "plan")
+	link := filepath.Join(home, ".claude", "skills", "plan")
 	if _, err := os.Lstat(link); err != nil {
 		t.Fatalf("initial shared symlink missing: %v", err)
 	}
@@ -244,7 +244,7 @@ provider = "file"
 	if code != 0 {
 		t.Fatalf("second exit %d: stderr=%q stdout=%q", code, stderr.String(), stdout.String())
 	}
-	if !strings.Contains(stderr.String(), "shared skill catalog unavailable") {
+	if !strings.Contains(stderr.String(), "load shared skill catalog for city scope") {
 		t.Fatalf("stderr = %q, want shared catalog warning", stderr.String())
 	}
 	if _, err := os.Lstat(link); !os.IsNotExist(err) {
@@ -254,6 +254,7 @@ provider = "file"
 
 func TestInternalMaterializeSkillsUsesSharedCatalogSnapshotEnvWhenLiveCatalogFails(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -300,7 +301,7 @@ provider = "file"
 		t.Fatalf("exit %d: stderr=%q stdout=%q", code, stderr.String(), stdout.String())
 	}
 
-	link := filepath.Join(workdir, ".claude", "skills", "plan")
+	link := filepath.Join(home, ".claude", "skills", "plan")
 	info, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("lstat(%s): %v", link, err)
@@ -320,6 +321,7 @@ provider = "file"
 // large enough that env injection would overflow tmux's imsg buffer.
 func TestInternalMaterializeSkillsUsesSharedCatalogSnapshotFile(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -373,7 +375,7 @@ provider = "file"
 		t.Fatalf("exit %d: stderr=%q stdout=%q", code, stderr.String(), stdout.String())
 	}
 
-	link := filepath.Join(workdir, ".claude", "skills", "plan")
+	link := filepath.Join(home, ".claude", "skills", "plan")
 	info, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("lstat(%s): %v", link, err)
@@ -392,6 +394,7 @@ provider = "file"
 // deterministic workdir-local path.
 func TestInternalMaterializeSkillsUsesDefaultSharedCatalogSnapshotFile(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -445,7 +448,7 @@ provider = "file"
 		t.Fatalf("exit %d: stderr=%q stdout=%q", code, stderr.String(), stdout.String())
 	}
 
-	link := filepath.Join(workdir, ".claude", "skills", "plan")
+	link := filepath.Join(home, ".claude", "skills", "plan")
 	info, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("lstat(%s): %v", link, err)
@@ -460,6 +463,7 @@ provider = "file"
 
 func TestInternalMaterializeSkillsExplicitSnapshotFileOverridesInlineSnapshot(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -515,7 +519,7 @@ provider = "file"
 		t.Fatalf("exit %d: stderr=%q stdout=%q", code, stderr.String(), stdout.String())
 	}
 
-	link := filepath.Join(workdir, ".claude", "skills", "plan")
+	link := filepath.Join(home, ".claude", "skills", "plan")
 	if _, err := os.Lstat(link); err != nil {
 		t.Fatalf("explicit file should win over inline snapshot, lstat(%s): %v", link, err)
 	}
@@ -526,6 +530,7 @@ provider = "file"
 // command must not abort; it should warn and try the live catalog instead.
 func TestInternalMaterializeSkillsSnapshotFileMissingFallsBackToLiveCatalog(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -559,7 +564,7 @@ provider = "file"
 		t.Errorf("expected warning about unreadable snapshot file, got stderr=%q", stderr.String())
 	}
 	// Live catalog fallback should still produce the materialization.
-	link := filepath.Join(workdir, ".claude", "skills", "plan")
+	link := filepath.Join(home, ".claude", "skills", "plan")
 	if _, err := os.Lstat(link); err != nil {
 		t.Fatalf("lstat(%s): %v (live catalog fallback should have materialized)", link, err)
 	}
@@ -567,6 +572,7 @@ provider = "file"
 
 func TestInternalMaterializeSkillsInvalidSharedCatalogSnapshotFallsBackToLiveCatalog(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -596,7 +602,7 @@ provider = "file"
 		t.Fatalf("exit %d: stderr=%q stdout=%q", code, stderr.String(), stdout.String())
 	}
 
-	link := filepath.Join(workdir, ".claude", "skills", "plan")
+	link := filepath.Join(home, ".claude", "skills", "plan")
 	info, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("lstat(%s): %v", link, err)
@@ -617,6 +623,7 @@ provider = "file"
 // a skip line to stdout — not an error.
 func TestInternalMaterializeSkillsUnsupportedProvider(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -650,14 +657,15 @@ provider = "file"
 	}
 	// No sink directory should have been created.
 	for _, vendor := range []string{".copilot", ".claude"} {
-		if _, err := os.Stat(filepath.Join(workdir, vendor, "skills")); err == nil {
-			t.Errorf("unexpected sink dir created at %s", filepath.Join(workdir, vendor))
+		if _, err := os.Stat(filepath.Join(home, vendor, "skills")); err == nil {
+			t.Errorf("unexpected sink dir created at %s", filepath.Join(home, vendor))
 		}
 	}
 }
 
 func TestInternalMaterializeSkillsUnknownAgent(t *testing.T) {
 	clearGCEnv(t)
+	isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -692,6 +700,7 @@ provider = "file"
 
 func TestInternalMaterializeSkillsMissingFlags(t *testing.T) {
 	clearGCEnv(t)
+	isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -722,6 +731,7 @@ func TestInternalMaterializeSkillsMissingFlags(t *testing.T) {
 // supervisor-tick use case: repeated materialization passes converge.
 func TestInternalMaterializeSkillsSecondRunIsIdempotent(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -753,6 +763,9 @@ provider = "file"
 	}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("pass 1 exit %d: %s", code, stderr.String())
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".claude", "skills", "plan")); err != nil {
+		t.Fatalf("pass 1 did not materialize into the global sink: %v", err)
 	}
 
 	// Pass 2 — observes converged state, creates nothing new.
@@ -811,6 +824,7 @@ func writeMaterializeTestMayor(t *testing.T, cityDir, body string) {
 // pre_start command can't make session start fatal.
 func TestInternalMaterializeSkillsBestEffortSkipsUnknownAgent(t *testing.T) {
 	clearGCEnv(t)
+	isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -847,6 +861,7 @@ func TestInternalMaterializeSkillsBestEffortSkipsUnknownAgent(t *testing.T) {
 // must warn and exit 0 so session start is not fatal.
 func TestInternalMaterializeSkillsBestEffortExitsZeroOnResolveCityError(t *testing.T) {
 	clearGCEnv(t)
+	isolateSkillGlobalDir(t)
 	// Change cwd to an isolated tempdir so all city-discovery steps fail:
 	// no GC_CITY, no GC_DIR, no registered cities (GC_HOME is also a fresh
 	// tempdir set by clearGCEnv), and the walk-up from cwd finds nothing.
@@ -877,6 +892,7 @@ func TestInternalMaterializeSkillsBestEffortExitsZeroOnResolveCityError(t *testi
 // or unreadable. Under --best-effort this must warn and exit 0.
 func TestInternalMaterializeSkillsBestEffortExitsZeroOnLoadCityConfigError(t *testing.T) {
 	clearGCEnv(t)
+	isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	// .gc/ present → passes validateCityPath; no city.toml → loadCityConfig fails.
 	if err := os.MkdirAll(filepath.Join(cityDir, ".gc"), 0o755); err != nil {
@@ -899,6 +915,7 @@ func TestInternalMaterializeSkillsBestEffortExitsZeroOnLoadCityConfigError(t *te
 // city.toml is missing, so direct invocations get a clear error.
 func TestInternalMaterializeSkillsNonBestEffortFailsOnLoadCityConfigError(t *testing.T) {
 	clearGCEnv(t)
+	isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(cityDir, ".gc"), 0o755); err != nil {
 		t.Fatalf("MkdirAll(.gc): %v", err)

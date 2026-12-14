@@ -58,8 +58,8 @@ activation is **out of scope for v0.15.1** and lands on main afterwards.
 ## Goals
 
 1. Every agent gets every current-city-pack skill, materialized into its
-   provider-specific skill directory at the correct scope root, before the
-   agent starts.
+   provider's **user-global** skill directory (never into a city or rig
+   checkout), before the agent starts.
 2. Each agent additionally gets its own `agents/<name>/skills/` entries in
    the same sink; agent-local wins on name collision within a single agent.
 3. Content changes to any materialized skill drain and restart the affected
@@ -101,19 +101,33 @@ activation is **out of scope for v0.15.1** and lands on main afterwards.
 
 ### Two-stage materialization
 
-**Stage 1 — scope root.** At `gc start` and every supervisor tick, the
-materializer walks every agent in the loaded config and, for each agent
-whose provider has a registered skill directory (see "Vendor mapping"
-below), creates symlinks under the agent's scope root:
+**Stage 1 — user-global sink.** At `gc start` and every supervisor tick,
+the materializer walks every agent in the loaded config and, for each
+agent whose provider has a verified skill directory (see "Vendor mapping"
+below), creates symlinks in that provider's user-global skills directory
+(`materialize.GlobalSink`):
 
-- City-scoped agent → `<city>/.<vendor>/skills/<name>`
-- Rig-scoped agent → `<rig>/.<vendor>/skills/<name>`
+- `claude`   → `$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills`
+- `codex`    → `~/.agents/skills`
+- `pi`       → `$PI_CODING_AGENT_DIR/skills` or `~/.pi/agent/skills`
+- `gemini`   → `~/.gemini/skills`
+- `opencode` → `$XDG_CONFIG_HOME/opencode/skills` or `~/.config/opencode/skills`
+- `mimocode` → `$MIMOCODE_HOME/config/skills` or `$XDG_CONFIG_HOME/mimocode/skills`
+
+Nothing is written under `<city>` or `<rig>`: those are checkouts, and
+gc-owned skills must never dirty them. Scope (city vs rig) no longer
+affects the sink; it only selects which shared catalog feeds the agent.
 
 Each symlink targets the canonical source:
 `<source-pack>/skills/<name>/` (shared-catalog entry from any pack
 contributing skills; see "Skill source discovery" below) or
 `<pack-dir>/agents/<name>/skills/<skill-name>/` (agent-local catalog).
 Targets are absolute paths.
+
+Because a global sink is shared by every agent of that provider (and by
+every city on the machine), stage 1 emits **one grouped request per sink**
+merging all eligible agents' desired sets and owned roots. A per-agent
+pass would delete the previous agent's agent-local links.
 
 ### Skill source discovery
 
@@ -159,21 +173,22 @@ changing the materialization or fingerprint surface.
 wins over bootstrap implicit packs. The materializer logs a debug line
 noting the shadowed source.
 
-For non-pool agents whose session `WorkDir` equals the scope root, stage 1
-is sufficient.
+Stage 1 covers every agent whose runtime can read the host filesystem,
+regardless of the session workdir.
 
-**Stage 2 — session WorkDir.** For pool instances (or any agent whose
-resolved `WorkDir` differs from the scope root), each session receives a
-`PreStart` entry injected by `BuildDesiredState`:
+**Stage 2 — PreStart reconciliation.** Each stage-2-eligible session
+receives a `PreStart` entry injected by `BuildDesiredState`:
 
 ```
 gc internal materialize-skills --agent <qualified-name> --workdir <path>
 ```
 
 The entry is **appended** to the existing `PreStart` list so any
-user-configured setup (worktree creation, env prep) runs first. The
-materializer has no work to do if `<workdir>` does not yet exist at
-invocation time, so it must run after worktree creation.
+user-configured setup (worktree creation, env prep) runs first.
+`--workdir` now only locates the shared-catalog snapshot file; the sink is
+the same provider-global directory stage 1 writes. Stage 2 groups agents
+exactly like stage 1, so a session start never deletes another agent's
+agent-local links.
 
 #### Stage 2 runtime gate
 
@@ -205,22 +220,29 @@ nothing until the runtime protocol handshake can say so.
 
 ### Vendor mapping
 
-| Provider   | Skill sink           | v0.15.1 status    |
-|------------|----------------------|-------------------|
-| `claude`   | `.claude/skills/`    | materialize       |
-| `codex`    | `.agents/skills/`    | materialize       |
-| `gemini`   | `.gemini/skills/`    | materialize       |
-| `opencode` | `.opencode/skills/`  | materialize       |
-| `copilot`  | —                    | skip (no sink)    |
-| `cursor`   | —                    | skip (no sink)    |
-| `pi`       | `.agents/skills/`    | shared with codex |
-| `omp`      | —                    | skip (no sink)    |
+| Provider   | Global skill sink (env override) | Project sink (read-only reference) | Status |
+|------------|----------------------------------|-------------------------------------|--------|
+| `claude`   | `~/.claude/skills` (`CLAUDE_CONFIG_DIR`) | `.claude/skills/` | materialize |
+| `codex`    | `~/.agents/skills` (documented user root; `$CODEX_HOME/skills` is deprecated) | `.agents/skills/` | materialize |
+| `pi`       | `~/.pi/agent/skills` (`PI_CODING_AGENT_DIR`) | `.agents/skills/` | materialize |
+| `gemini`   | `~/.gemini/skills` (`~/.agents/skills` alias also read) | `.gemini/skills/` | materialize |
+| `opencode` | `~/.config/opencode/skills` (`XDG_CONFIG_HOME`) | `.opencode/skills/` | materialize |
+| `mimocode` | `~/.config/mimocode/skills` (`MIMOCODE_HOME`, `XDG_CONFIG_HOME`) | `.mimocode/skills/` | materialize |
+| `copilot`  | — | — | skip (no sink) |
+| `cursor`   | — | — | skip (no sink) |
+| `omp`      | — | — | skip (no sink) |
+
+Verified against vendor docs (2026-12): code.claude.com/docs/en/skills,
+developers.openai.com/codex/skills, pi.dev/docs/latest/configuration,
+geminicli.com/docs/cli/skills, opencode.ai/docs/skills,
+mimo.xiaomi.com/mimocode/config-overrides. All six providers document (or,
+for mimocode, imply by shared scan code) following symlinked skill
+folders; MiMoCode's symlink handling is the one not explicitly documented
+and is recorded as a known risk.
 
 Implemented as a map keyed on `agent.Provider`; providers without an entry
 get no materialization. Each `materialize` path should be re-verified
-against the vendor's current CLI docs during implementation — if a vendor's
-primary path differs (e.g., Codex reads `.agents/skills/` primarily), swap
-the map entry before merge. The mechanism doesn't care.
+against the vendor's current CLI docs during implementation.
 
 ### Per-skill symlinks (granularity)
 
@@ -231,7 +253,7 @@ cleanly with sibling content.
 A symlink looks like:
 
 ```
-<workdir>/.claude/skills/plan -> <city>/skills/plan
+~/.claude/skills/plan -> <city>/skills/plan
 ```
 
 Target is an absolute path for diagnostic clarity. Relative targets may
@@ -330,12 +352,11 @@ the change policy classifies, delivered out-of-band."
 populate skill fingerprint entries for an agent if and only if skill
 materialization actually reaches that agent. Concretely:
 
-- Agent whose runtime is stage-2 eligible (`subprocess`, `tmux`) AND
-  whose resolved `WorkDir` equals the scope root → stage 1 delivers,
-  populate.
-- Agent whose runtime is stage-2 eligible AND whose `WorkDir` differs
-  from the scope root (pooled worktree) → stage 2 delivers, populate.
-- Agent whose runtime is stage-2 **ineligible** (`k8s`, `acp`) →
+- Agent whose runtime is stage-1 eligible (shares the host filesystem) →
+  stage 1 delivers to the global sink, populate.
+- Agent whose runtime is stage-2 eligible (runs host PreStart) → stage 2
+  reconciles the same global sink, populate.
+- Agent whose runtime is **ineligible for both** (`k8s`, `acp`) →
   materialization does not run, so no skill content reaches the agent,
   so skill-catalog edits should not drain the agent. **Do not
   populate** any `skills:*` entries for these agents.
@@ -437,17 +458,16 @@ symlink-branch rules take over from then on).
 
 ### Collision validation (startup validator)
 
-Two agents sharing the same scope root cannot both contribute an
-agent-local skill under the same name, because both would want to write
-the same `<scope-root>/.<vendor>/skills/<name>` symlink with different
-targets.
+Two agents sharing the same provider-global sink cannot both contribute
+an agent-local skill under the same name, because both would want to write
+the same `<global-sink>/<name>` symlink with different targets. Scope no
+longer separates them: every agent of a provider writes the same directory.
 
-This is a **startup validator** — a new check function in the config/doctor
+This is a **startup validator** — a check function in the config/doctor
 layer that runs at `gc start` and at every supervisor tick before
 materialization. The validator:
 
-- For each `(scope-root, vendor)` pair, groups agents that materialize
-  into it.
+- Groups agents by their resolved `materialize.GlobalSink`.
 - For each group, builds the multi-map
   `agent-local-skill-name → [agent-names]`.
 - Emits a hard error for any key with more than one agent in its value
@@ -463,31 +483,27 @@ supervisor invokes the validator directly and blocks on its error.
 Example error text:
 
 ```
-gc start: agent-local skill collision at scope root /path/to/rig (claude):
+gc start: agent-local skill collision at sink /home/u/.claude/skills (claude):
   "plan" is provided by both "mayor" and "supervisor"
   rename one of the colliding skills to resolve
 ```
 
 ### Mixed-provider cities
 
-A city may have agents on different providers at the same scope root
-(e.g., a `claude` mayor and a `codex` supervisor both city-scoped). The
-per-agent iteration produces **per-vendor sinks side-by-side** at the
-scope root:
+A city may have agents on different providers (e.g., a `claude` mayor and
+a `codex` supervisor). Each provider has its own user-global sink:
 
 ```
-<city>/
-  .claude/skills/           # materialized for claude agents
-    gc-work/ -> ...
-    plan/ -> ...
-  .agents/skills/           # materialized for codex agents
-    gc-work/ -> ...
-    plan/ -> ...
+~/.claude/skills/           # materialized for claude agents
+~/.agents/skills/           # materialized for codex agents
+~/.pi/agent/skills/         # materialized for pi agents
+...
+
 ```
 
-Each sink is filled only with its vendor's desired set. The collision
-validator is scoped per `(scope-root, vendor)` pair; agents on different
-vendors don't collide even if they share an agent-local skill name.
+Each sink is filled only with its provider's desired set. The collision
+validator groups by resolved sink; agents on different providers don't
+collide even if they share an agent-local skill name.
 
 Acceptance tests cover at least:
 - Mixed-provider city with one agent per vendor.
@@ -518,13 +534,21 @@ half-written sink. The stage-2 PreStart entry is **appended** after any
 existing user-configured PreStart entries in the config — user setup runs
 first, materialize-skills runs last (immediately before the agent command).
 
-**Concurrency note.** Stage-1 materialization writes to scope-root sinks
-(`<city>/.claude/skills/`, `<rig>/.claude/skills/`). Stage-2 materialization
-writes to per-session-worktree sinks
-(`<rig>/.gc/worktrees/<rig>/polecat-N/.claude/skills/`). These paths are
-disjoint by construction, so the supervisor-tick materializer and a
-per-session PreStart never target the same sink. No cross-stage lock is
-required.
+**Concurrency and ownership.** Stage 1 and stage 2 now write the **same**
+provider-global sinks, and several cities on one machine share them.
+`materialize.Run` therefore:
+
+- takes an exclusive advisory `flock` on the sink directory for the whole
+  write pass, so concurrent supervisor ticks and session PreStarts
+  serialize their manifest read-modify-write;
+- records the writing city as the owner of each manifest entry. A link
+  recorded by another city is never deleted or re-pointed while it
+  resolves; a conflicting desired name is reported as skipped with a
+  warning. A dangling foreign link is adopted, since it serves nobody.
+
+Within one city, stage 1 and stage 2 group all eligible agents of a sink
+into one pass (union of desired sets and owned roots), so agent-local
+links are not clobbered by a sibling agent's pass.
 
 **Pool scale-up cost.** A pool scaling from 0 to N spawns N sessions, each
 running its own `gc internal materialize-skills` invocation in PreStart —
@@ -653,12 +677,14 @@ That is not part of this release.
 - Existing `~/.gc/implicit-import.toml` files gain a `core` entry on next
   `gc init` or `gc import install`. No user action required unless a
   collision is detected (see above).
-- Existing `<workdir>/.claude/skills/gc-<topic>/` regular directories
-  written by the old stub materializer are detected by the legacy-stub
-  migration step and removed before the new symlinks are created, but
-  only when the directory's contents match the v0.15.0 stub shape
-  exactly. User-placed content at the same names is preserved, with a
-  warning and the corresponding core skill skipped for that sink.
+- Existing project-scoped sinks (`<city>/.claude/skills/`,
+  `<rig>/.claude/skills/`, …) from earlier releases are no longer
+  targeted and are left untouched; gc does not write into checkouts
+  anymore. Legacy `<sink>/gc-<topic>/` stub directories found in a
+  global sink are still migrated by the legacy-stub step, but only when
+  their contents match the v0.15.0 stub shape exactly. User-placed
+  content at the same names is preserved, with a warning and the
+  corresponding core skill skipped for that sink.
 - Existing cities using `Workspace.Provider == "claude"` with a mix of
   providers across agents: the old materializer gated the whole operation
   at the workspace level, silently skipping any Claude agent in a
@@ -688,8 +714,10 @@ That is not part of this release.
   - "user-placed `.claude/skills/my-skill/` directory is preserved."
   - "user-placed `.claude/skills/gc-work/` with non-stub content is
     preserved and the core skill is skipped for that sink with a warning."
-  - "collision between two agents at the same scope root blocks start."
-  - "mixed-provider city produces one sink per provider at the scope root."
+  - "collision between two agents sharing a provider blocks start."
+  - "mixed-provider city produces one global sink per provider."
+  - "one pack source imported under two bindings produces one link."
+  - "a second city never re-points the first city's global-sink link."
   - "k8s-runtime agent spawns with no skill sink and logs the skip line."
 
 **Integration:**

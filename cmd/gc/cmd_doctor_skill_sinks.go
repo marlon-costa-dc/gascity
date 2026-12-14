@@ -1,42 +1,41 @@
 package main
 
 import (
-	"path/filepath"
-
 	"github.com/gastownhall/gascity/internal/config"
 	"github.com/gastownhall/gascity/internal/materialize"
 )
 
 // doctorSkillStaticSinks resolves the config-derived skill sink
-// directories the dangling-sink doctor check scans: every agent's
-// scope-root × provider vendor sink, mirroring the stage-1
-// materializer's targeting (skill_supervisor.go) so the check sees
-// exactly the directories the materializer writes.
-func doctorSkillStaticSinks(cityPath string, cfg *config.City) []string {
+// directories the dangling-sink doctor check scans: each provider's
+// user-global skills directory (materialize.GlobalSink), mirroring the
+// stage-1 materializer's targeting (skill_supervisor.go) so the check
+// sees exactly the directories the materializer writes. Sinks are
+// deduplicated because every agent of one provider shares one directory.
+func doctorSkillStaticSinks(cfg *config.City) []string {
 	var sinks []string
+	seen := make(map[string]struct{})
 	for i := range cfg.Agents {
 		agent := &cfg.Agents[i]
 		provider := effectiveAgentProviderFamily(agent, cfg.Workspace.Provider, cfg.Providers)
-		vendor, ok := materialize.VendorSink(provider)
+		sink, ok := materialize.GlobalSink(provider)
 		if !ok {
 			continue
 		}
-		scopeRoot := resolveAgentScopeRoot(agent, cityPath, cfg.Rigs)
-		if !filepath.IsAbs(scopeRoot) {
-			scopeRoot = filepath.Join(cityPath, scopeRoot)
+		if _, dup := seen[sink]; dup {
+			continue
 		}
-		sinks = append(sinks, filepath.Join(scopeRoot, vendor))
+		seen[sink] = struct{}{}
+		sinks = append(sinks, sink)
 	}
 	return sinks
 }
 
 // doctorLiveSessionSinks returns a lazy enumerator for the dangling-sink
-// doctor check: each live (non-closed) session's WorkDir × vendor sink.
-// Stage-2 sessions materialize into their per-session worktree, not the
-// scope root, so scope-root-only scanning misses exactly the crew sinks
-// hq-38je found broken. Laziness keeps the session store out of doctor
-// check construction; a store failure yields no live sinks rather than
-// failing the whole check (the static sinks still scan).
+// doctor check: each live (non-closed) session's provider-global skill sink.
+// Sessions no longer materialize into their WorkDir, so the sink is
+// provider-only, deduplicated across sessions. Laziness keeps the session
+// store out of doctor check construction; a store failure yields no live
+// sinks rather than failing the whole check (the static sinks still scan).
 func doctorLiveSessionSinks(cityPath string, cfg *config.City) func() []string {
 	return func() []string {
 		infos, err := doctorLiveSessionInfos(cityPath, cfg)
@@ -44,15 +43,17 @@ func doctorLiveSessionSinks(cityPath string, cfg *config.City) func() []string {
 			return nil
 		}
 		var sinks []string
+		seen := make(map[string]struct{})
 		for _, info := range infos {
-			if info.WorkDir == "" {
-				continue
-			}
-			vendor, ok := materialize.VendorSink(info.Provider)
+			sink, ok := materialize.GlobalSink(info.Provider)
 			if !ok {
 				continue
 			}
-			sinks = append(sinks, filepath.Join(info.WorkDir, vendor))
+			if _, dup := seen[sink]; dup {
+				continue
+			}
+			seen[sink] = struct{}{}
+			sinks = append(sinks, sink)
 		}
 		return sinks
 	}

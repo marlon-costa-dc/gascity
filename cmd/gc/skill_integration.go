@@ -65,7 +65,8 @@ var (
 )
 
 // canStage1Materialize reports whether stage-1 skill/MCP materialization
-// (supervisor-tick-level writes into the agent's scope root) should run for
+// (supervisor-tick-level writes into the provider-global skill sinks and
+// scope-root MCP files) should run for
 // this agent. Stage 1 happens in the gc controller process on the host
 // filesystem, so it requires only that the agent's runtime read that host
 // filesystem — not that it execute PreStart. By registration today, tmux
@@ -232,7 +233,7 @@ func effectiveSkillsForAgent(city *materialize.CityCatalog, agent *config.Agent,
 		return nil
 	}
 	provider := effectiveAgentProviderFamily(agent, workspaceProvider, cityProviders)
-	if _, ok := materialize.VendorSink(provider); !ok {
+	if _, ok := materialize.GlobalSink(provider); !ok {
 		return nil
 	}
 
@@ -307,8 +308,8 @@ func effectiveInjectAssignedSkills(agent *config.Agent) bool {
 // buildAssignedSkillsPromptFragment renders a markdown appendix that
 // lists every skill the agent sees, partitioned into (assigned-to-this-
 // agent, shared-with-the-current-scope). The goal is that agents
-// sharing a scope-root sink (multiple city-scoped agents, multiple
-// rig-scoped agents on the same rig) can tell which skills are their
+// sharing a provider-global sink (multiple agents of one provider,
+// across city and rig scopes) can tell which skills are their
 // specialisation vs which are the shared set — the materialiser
 // physically delivers both into the same sink directory.
 //

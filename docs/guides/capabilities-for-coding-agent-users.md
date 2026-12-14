@@ -12,7 +12,7 @@ the most basic to the most multi-agent.
 |---|---|---|
 | Context | The window you fill: `CLAUDE.md`, open files, chat, … | An agent role, plus injected work items and mail (all beads) |
 | State | The context window; persist by hand to files | **Beads** — durable, queried live |
-| Skills | A `.claude/skills/<name>/` directory | The same directory, shared by scope (whole city, or one role) |
+| Skills | A `.claude/skills/<name>/` directory | The same directory, materialized into each provider's user-global skills dir |
 | History | Recorded session transcripts (resumable) + manual hand-off notes | Bead history + per-session logs + a city-wide event log |
 | Messaging | None between distinct agent sessions; at most a communication mechanism between subagents in the same session | **Mail** (a bead) + **nudge** (wake a live session) |
 | Roles | A subagent file (`.claude/agents/<name>.md`) | An agent folder (`agents/<name>/`) |
@@ -55,12 +55,19 @@ applies.
     role (and all its pooled instances). On a name collision, the role-local
     skill wins.
 - At startup Gas City **symlinks** the pack level and role level skill directories into
-  each agent's provider-specific skill sink — `.claude/skills/`,
-  `.agents/skills/` (codex), `.gemini/skills/`, `.opencode/skills/`. List with
-  `gc skill list`.
+  each agent's provider's **user-global** skill directory — never into a city
+  or rig checkout: `~/.claude/skills/` (claude),
+  `~/.agents/skills/` (codex), `~/.pi/agent/skills/` (pi),
+  `~/.gemini/skills/`, `~/.config/opencode/skills/`,
+  `~/.config/mimocode/skills/`. Provider env overrides
+  (`CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `PI_CODING_AGENT_DIR`,
+  `MIMOCODE_HOME`) are honored. List with `gc skill list`.
 - It *places* the files into each provider's own convention; it doesn't
   translate them. Providers whose convention isn't confirmed (copilot, cursor,
-  pi, omp) are skipped for now.
+  omp) are skipped for now.
+- The same pack source reached through two bindings is materialized once; a
+  global sink shared by several cities keeps each city's links (a conflicting
+  name is skipped with a warning, never re-pointed).
 - No framework *around* skills: no per-agent allow-lists. Within a scope every
   eligible agent gets every skill; the model decides when one applies.
 - MCP is list-only today (`gc mcp list` shows what's catalogued; you wire the

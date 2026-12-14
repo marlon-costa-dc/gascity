@@ -180,6 +180,7 @@ go_test(
         "//internal/events",
         "//internal/fsys",
         "//internal/git",
+        "//internal/materialize",
         "//internal/orders",
         "//internal/pathutil",
         "//internal/platform/filelock",
