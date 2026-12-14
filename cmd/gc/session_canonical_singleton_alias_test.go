@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/config"
@@ -57,10 +58,11 @@ func TestSessionAssigneeMatches_CanonicalSingletonAliasKeepsWorkerAwake(t *testi
 	bead := AwakeSessionBead{ID: "gc-wisp-qeh0t7", SessionName: "dog-gc-wisp-qeh0t7", Alias: "dog"}
 	work := []AwakeWorkBead{{ID: "gc-henbes", Assignee: "dog", Status: "in_progress"}}
 
-	if !sessionHasAssignedWork(work, nil, bead) {
+	now := time.Now()
+	if !sessionHasAssignedWork(work, nil, bead, now) {
 		t.Fatal("in_progress work claimed under the canonical singleton alias must keep its worker awake")
 	}
-	if sessionHasAssignedWork(work, nil, AwakeSessionBead{ID: "gc-wisp-b", SessionName: "dog-gc-wisp-b"}) {
+	if sessionHasAssignedWork(work, nil, AwakeSessionBead{ID: "gc-wisp-b", SessionName: "dog-gc-wisp-b"}, now) {
 		t.Fatal("a session without the canonical alias must not match work assigned to the bare template")
 	}
 }
