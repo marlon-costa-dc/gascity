@@ -290,6 +290,7 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 	}
 	register(newProviderCatalogDoctorCheck(cityPath))
 	register(newProviderCatalogReadinessAdvisoryCheck(cityPath))
+	register(newProviderArgsAppendDoctorCheck(cityPath))
 	register(expandedConfigLoadCheck{})
 	register(&doctor.ImplicitImportCacheCheck{})
 	register(&doctor.DeprecatedAttachmentFieldsCheck{})
@@ -429,6 +430,10 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 	// that will all fail for the same root cause.
 	if initNeedsBdTooling(cityPath) {
 		register(&doctor.BeadsRoleCheck{})
+		// The city's pinned bd against the range this gc supports: one
+		// root cause the store checks below would otherwise report as
+		// symptoms.
+		register(newBDVersionRangeDoctorCheck(cityPath))
 	}
 	if bdBatchFileCheckApplies(cityPath) {
 		register(newBdBatchFileCheck(cityPath))
