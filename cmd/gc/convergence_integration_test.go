@@ -51,7 +51,7 @@ func setupConvergenceRuntime(t *testing.T) (*CityRuntime, *beads.MemStore) {
 		stderr:              &bytes.Buffer{},
 	}
 
-	// Initialize the city/HQ convergence scope (mimics initConvergenceHandler).
+	// Initialize the city/HQ convergence scope (mimics rebuildConvergenceHandler).
 	cr.convScopes = map[string]*convergenceScope{
 		"": cr.newConvergenceScope("", store, cr.cityPath, []string{sharedTestFormulaDir}, false),
 	}
@@ -71,7 +71,7 @@ func hqScope(t *testing.T, cr *CityRuntime) *convergenceScope {
 }
 
 // addConvergenceRigScope attaches a rig-scoped convergence scope backed by
-// the given store, mimicking initConvergenceHandler's per-rig wiring.
+// the given store, mimicking rebuildConvergenceHandler's per-rig wiring.
 func addConvergenceRigScope(cr *CityRuntime, rig string, store beads.Store) *convergenceScope {
 	return addConvergenceRigScopeAt(cr, rig, store, filepath.Join(cr.cityPath, "rigs", rig))
 }
@@ -1547,5 +1547,67 @@ func TestConvergenceIndex_MaintainedOnStateTransitions(t *testing.T) {
 	}
 	if closed.Status != "closed" {
 		t.Errorf("status = %q, want closed", closed.Status)
+	}
+}
+
+func TestConvergence_StoreGeneration(t *testing.T) {
+	cr, city := setupConvergenceRuntime(t)
+	previous := beads.NewMemStore()
+	cr.cs = &controllerState{
+		cfg: cr.cfg, cityName: cr.cityName, cityBeadStore: city,
+		beadStores: map[string]beads.Store{"rig": previous}, rigStoresGen: 1,
+	}
+	cr.rebuildConvergenceHandler()
+	cr.convergenceStartupReconcile(t.Context())
+
+	// ResumeRig refreshes the API stores even when the config hash is unchanged.
+	current := beads.NewMemStore()
+	b, err := current.Create(beads.Bead{Title: "interrupted", Type: "convergence", Status: "in_progress"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := current.SetMetadata(b.ID, convergence.FieldState, convergence.StateCreating); err != nil {
+		t.Fatal(err)
+	}
+	cr.cs.beadStores = map[string]beads.Store{"rig": current}
+	cr.cs.rigStoresGen++
+	cr.convergenceTick(t.Context())
+	got, err := current.Get(b.ID)
+	if err != nil || got.Status != "closed" {
+		t.Fatalf("replacement store reconciliation: status %q, err %v", got.Status, err)
+	}
+	scope := cr.convScopes["rig"]
+	cr.convergenceTick(t.Context())
+	if cr.convScopes["rig"] != scope {
+		t.Fatal("unchanged store generation rebuilt the convergence index")
+	}
+}
+
+func TestConvergence_StoreRecoveredBeforeFirstTick(t *testing.T) {
+	cr, city := setupConvergenceRuntime(t)
+	cr.cfg.FormulaLayers.City = []string{sharedTestFormulaDir}
+	cr.cs = &controllerState{cfg: cr.cfg, cityName: cr.cityName, rigStoresGen: 1}
+	cr.convScopes = nil
+	cr.rebuildConvergenceHandler()
+	if cr.convScopes != nil {
+		t.Fatal("unexpected scopes before the city store became available")
+	}
+
+	cr.cs.cityBeadStore = city
+	cr.cs.rigStoresGen++
+	replies := make(chan convergenceReply, 1)
+	cr.convergenceReqCh <- convergenceRequest{
+		Command: "create",
+		Params:  map[string]string{"formula": "test-formula", "target": "test-agent", "max_iterations": "3"},
+		replyCh: replies,
+	}
+	cr.processConvergenceRequests(t.Context())
+	select {
+	case reply := <-replies:
+		if reply.Error != "" {
+			t.Fatal(reply.Error)
+		}
+	default:
+		t.Fatal("request stranded after the city store became available")
 	}
 }

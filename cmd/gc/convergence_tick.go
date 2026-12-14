@@ -139,29 +139,28 @@ func (cr *CityRuntime) buildConvergenceScopes() map[string]*convergenceScope {
 	return scopes
 }
 
-// initConvergenceHandler builds one convergence scope per available bead
-// store: the city/HQ store plus every bound rig store. Called once during
-// CityRuntime.run() initialization; convergenceStartupReconcile then
-// reconciles and populates each scope's active index.
-func (cr *CityRuntime) initConvergenceHandler() {
-	scopes := cr.buildConvergenceScopes()
-	if scopes == nil {
-		return
+// API mutations such as ResumeRig can replace the stores without changing
+// the config revision. Standalone stores change only on an explicit reload.
+func (cr *CityRuntime) convergenceStoreGeneration() uint64 {
+	if cr.cs == nil {
+		return 0
 	}
-	cr.convScopesMu.Lock()
-	cr.convScopes = scopes
-	cr.convScopesMu.Unlock()
+	cr.cs.mu.RLock()
+	defer cr.cs.mu.RUnlock()
+	return cr.cs.rigStoresGen
 }
 
-// rebuildConvergenceHandler re-derives all convergence scopes from the
-// current config after a reload, replacing the in-memory scope map
-// wholesale. Rigs added, removed, or rebound by the reload are honored
-// live instead of divergence being detected and punted to a controller
-// restart (the #2403 bug class). Each rebuilt scope is marked
-// needsStartupReconcile so the existing tick machinery
-// (convergenceTickScope) reconciles interrupted beads and repopulates its
-// active index on the next tick.
+// Rebind on the controller loop, which owns both ticks and socket requests.
+func (cr *CityRuntime) refreshConvergenceStores() {
+	if cr.convStoresGen != cr.convergenceStoreGeneration() {
+		cr.rebuildConvergenceHandler()
+	}
+}
+
+// Rebuild the scopes at startup, reload, or store replacement. Sample the
+// generation first so a concurrent replacement remains visible next tick.
 func (cr *CityRuntime) rebuildConvergenceHandler() {
+	gen := cr.convergenceStoreGeneration()
 	scopes := cr.buildConvergenceScopes()
 	if scopes == nil {
 		return
@@ -171,6 +170,7 @@ func (cr *CityRuntime) rebuildConvergenceHandler() {
 	}
 	cr.convScopesMu.Lock()
 	cr.convScopes = scopes
+	cr.convStoresGen = gen
 	cr.convScopesMu.Unlock()
 }
 
@@ -285,7 +285,11 @@ func (cr *CityRuntime) convergenceScopeForRig(rig string) (*convergenceScope, er
 // convergenceTick processes active convergence loops in every scope — the
 // city/HQ store and each bound rig store. Called from tick().
 func (cr *CityRuntime) convergenceTick(ctx context.Context) {
-	if cr.convScopes == nil || cr.convergenceReqCh == nil {
+	if cr.convergenceReqCh == nil {
+		return
+	}
+	cr.refreshConvergenceStores()
+	if cr.convScopes == nil {
 		return
 	}
 	// A suspended rig's loops wait for it to resume: reading its store would
@@ -389,7 +393,7 @@ func (cr *CityRuntime) convergenceTickScope(ctx context.Context, scope *converge
 // processes each command serially. Called from the event loop to serialize
 // CLI commands with tick-based processing.
 func (cr *CityRuntime) processConvergenceRequests(ctx context.Context) {
-	if cr.convScopes == nil || cr.convergenceReqCh == nil {
+	if cr.convergenceReqCh == nil {
 		return
 	}
 	for {
@@ -425,9 +429,6 @@ func (cr *CityRuntime) safeHandleConvergenceRequest(ctx context.Context, req con
 // handleConvergenceRequest dispatches a single convergence command to the
 // scope selected by the request's "rig" parameter.
 func (cr *CityRuntime) handleConvergenceRequest(ctx context.Context, req convergenceRequest) convergenceReply {
-	if cr.convScopes == nil {
-		return convergenceReply{Error: "convergence not available (no bead store)"}
-	}
 	// The socket handler gave up waiting on req.replyCh and already told its
 	// caller this request failed; running it now would silently succeed
 	// behind that caller's back and, on a retry, create a second loop for
@@ -436,6 +437,10 @@ func (cr *CityRuntime) handleConvergenceRequest(ctx context.Context, req converg
 		return convergenceReply{Error: "request abandoned: caller's reply wait already expired"}
 	}
 
+	cr.refreshConvergenceStores()
+	if cr.convScopes == nil {
+		return convergenceReply{Error: "convergence not available (no bead store)"}
+	}
 	// Use client-supplied username for audit attribution; fall back to
 	// daemon user only if the client didn't provide one.
 	username := req.User
