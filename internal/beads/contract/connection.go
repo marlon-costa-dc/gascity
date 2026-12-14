@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gastownhall/gascity/internal/fsys"
+	"github.com/gastownhall/gascity/internal/pathutil"
 	"github.com/gastownhall/gascity/internal/pidutil"
 )
 
@@ -538,6 +539,48 @@ func ValidateInheritedCityEndpointMirror(fs fsys.FS, cityRoot, scopeRoot string)
 	return nil
 }
 
+// envDeclaresInheritedScope reports whether the process environment declares
+// that scopeRoot inherits its Dolt endpoint from cityRoot. GC_RIG names the rig
+// and GC_CITY_PATH names the city that owns it; both must be present and the
+// city path must match cityRoot. The city scope itself is never inherited.
+func envDeclaresInheritedScope(cityRoot, scopeRoot string) bool {
+	if strings.TrimSpace(os.Getenv("GC_RIG")) == "" {
+		return false
+	}
+	envCity := strings.TrimSpace(os.Getenv("GC_CITY_PATH"))
+	if envCity == "" {
+		return false
+	}
+	if !pathsEqual(envCity, cityRoot) {
+		return false
+	}
+	if pathsEqual(scopeRoot, cityRoot) {
+		return false
+	}
+	return true
+}
+
+func pathsEqual(a, b string) bool {
+	normalizedA := pathutil.NormalizePathForCompare(strings.TrimSpace(a))
+	return normalizedA != "" && normalizedA == pathutil.NormalizePathForCompare(strings.TrimSpace(b))
+}
+
+// synthesizeInheritedScopeConfigState builds an authoritative inherited-city
+// scope state from the city's own resolved config, used when the environment
+// declares inheritance but the scope's config.yaml is missing or legacy-minimal.
+func synthesizeInheritedScopeConfigState(fs fsys.FS, cityRoot, issuePrefix string) (ScopeConfigResolution, error) {
+	cityResolved, err := ResolveScopeConfigState(fs, cityRoot, cityRoot, "")
+	if err != nil {
+		return ScopeConfigResolution{}, err
+	}
+	if cityResolved.Kind != ScopeConfigAuthoritative {
+		return ScopeConfigResolution{}, fmt.Errorf("city scope is not authoritative")
+	}
+	prefix := strings.TrimSpace(issuePrefix)
+	state := inheritedAuthoritativeRigConfigState(prefix, cityResolved.State)
+	return ScopeConfigResolution{Kind: ScopeConfigAuthoritative, State: state}, nil
+}
+
 // ResolveScopeConfigState resolves a scope config into canonical, legacy, or missing state.
 func ResolveScopeConfigState(fs fsys.FS, cityRoot, scopeRoot, issuePrefix string) (ScopeConfigResolution, error) {
 	cfgPath := filepath.Join(scopeRoot, ".beads", "config.yaml")
@@ -545,10 +588,34 @@ func ResolveScopeConfigState(fs fsys.FS, cityRoot, scopeRoot, issuePrefix string
 	if err != nil {
 		return ScopeConfigResolution{}, err
 	}
+
+	envInherited := envDeclaresInheritedScope(cityRoot, scopeRoot)
+
+	// Contradiction: a config file that carries endpoint authority disagrees
+	// with the inherited origin declared by the environment.
+	if ok && ConfigHasEndpointAuthority(existing) {
+		if envInherited && existing.EndpointOrigin != EndpointOriginInheritedCity {
+			return ScopeConfigResolution{}, &InvalidCanonicalConfigError{Path: cfgPath, Err: fmt.Errorf("config file endpoint origin %q contradicts inherited origin declared by environment", existing.EndpointOrigin)}
+		}
+		if !envInherited && existing.EndpointOrigin == EndpointOriginInheritedCity && strings.TrimSpace(os.Getenv("GC_RIG")) != "" {
+			// env names a different rig/city than this scope's inherited claim
+			envCity := strings.TrimSpace(os.Getenv("GC_CITY_PATH"))
+			if envCity != "" && !pathsEqual(envCity, cityRoot) {
+				return ScopeConfigResolution{}, &InvalidCanonicalConfigError{Path: cfgPath, Err: fmt.Errorf("config file declares inherited origin but environment points at a different city")}
+			}
+		}
+	}
+
 	if !ok {
+		if envInherited {
+			return synthesizeInheritedScopeConfigState(fs, cityRoot, issuePrefix)
+		}
 		return ScopeConfigResolution{Kind: ScopeConfigMissing}, nil
 	}
 	if IsLegacyMinimalEndpointConfig(existing) {
+		if envInherited {
+			return synthesizeInheritedScopeConfigState(fs, cityRoot, issuePrefix)
+		}
 		return ScopeConfigResolution{Kind: ScopeConfigLegacyMinimal}, nil
 	}
 	state, ok, err := ResolveAuthoritativeConfigState(fs, cityRoot, scopeRoot, issuePrefix)

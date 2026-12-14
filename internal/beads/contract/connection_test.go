@@ -1015,6 +1015,65 @@ dolt.auto-start: false
 	}
 }
 
+func TestResolveScopeConfigStateInheritsCityEndpointFromEnvironment(t *testing.T) {
+	fs := fsys.OSFS{}
+	city := t.TempDir()
+	rig := filepath.Join(city, "rigs", "flext")
+	writeCanonicalConfig(t, fs, city, ConfigState{
+		IssuePrefix:    "gc",
+		EndpointOrigin: EndpointOriginCityCanonical,
+		EndpointStatus: EndpointStatusVerified,
+		DoltHost:       "db.example.com",
+		DoltPort:       "4406",
+	})
+	if err := fs.MkdirAll(filepath.Join(rig, ".beads"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.WriteFile(filepath.Join(rig, ".beads", "config.yaml"), []byte("issue_prefix: flext\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GC_RIG", "flext")
+	t.Setenv("GC_CITY_PATH", city)
+
+	resolved, err := ResolveScopeConfigState(fs, city, rig, "flext")
+	if err != nil {
+		t.Fatalf("ResolveScopeConfigState() error = %v", err)
+	}
+	if resolved.Kind != ScopeConfigAuthoritative {
+		t.Fatalf("ResolveScopeConfigState().Kind = %q, want %q", resolved.Kind, ScopeConfigAuthoritative)
+	}
+	if resolved.State.EndpointOrigin != EndpointOriginInheritedCity {
+		t.Fatalf("EndpointOrigin = %q, want %q", resolved.State.EndpointOrigin, EndpointOriginInheritedCity)
+	}
+}
+
+func TestResolveScopeConfigStateRejectsEnvironmentOriginContradiction(t *testing.T) {
+	fs := fsys.OSFS{}
+	city := t.TempDir()
+	rig := filepath.Join(city, "rigs", "flext")
+	writeCanonicalConfig(t, fs, city, ConfigState{
+		IssuePrefix:    "gc",
+		EndpointOrigin: EndpointOriginCityCanonical,
+		EndpointStatus: EndpointStatusVerified,
+		DoltHost:       "db.example.com",
+		DoltPort:       "4406",
+	})
+	writeCanonicalConfig(t, fs, rig, ConfigState{
+		IssuePrefix:    "flext",
+		EndpointOrigin: EndpointOriginExplicit,
+		EndpointStatus: EndpointStatusVerified,
+		DoltHost:       "other.example.com",
+		DoltPort:       "5507",
+	})
+	t.Setenv("GC_RIG", "flext")
+	t.Setenv("GC_CITY_PATH", city)
+
+	_, err := ResolveScopeConfigState(fs, city, rig, "flext")
+	if err == nil || !strings.Contains(err.Error(), "contradicts inherited origin") {
+		t.Fatalf("ResolveScopeConfigState() error = %v, want environment/file origin contradiction", err)
+	}
+}
+
 func TestResolveScopeConfigStateNormalizesLegacyExternalCity(t *testing.T) {
 	fs := fsys.OSFS{}
 	city := t.TempDir()
