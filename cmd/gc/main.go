@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -1259,12 +1260,39 @@ func registeredRigBindingsByNameWithDeferredLoadError(name string, failOnLoadErr
 	})
 }
 
+// gitCommonDirRoot maps a directory (possibly a linked worktree) back to the
+// root of the git repository that owns it, using `git rev-parse
+// --git-common-dir`. It returns "" when dir is not inside a git repository or
+// the common dir cannot be resolved. This lets a worktree be attributed to the
+// rig that owns its main working tree.
+func gitCommonDirRoot(dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return ""
+	}
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--git-common-dir").Output()
+	if err != nil {
+		return ""
+	}
+	common := strings.TrimSpace(string(out))
+	if common == "" {
+		return ""
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common)
+	}
+	return filepath.Dir(filepath.Clean(common))
+}
+
 func registeredRigBindingsByPath(dir string, failOnLoadError bool, mode contextResolutionMode) (matches []registeredRigBinding, stale []staleRegisteredCity, err error) {
 	matches, stale, err, _ = registeredRigBindingsByPathWithDeferredLoadError(dir, failOnLoadError, mode)
 	return matches, stale, err
 }
 
 func registeredRigBindingsByPathWithDeferredLoadError(dir string, failOnLoadError bool, mode contextResolutionMode) (matches []registeredRigBinding, stale []staleRegisteredCity, err error, deferredLoadErr error) {
+	if root := gitCommonDirRoot(dir); root != "" {
+		dir = root
+	}
 	dir = normalizePathForCompare(dir)
 	matches, stale, err, deferredLoadErr = registeredRigBindings(failOnLoadError, mode, func(c rigCandidate) bool {
 		return pathWithinScope(dir, normalizePathForCompare(c.ScopeRoot))
