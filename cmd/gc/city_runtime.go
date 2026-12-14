@@ -348,6 +348,7 @@ type CityRuntime struct {
 	reapSkips *reapSkipTracker
 
 	convScopes          map[string]*convergenceScope // nil until bead store available; keyed by rig name ("" = city/HQ)
+	convStoresGen       uint64                       // controller store generation bound by the serial convergence loop
 	convScopesMu        sync.RWMutex                 // guards convScopes map pointer
 	convergenceReqCh    chan convergenceRequest      // receives CLI commands from controller.sock
 	reloadReqCh         chan reloadRequest           // receives structured reload requests from controller.sock
@@ -867,7 +868,7 @@ func (cr *CityRuntime) run(ctx context.Context) {
 	}
 
 	// Initialize convergence handler (requires bead store).
-	cr.initConvergenceHandler()
+	cr.rebuildConvergenceHandler()
 	if ctx.Err() != nil {
 		return
 	}
