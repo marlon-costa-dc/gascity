@@ -419,69 +419,17 @@ func TestBdTrustBuildInfo(t *testing.T) {
 	}
 }
 
-// reviewedBurnModuleInfo is the metadata read from the checksummed dc.1
-// release binary. The source of this exact build calls Deleter without a
-// cascade for mol burn; a future release must establish its own contract.
-const reviewedBurnModuleInfo = "path\tgithub.com/steveyegge/beads/cmd/bd\n" +
-	"mod\tgithub.com/steveyegge/beads\tv1.3.4-dc.1\t\n" +
+const pinnedBdModuleInfo = "path\tgithub.com/steveyegge/beads/cmd/bd\n" +
+	"mod\tgithub.com/steveyegge/beads\tv1.4.0\t\n" +
 	"dep\tgithub.com/spf13/cobra\tv1.10.2\t\n" +
 	"dep\tgithub.com/spf13/pflag\tv1.0.10\t\n" +
 	"build\tvcs=git\n" +
-	"build\tvcs.revision=d202fffd7d349b675109db4eeed1572b29bb2df5\n" +
+	"build\tvcs.revision=98652e20e06d6e1f5d20c54533dd5640119f6bc2\n" +
 	"build\tvcs.modified=false\n"
-
-func TestBdTrustBurnRequiresTheReviewedNativeBuild(t *testing.T) {
-	inv := bdflags.InventoryByName("bd-1.3.4-dc.1")
-	for _, tc := range []struct {
-		name, mod string
-		members   bool
-	}{
-		{"reviewed release", reviewedBurnModuleInfo, true},
-		{"no vcs metadata", strings.Split(reviewedBurnModuleInfo, "build\t")[0], false},
-		{"dirty source", strings.ReplaceAll(reviewedBurnModuleInfo, "vcs.modified=false", "vcs.modified=true"), false},
-		{"missing modified", strings.ReplaceAll(reviewedBurnModuleInfo, "build\tvcs.modified=false\n", ""), false},
-		{"missing revision", strings.ReplaceAll(reviewedBurnModuleInfo, "build\tvcs.revision=d202fffd7d349b675109db4eeed1572b29bb2df5\n", ""), false},
-		{"different revision", strings.ReplaceAll(reviewedBurnModuleInfo, "d202fffd7d349b675109db4eeed1572b29bb2df5", "7ef2fd05eb0cd3bdbde051f93cfc14ccf270cdde"), false},
-		{"different module", strings.ReplaceAll(reviewedBurnModuleInfo, "mod\tgithub.com/steveyegge/beads\t", "mod\texample.com/beads\t"), false},
-		{"different package", strings.ReplaceAll(reviewedBurnModuleInfo, "path\tgithub.com/steveyegge/beads/cmd/bd", "path\texample.com/beads/cmd/bd"), false},
-		{"future release", strings.ReplaceAll(reviewedBurnModuleInfo, "v1.3.4-dc.1", "v1.3.4-dc.2"), false},
-		{"different vcs", strings.ReplaceAll(reviewedBurnModuleInfo, "vcs=git", "vcs=hg"), false},
-		{"ambiguous modified", reviewedBurnModuleInfo + "build\tvcs.modified=true\n", false},
-		{"replaced module", strings.ReplaceAll(reviewedBurnModuleInfo, "mod\tgithub.com/steveyegge/beads\tv1.3.4-dc.1\t\n", "mod\tgithub.com/steveyegge/beads\tv1.3.4-dc.1\t\n=>\texample.com/beads\tv1.3.4-dc.1\t\n"), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			bin := fakeGoBinary(t, "go1.27.4", tc.mod)
-			build, err := bdBuildInfoCheck(bin, inv)
-			if err != nil {
-				t.Fatalf("the command-tree build check changed: %v", err)
-			}
-			sum, err := fileSHA256(bin)
-			if err != nil {
-				t.Fatal(err)
-			}
-			v := bdTrustVerdict{Inventory: inv.Name, SHA256: sum, Build: build}
-			if got := v.molBurnMembersOnly(); got != tc.members {
-				t.Fatalf("members-only burn = %v, want %v; build %+v", got, tc.members, build)
-			}
-			v.Build = nil
-			if v.molBurnMembersOnly() {
-				t.Fatal("an inventory's known source commit substituted for the binary's build proof")
-			}
-			v.Build, v.SHA256 = build, ""
-			if v.molBurnMembersOnly() {
-				t.Fatal("build metadata without the admitted binary hash narrowed the burn")
-			}
-			v.SHA256, v.Inventory = sum, "bd-1.3.4"
-			if v.molBurnMembersOnly() {
-				t.Fatal("a different command-tree admission narrowed the burn")
-			}
-		})
-	}
-}
 
 func TestBdTrustKeepsBuildProofWithTheHashedVerdict(t *testing.T) {
 	city := t.TempDir()
-	bin := fakeGoBinary(t, "go1.27.4", reviewedBurnModuleInfo)
+	bin := fakeGoBinary(t, "go1.27.4", pinnedBdModuleInfo)
 	id, err := statBdBinary(bin)
 	if err != nil {
 		t.Fatal(err)
@@ -490,11 +438,11 @@ func TestBdTrustKeepsBuildProofWithTheHashedVerdict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeBdVouch(city, bdVouch{BinaryPath: id.Path, SHA256: sum, Inventory: "bd-1.3.4-dc.1", InventorySet: bdflags.InventorySetFingerprint()}); err != nil {
+	if err := writeBdVouch(city, bdVouch{BinaryPath: id.Path, SHA256: sum, Inventory: "bd-1.4.0", InventorySet: bdflags.InventorySetFingerprint()}); err != nil {
 		t.Fatal(err)
 	}
 	v, err := resolveBdInventory(city, bin, bdTrustOpts{})
-	if err != nil || v.Source != "vouched" || !v.Vouched || v.SHA256 != sum || !v.molBurnMembersOnly() {
+	if err != nil || v.Source != "vouched" || !v.Vouched || v.SHA256 != sum || v.Build == nil {
 		t.Fatalf("native build proof through the existing vouch: %+v, %v", v, err)
 	}
 	for _, name := range []string{"same file", "same bytes at another path"} {
@@ -511,7 +459,7 @@ func TestBdTrustKeepsBuildProofWithTheHashedVerdict(t *testing.T) {
 				}
 			}
 			cached, err := resolveBdInventory(city, path, bdTrustOpts{})
-			if err != nil || cached.Source != "cache" || cached.SHA256 != sum || !cached.molBurnMembersOnly() || *cached.Build != *v.Build {
+			if err != nil || cached.Source != "cache" || cached.SHA256 != sum || cached.Build == nil || *cached.Build != *v.Build {
 				t.Fatalf("cached native build proof: %+v, %v", cached, err)
 			}
 		})
@@ -522,20 +470,20 @@ func TestBdTrustKeepsBuildProofWithTheHashedVerdict(t *testing.T) {
 	}
 	saveBdTrustCache(city, cache)
 	legacy, err := resolveBdInventory(city, bin, bdTrustOpts{})
-	if err != nil || legacy.Source != "cache" || legacy.Inventory != v.Inventory || legacy.molBurnMembersOnly() {
+	if err != nil || legacy.Source != "cache" || legacy.Inventory != v.Inventory || legacy.Build != nil {
 		t.Fatalf("a pre-build-proof cache must retain admission and the wide guard: %+v, %v", legacy, err)
 	}
 }
 
 func TestBdTrustNeverAttachesBuildProofToChangedBytes(t *testing.T) {
-	inv := bdflags.InventoryByName("bd-1.3.4-dc.1")
+	inv := bdflags.InventoryByName("bd-1.4.0")
 	f := newTrustFixture(t, inv.HelpTree())
 	bdBuildInfoCheck = func(path string, _ *bdflags.Inventory) (*bdBuildProvenance, error) {
 		writeScriptBd(t, path, "exit 1\n")
-		return &bdBuildProvenance{Package: "github.com/steveyegge/beads/cmd/bd", Module: "github.com/steveyegge/beads", Version: "v1.3.4-dc.1", VCS: "git", Revision: "d202fffd7d349b675109db4eeed1572b29bb2df5", Modified: "false"}, nil
+		return &bdBuildProvenance{Package: "github.com/steveyegge/beads/cmd/bd", Module: "github.com/steveyegge/beads", Version: "v1.4.0", VCS: "git", Revision: "98652e20e06d6e1f5d20c54533dd5640119f6bc2", Modified: "false"}, nil
 	}
 	v, err := resolveBdInventory(f.city, f.bin, bdTrustOpts{})
-	if err == nil || !strings.Contains(err.Error(), "changed while checking") || v.molBurnMembersOnly() {
+	if err == nil || !strings.Contains(err.Error(), "changed while checking") || v.Build != nil {
 		t.Fatalf("a binary replaced after hashing: %+v, %v", v, err)
 	}
 	if cache := loadBdTrustCache(f.city); len(cache.Entries) != 0 {
@@ -547,8 +495,8 @@ func TestBdTrustRejectsCachedBuildProofAfterReplacementWhileLocked(t *testing.T)
 	for _, symlink := range []bool{false, true} {
 		t.Run(fmt.Sprintf("symlink=%v", symlink), func(t *testing.T) {
 			city := t.TempDir()
-			original := fakeGoBinary(t, "go1.27.4", reviewedBurnModuleInfo)
-			replacement := fakeGoBinary(t, "go1.27.4", strings.ReplaceAll(reviewedBurnModuleInfo, "vcs.modified=false", "vcs.modified=true"))
+			original := fakeGoBinary(t, "go1.27.4", pinnedBdModuleInfo)
+			replacement := fakeGoBinary(t, "go1.27.4", strings.ReplaceAll(pinnedBdModuleInfo, "vcs.modified=false", "vcs.modified=true"))
 			input := original
 			if symlink {
 				input = filepath.Join(t.TempDir(), "bd")
@@ -569,11 +517,11 @@ func TestBdTrustRejectsCachedBuildProofAfterReplacementWhileLocked(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := writeBdVouch(city, bdVouch{BinaryPath: id.Path, SHA256: sum, Inventory: "bd-1.3.4-dc.1", InventorySet: bdflags.InventorySetFingerprint()}); err != nil {
+			if err := writeBdVouch(city, bdVouch{BinaryPath: id.Path, SHA256: sum, Inventory: "bd-1.4.0", InventorySet: bdflags.InventorySetFingerprint()}); err != nil {
 				t.Fatal(err)
 			}
 			v, err := resolveBdInventory(city, input, bdTrustOpts{})
-			if err != nil || v.Source != "vouched" || !v.molBurnMembersOnly() {
+			if err != nil || v.Source != "vouched" || v.Build == nil {
 				t.Fatalf("preparing the clean cached build proof: %+v, %v", v, err)
 			}
 

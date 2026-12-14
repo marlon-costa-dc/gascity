@@ -115,40 +115,28 @@ func blockedRepairReady(t *testing.T, run *helpers.TopologyRun, rig string) []st
 	return ids
 }
 
-// blockedRepairFlagged lists the scope's issues whose stored is_blocked flag is
-// set.
-func blockedRepairFlagged(t *testing.T, run *helpers.TopologyRun, rig string) []string {
-	t.Helper()
-	out := blockedRepairScopeBD(t, run, rig, "sql", "--json", "SELECT id FROM issues WHERE is_blocked = 1")
-	start := strings.Index(out, "[")
-	if start < 0 {
-		t.Fatalf("bd sql returned no JSON array:\n%s", out)
-	}
-	var rows []struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal([]byte(out[start:]), &rows); err != nil {
-		t.Fatalf("parse bd sql: %v\n%s", err, out)
-	}
-	ids := make([]string, 0, len(rows))
-	for _, r := range rows {
-		ids = append(ids, r.ID)
-	}
-	return ids
-}
-
 // overBlockScope seeds B <- A (blocks), A <- C (relates-to), A <- F
-// (discovered-from), then flags C and F blocked the way migration 0059 does,
-// and returns C and F.
+// (discovered-from), with C and F children of an open parent P, then flags C
+// and F blocked the way migration 0059 does, and returns C and F.
+//
+// P stands for a molecule root. The parent-child edge does not block C or F,
+// but it is a ready-affecting edge of their own: since beads 1.4.0
+// (beads#3268) `bd ready` trusts a set is_blocked flag only on a row that is
+// the source of a blocks, parent-child, conditional-blocks or waits-for edge,
+// and reads around it on any other row. Without P, the damage would not hide
+// C and F from `bd ready` under bd 1.4.0; with it, it hides them under every bd.
 func overBlockScope(t *testing.T, run *helpers.TopologyRun, rig string) []string {
 	t.Helper()
 	b := blockedRepairCreate(t, run, rig, "blocker")
 	a := blockedRepairCreate(t, run, rig, "blocked")
 	c := blockedRepairCreate(t, run, rig, "relates to blocked")
 	f := blockedRepairCreate(t, run, rig, "discovered from blocked")
+	p := blockedRepairCreate(t, run, rig, "parent")
 	blockedRepairScopeBD(t, run, rig, "dep", "add", a, b)
 	blockedRepairScopeBD(t, run, rig, "dep", "add", c, a, "--type", "relates-to")
 	blockedRepairScopeBD(t, run, rig, "dep", "add", f, a, "--type", "discovered-from")
+	blockedRepairScopeBD(t, run, rig, "dep", "add", c, p, "--type", "parent-child")
+	blockedRepairScopeBD(t, run, rig, "dep", "add", f, p, "--type", "parent-child")
 	hidden := []string{c, f}
 	ready := blockedRepairReady(t, run, rig)
 	for _, id := range hidden {
@@ -157,13 +145,10 @@ func overBlockScope(t *testing.T, run *helpers.TopologyRun, rig string) []string
 		}
 	}
 	blockedRepairScopeBD(t, run, rig, "sql", "UPDATE issues SET is_blocked = 1 WHERE id IN ('"+c+"', '"+f+"')")
-	// The damage is the stored flag, which is what the repair corrects. bd
-	// ready no longer shows it: a bd that recognizes a flag no ready-affecting
-	// edge supports as stale keeps the bead ready anyway.
-	flagged := blockedRepairFlagged(t, run, rig)
+	ready = blockedRepairReady(t, run, rig)
 	for _, id := range hidden {
-		if !slices.Contains(flagged, id) {
-			t.Fatalf("scope %q: the simulated 0059 damage did not set is_blocked on %s: %v", rig, id, flagged)
+		if slices.Contains(ready, id) {
+			t.Fatalf("scope %q: the simulated 0059 damage did not hide %s: %v", rig, id, ready)
 		}
 	}
 	// The scope was last repaired under an older bd: the next start is the
@@ -240,13 +225,9 @@ func TestBlockedRepairOnProxiedCityAndRig(t *testing.T) {
 			t.Errorf("%s: rows corrected = %d (events %+v), want 2", id, got[id], repaired)
 		}
 		ready := blockedRepairReady(t, run, r)
-		flagged := blockedRepairFlagged(t, run, r)
 		for _, bead := range hidden[r] {
 			if !slices.Contains(ready, bead) {
 				t.Errorf("%s: %s is still hidden from bd ready after the repair: %v", id, bead, ready)
-			}
-			if slices.Contains(flagged, bead) {
-				t.Errorf("%s: %s still has is_blocked set after the repair: %v", id, bead, flagged)
 			}
 		}
 		if marker := strings.TrimSpace(blockedRepairScopeBD(t, run, r, "config", "get", blockedRepairMarkerKey)); !strings.Contains(marker, bdVersion) {

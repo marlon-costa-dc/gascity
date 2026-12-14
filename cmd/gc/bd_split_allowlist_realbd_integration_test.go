@@ -18,6 +18,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/gastownhall/gascity/internal/bazeltest"
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/coordclass"
+	"github.com/gastownhall/gascity/internal/deps"
 )
 
 func realBdBinary(t *testing.T) string {
@@ -329,15 +331,36 @@ func TestGcBdBurnAndWispGCJudgesReadRealBd(t *testing.T) {
 	checkForwardedWispDelete(t, in, must, wisp)
 }
 
+// realBdCascadeFollowsParentChildOnly reports whether the bd behind read
+// cascades a delete along parent-child edges only, which beads does from
+// 1.4.0 on (GH#6301, beads#8078, in every 1.4.0 candidate), rather than
+// through every transitive dependent over any edge, as it did before.
+func realBdCascadeFollowsParentChildOnly(t *testing.T, read func(args ...string) ([]byte, error)) bool {
+	t.Helper()
+	out, err := read("version")
+	if err != nil {
+		t.Fatalf("bd version: %v\n%s", err, out)
+	}
+	m := regexp.MustCompile(`bd version v?(\d+\.\d+\.\d+)`).FindSubmatch(out)
+	if m == nil {
+		t.Fatalf("no version in the output of bd version: %q", out)
+	}
+	return deps.CompareVersions(string(m[1]), "1.4.0") >= 0
+}
+
 // TestGcBdBurnJudgeCoversAProxiedServerCascade pins the burn judge to bd's
-// proxied-server route, the default transport for a new rig scope. The real
-// admitted binary determines the expected deletion contract: the reviewed
-// clean dc.1 build deletes only the loaded molecule. A convoy tracking a step
-// and its own dependent must survive that build's burn. Without that proof,
-// the judge retains the wider footprint and must cover everything bd really
-// deletes; missing proof does not assert that bd deletes every dependent.
-// The judge refuses a binding edge into its deletion footprint. The delete
-// gc forwards in place of a judged wisp gc deletes exactly the named wisps too.
+// proxied-server route, the default transport for a new rig scope. There bd
+// burns a persistent molecule with Cascade. Before beads 1.4.0 that also
+// deleted every bead that depends on one of its beads, transitively and
+// through any edge (a convoy tracking a step, and whatever depends on the
+// convoy); from 1.4.0 a cascade follows parent-child edges only (GH#6301,
+// beads#8078), so the burn deletes exactly the molecule's beads and orphans
+// the convoy, as the direct route does. The beads the judge checks (the
+// member listing and bdBurnDependents) must cover everything bd deletes, and
+// a class-binding bead waiting on the outermost dependent refuses the burn:
+// the judge keeps the wider pre-1.4.0 model, which on 1.4.0 refuses more than
+// bd would delete and never less. The delete gc forwards in place of a judged
+// wisp gc deletes exactly the wisps it names on this route too.
 func TestGcBdBurnJudgeCoversAProxiedServerCascade(t *testing.T) {
 	ws, read, must := realBdWorkspace(t, "--proxied-server")
 	t.Cleanup(func() {
@@ -373,58 +396,33 @@ func TestGcBdBurnJudgeCoversAProxiedServerCascade(t *testing.T) {
 		}
 		return b, bdReadFound
 	})
-	trust, err := resolveBdInventory(ws, realBdBinary(t), bdTrustOpts{})
-	if err != nil || trust.Inventory == "" {
-		t.Fatalf("admitting the actual bd binary: %+v, %v", trust, err)
-	}
-	deps.inventory = func() (bdTrustVerdict, error) { return trust, nil }
 	deps.bdRead = read
-	bindingTarget := further
-	var checked []string
 	deps.bindingDependents = func(ids []string) (map[string][]string, error) {
-		checked = append(checked, ids...)
-		if slices.Contains(ids, bindingTarget) {
-			return map[string][]string{bindingTarget: {"gcg-gate"}}, nil
+		if slices.Contains(ids, further) {
+			return map[string][]string{further: {"gcg-gate"}}, nil
 		}
 		return map[string][]string{}, nil
 	}
-	membersOnly := trust.molBurnMembersOnly()
-	if g := bdClassFlipGuard(splitGuardTestCity(), ws, []string{"mol", "burn", root, "--force"}, deps); membersOnly {
-		if g.refusal != "" {
-			t.Fatalf("a gate waiting on surviving dependent %s refused the reviewed burn: %q", further, g.refusal)
-		}
-	} else if !strings.Contains(g.refusal, "gcg-gate") || !strings.Contains(g.refusal, further) {
-		t.Fatalf("a build without a members-only proof lost the wide guard: %q", g.refusal)
-	}
-	wantChecked := slices.Clone(members)
-	if !membersOnly {
-		wantChecked = append(wantChecked, cascade...)
-	}
-	sort.Strings(wantChecked)
-	sort.Strings(checked)
-	if !slices.Equal(checked, wantChecked) {
-		t.Fatalf("the judge checked %v; its admitted build proof requires %v", checked, wantChecked)
-	}
-	bindingTarget = members[1]
-	if g := bdClassFlipGuard(splitGuardTestCity(), ws, []string{"mol", "burn", root, "--force"}, deps); !strings.Contains(g.refusal, "gcg-gate") || !strings.Contains(g.refusal, bindingTarget) {
-		t.Fatalf("a binding gate waiting on deleted member %s: refusal %q", bindingTarget, g.refusal)
+	if g := bdClassFlipGuard(splitGuardTestCity(), ws, []string{"mol", "burn", root, "--force"}, deps); !strings.Contains(g.refusal, "gcg-gate") || !strings.Contains(g.refusal, further) {
+		t.Fatalf("a binding gate waiting on %s, which the burn cascades to: refusal %q", further, g.refusal)
 	}
 
 	before := realBdAllIDs(t, must)
 	must("mol", "burn", root, "--force")
 	deleted := realBdGone(before, realBdAllIDs(t, must))
-	sort.Strings(deleted)
-	if membersOnly && !slices.Equal(deleted, wantChecked) {
-		t.Fatalf("the reviewed native build deleted %v; want exactly %v with %s and %s surviving (build=%+v)", deleted, wantChecked, convoy, further, trust.Build)
-	}
-	for _, id := range members {
-		if !slices.Contains(deleted, id) {
-			t.Errorf("bd mol burn left molecule member %s in place (deleted %v)", id, deleted)
+	if realBdCascadeFollowsParentChildOnly(t, read) {
+		want := slices.Sorted(slices.Values(members))
+		if got := slices.Sorted(slices.Values(deleted)); !slices.Equal(got, want) {
+			t.Fatalf("bd's proxied-server burn deleted %v; a bd whose cascade follows parent-child edges only deletes exactly the molecule %v, orphaning %s and leaving %s",
+				deleted, want, convoy, further)
 		}
+	} else if !slices.Contains(deleted, convoy) || !slices.Contains(deleted, further) {
+		t.Fatalf("bd's proxied-server burn deleted %v, sparing what depends on the molecule; this test's premise no longer holds", deleted)
 	}
+	checked := append(slices.Clone(members), cascade...)
 	for _, id := range deleted {
-		if !slices.Contains(wantChecked, id) {
-			t.Errorf("bd mol burn deleted %s outside the judge's checked set %v", id, wantChecked)
+		if !slices.Contains(checked, id) {
+			t.Errorf("bd mol burn deleted %s, which the judge did not check (%v)", id, checked)
 		}
 	}
 	if slices.Contains(deleted, unrelated) {

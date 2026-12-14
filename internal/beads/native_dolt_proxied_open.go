@@ -27,25 +27,21 @@ const bdEnvPrefix = "BD_"
 // proxiedOnlyOpenEnvKeys are the keys the proxied-native window decides that a
 // direct native open does not.
 //
-// They fall into three groups.
+// They fall into two groups with opposite purposes.
 //
-// Five are UNLOCKS, and they are listed so they are guaranteed
+// The first six are UNLOCKS, and they are listed so they are guaranteed
 // UNSET: a key in an open-env key list whose value the projected map omits is
 // actively unset for the window (see withProjectedOpenEnvLocked). bd reads
-// BD_ALLOW_REMOTE_MIGRATE and BD_IGNORE_SCHEMA_SKEW to bypass exactly the gate
-// gc runs before it admits a proxied database, BD_SMART_GATE and
+// BD_ALLOW_MIGRATE, BD_ALLOW_REMOTE_MIGRATE and BD_IGNORE_SCHEMA_SKEW to bypass
+// exactly the gate gc runs before it admits a proxied database, BD_SMART_GATE and
 // BD_EVENTS_JOURNAL change behavior gc has not accounted for, and
 // BEADS_TEST_MODE relaxes the library. gc must not be able to migrate or
 // schema-skew somebody else's shared database because the operator's shell
 // exported an unlock for an unrelated bd command. The BEADS_/BD_ prefix
-// withholding already removes all five, so naming them here is belt and braces
+// withholding already removes all six, so naming them here is belt and braces
 // rather than the load-bearing scrub — but it makes the list a complete written
 // statement of what the window decides, which is what a reader auditing the
 // hermetic claim needs.
-//
-// BEADS_DOLT_SERVER_PROXY_ROOT is projected with the pin's proxy root: bd's
-// proxy authenticates its data port, and with the root named every connection
-// the library opens makes the handshake under that root's secret.
 //
 // The last two are the AUTHOR PAIR, and they are projected with values. They
 // are here because the projection reaches commit time, which is not obvious:
@@ -56,11 +52,11 @@ const bdEnvPrefix = "BD_"
 // them would attribute a gc write to whoever last ran a git command in that
 // shell. PR2 serves no writes, but the pin is what PR3's authorship stands on.
 var proxiedOnlyOpenEnvKeys = []string{
+	"BD_ALLOW_MIGRATE",
 	"BD_ALLOW_REMOTE_MIGRATE",
 	"BD_EVENTS_JOURNAL",
 	"BD_IGNORE_SCHEMA_SKEW",
 	"BD_SMART_GATE",
-	"BEADS_DOLT_SERVER_PROXY_ROOT",
 	"BEADS_TEST_MODE",
 	"GIT_AUTHOR_EMAIL",
 	"GIT_AUTHOR_NAME",

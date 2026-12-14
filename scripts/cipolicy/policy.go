@@ -460,12 +460,14 @@ const (
 	// OLLAMA_API_KEY secret; rc-gate.yml and ollama-acceptance-c.yml keep it
 	// reachable), so nightly-summary drops tier-c from its needs and results,
 	// and beads-proxied-perf keeps resolving its bd source through the fork's
-	// resolve-bd-current-source.sh (paired beads fork release). Reviewed
+	// resolve-bd-current-source.sh (official Beads release). Reviewed
 	// delta: one job removed and its fan-in references; no new job, trigger,
 	// permission or secret.
 	// Re-hashed for the fork's repository gates on every nightly job (the
 	// upstream-sync merge, PR #55, keeps them).
-	expectedNightlyExecutionHash = "e6d112fd5f15c8980cf915304def8147accb4a455d81dba29bcb9a80d1d4bd05"
+	// The current cell uses bd v1.4.0. Tier B installs v1.3.1 separately for
+	// the v1.5.0-rc1 half of the split-storage upgrade scenario.
+	expectedNightlyExecutionHash = "ce7bc3bff7b367ed90f4b047165069a56be2078e5ff7e30f9621945740b11a0c"
 	// Setup action: reviewed delta (Go module fetch resilience) is setup-go
 	// `cache: false` and one step right after it,
 	// `uses: ./.github/actions/go-mod-download`. Then the claude-version
@@ -476,12 +478,7 @@ const (
 	// stable Claude Code that rejects the compromised eMudhra intermediates.
 	// Reviewed delta: one input default; no new step, command, permission or
 	// secret.
-	// Bumped again (fork dc-use sync of upstream main): the install-bd-archive
-	// step keeps the fork's `GITHUB_TOKEN: ${{ github.token }}` env, which
-	// install-bd-archive.sh uses to fetch the paired beads fork release
-	// (deps.env BD_FORK_MODULE/BD_FORK_VERSION). Reviewed delta: one step env
-	// value; no new step, command, permission or secret.
-	expectedSetupActionHash = "d8771d841e9cd257661d6fdb6574cfa84339c65fb483b0a3ada25f92ba6cbf33"
+	expectedSetupActionHash = "2894a52d9e9e5fc4ae62402076003c6e7ee8f6ad74f53c14126ceda00b3dae70"
 )
 
 // requiredFilterPaths pins the paths each of ci.yml's changes filters must

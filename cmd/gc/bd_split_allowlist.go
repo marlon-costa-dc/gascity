@@ -142,7 +142,7 @@ var bdSplitAllowlist = map[string]bdSplitCommand{
 	"gate resolve": {why: "closes a gate"},
 	"gate check":   {why: "resolves and escalates gates (the core gate-sweep order)"},
 	"mol wisp gc":  {judge: judgeBdMolWispGC, why: "deletes abandoned wisps (the deacon prompt); refused when a class-binding bead depends on one of the wisps bd's own dry run selects, and otherwise forwarded as bd's delete of exactly the wisps gc checked; --closed --force and an --age under an hour are refused"},
-	"mol burn":     {judge: judgeBdMolBurn, why: "deletes a molecule (gastown patrols); every id must name exactly one work-store bead, and it is refused when a class-binding bead depends on a bead it could delete: the molecule's beads and, unless the admitted native build proves otherwise, every bead that depends on a persistent molecule; binding residents are refused by the by-id door"},
+	"mol burn":     {judge: judgeBdMolBurn, why: "deletes a molecule (gastown patrols); every id must name exactly one work-store bead, and it is refused when a class-binding bead depends on a bead it could delete: the molecule's beads and, for a persistent molecule, every bead that depends on one of them; binding residents are refused by the by-id door"},
 	"backup sync":  {why: "pushes the store to its backup; writes nothing into the store"},
 	"backup init":  {why: "configures the backup destination (the dolt pack's backup order)"},
 	"dolt start":   {why: "starts the scope's server"},
@@ -280,7 +280,6 @@ var bdSplitRefusals = map[string]bdSplitRefusal{
 	"orphans":           {"not vetted", bdSplitAltRequest},
 	"preflight":         {"not vetted", bdSplitAltRequest},
 	"diff":              {"not vetted", bdSplitAltRequest},
-	"versions":          {"version-history reads are not vetted for relocated class stores", bdSplitAltRequest},
 	"schema":            {"not vetted", bdSplitAltRequest},
 	"hooks":             {"not vetted", bdSplitAltRequest},
 	"setup":             {"not vetted", bdSplitAltRequest},
@@ -307,6 +306,13 @@ var bdSplitRefusals = map[string]bdSplitRefusal{
 	"migrate-issues":    {"a hidden spelling of migrate issues, which is not vetted", bdSplitAltBulk},
 	"__gw-credential":   {"a hidden enterprise credential helper", bdSplitAltRequest},
 	"observer":          {"enterprise observer administration is not vetted", bdSplitAltRequest},
+
+	// bd 1.4.0's versioned-history read, `versions <id>`. The by-id door does
+	// not route it (bdByIDSubjectTable takes a verb only when every pinned
+	// inventory resolves it alike, and bd 1.3.x has no versions), so for a
+	// bead the binding holds bd would answer from the work store. It fails
+	// closed until it is vetted.
+	"versions": {"not vetted on split cities yet", bdSplitAltRequest},
 }
 
 // bdSplitRedirectFlags are the flags, on any command, that point bd at a
@@ -624,9 +630,6 @@ type bdClassGuardInput struct {
 	// inv is the pinned inventory the argv was resolved under; a judge that
 	// repoints argv verifies the result against it (bdRepointFlag).
 	inv *bdflags.Inventory
-	// trust carries the same binary verdict that selected inv, including any
-	// native build proof a judge needs to choose a deletion footprint.
-	trust bdTrustVerdict
 	// judged collects the caller-named files the judge read
 	// (readJudgedFile); an admitted write is pointed at private copies.
 	judged *bdJudgedFiles
@@ -680,7 +683,7 @@ func bdClassFlipGuard(cfg *config.City, scopeRoot string, bdArgs []string, deps 
 	judged := &bdJudgedFiles{}
 	g := res.cmd.judge(bdClassGuardInput{
 		path: res.path, args: res.args, bdArgs: args, gcFlag: gcFlag, holds: holds, scopeRoot: scopeRoot,
-		inv: inv, trust: trust, judged: judged, bdClassGuardDeps: deps,
+		inv: inv, judged: judged, bdClassGuardDeps: deps,
 	})
 	if g.refusal == "" {
 		g = judged.pin(inv, res.path, g)
