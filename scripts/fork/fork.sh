@@ -6,8 +6,6 @@
 #   scripts/fork/fork.sh release                tag the merged integration head as the
 #                                               next fork prerelease (<base>-<label>.<N>)
 #   scripts/fork/fork.sh publish                publish the draft at the integration head
-#   scripts/fork/fork.sh pair [<bd-fork-tag>]   link the bd fork release this build
-#                                               pairs with (repos that link beads only)
 #
 # Every fact is derived, never configured: the upstream repository, its default
 # branch and the integration branch come from GitHub (parent, default branches),
@@ -92,12 +90,6 @@ cmd_sync() {
 	git -C "$worktree" merge --no-ff "$target" \
 		-m "merge upstream ${upstream_branch} ${short} into ${integration}" ||
 		die "merge conflicts in ${worktree}: resolve them at their cause, commit, run the gates, then push ${lane}"
-	if grep -q '^BD_FORK_VERSION=' "$worktree/deps.env" 2>/dev/null; then
-		(cd "$worktree" && "$worktree/scripts/fork/fork.sh" pair)
-		git -C "$worktree" add go.mod go.sum deps.env
-		git -C "$worktree" diff --cached --quiet ||
-			git -C "$worktree" commit -m "refresh the bd fork pairing on upstream ${upstream_branch} ${short}"
-	fi
 	git -C "$worktree" push -u origin "$lane"
 	gh pr create -R "$self" --base "$integration" --head "$lane" --draft \
 		--title "Merge upstream ${upstream_branch} ${short} into ${integration}" \
@@ -152,56 +144,10 @@ cmd_publish() {
 	gh release edit "$tag" -R "$self" --draft=false --prerelease
 }
 
-cmd_pair() {
-	[[ -f deps.env ]] || die "pair needs deps.env"
-	local module="github.com/steveyegge/beads" required fork_repo tag
-	required=$(go list -m -f '{{.Version}}' "$module") || die "go.mod does not require $module"
-	[[ "$required" =~ $release_re ]] || die "linked beads version must be a release, got: $required"
-	# The bd fork is this fork owner's fork of the repository the module lives in.
-	local module_repo owner
-	module_repo=$(gh api "repos/${module#github.com/}" --jq .full_name)
-	owner=${self%%/*}
-	fork_repo=$(gh api "repos/${module_repo}/forks" --paginate --jq ".[] | select(.owner.login == \"${owner}\") | .full_name")
-	[[ -n "$fork_repo" ]] || die "$owner has no fork of $module_repo"
-	tag="${1:-}"
-	if [[ -z "$tag" ]]; then
-		local releases candidate
-		releases=$(gh api "repos/${fork_repo}/releases" --paginate --slurp |
-			jq -r 'add | sort_by(.published_at) | reverse | .[] | select(.draft == false and ((.published_at // "") != "")) | .tag_name') ||
-			die "could not list published releases of $fork_repo"
-		while IFS= read -r candidate; do
-			if [[ "$candidate" == "$required"-* && "${candidate#"$required"-}" =~ ^(dc|f[a-z])\.[0-9]+$ ]]; then
-				tag=$candidate
-				break
-			fi
-		done <<<"$releases"
-	fi
-	[[ "$tag" == "$required"-* && "${tag#"$required"-}" =~ ^(dc|f[a-z])\.[0-9]+$ ]] ||
-		die "bd fork tag must be ${required}-dc.N or ${required}-f<letter>.N (the linked version), got: ${tag:-none}"
-	local release
-	release=$(gh release view "$tag" -R "$fork_repo" --json tagName,isDraft,publishedAt) ||
-		die "$fork_repo $tag must be a published release"
-	jq -e --arg tag "$tag" '.tagName == $tag and .isDraft == false and ((.publishedAt // "") != "")' <<<"$release" >/dev/null ||
-		die "$fork_repo $tag must be a published release"
-	go mod edit -replace "${module}=github.com/${fork_repo}@${tag}"
-	go mod tidy
-	local deps_tmp cleanup
-	deps_tmp=$(mktemp "${repo_root}/.deps.env.XXXXXX")
-	printf -v cleanup 'rm -f -- %q' "$deps_tmp"
-	trap "$cleanup" EXIT
-	cp -p deps.env "$deps_tmp"
-	sed '/^BD_FORK_MODULE=/d; /^BD_FORK_VERSION=/d' deps.env >"$deps_tmp"
-	printf 'BD_FORK_MODULE=github.com/%s\nBD_FORK_VERSION=%s\n' "$fork_repo" "$tag" >>"$deps_tmp"
-	mv -f "$deps_tmp" deps.env
-	trap - EXIT
-	go list -m "$module"
-	make check-gomod-replace
-}
 
 case "${1:-}" in
 sync) cmd_sync ;;
 release) cmd_release ;;
 publish) cmd_publish ;;
-pair) shift && cmd_pair "$@" ;;
-*) die "usage: fork.sh sync | release | publish | pair [<bd-fork-tag>]" ;;
+*) die "usage: fork.sh sync | release | publish" ;;
 esac

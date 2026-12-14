@@ -22,7 +22,6 @@ go_library(
         "//internal/pathutil",
         "//internal/pidutil",
         "@com_github_go_sql_driver_mysql//:mysql",
-        "@com_github_steveyegge_beads//:beads",
     ],
 )
 
@@ -37,6 +36,8 @@ go_test(
         "poolkey_test.go",
         "post_open_test.go",
         "probe_cursor_reality_test.go",
+        "probe_data_auth_integration_test.go",
+        "probe_data_auth_test.go",
         "probe_session_test.go",
         "probe_test.go",
         "record_test.go",
@@ -55,7 +56,6 @@ go_test(
         "//internal/fsys",
         "//internal/testenv",
         "@com_github_go_sql_driver_mysql//:mysql",
-        "@com_github_steveyegge_beads//:beads",
     ],
 )
 

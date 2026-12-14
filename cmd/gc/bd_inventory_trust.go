@@ -68,7 +68,7 @@ type bdTrustVerdict struct {
 	Diffs     []string `json:"diffs,omitempty"`
 	SHA256    string   `json:"sha256"`
 	// Build is read from this binary, not from the matched inventory. Older
-	// cache entries have no build proof and retain conservative burn checks.
+	// cache entries have no build proof.
 	Build *bdBuildProvenance `json:"build,omitempty"`
 	// Vouched reports that the city's vouch file, not a walk,
 	// admitted the binary. The doctor re-walks vouched binaries.
@@ -86,18 +86,6 @@ type bdBuildProvenance struct {
 	VCS      string `json:"vcs"`
 	Revision string `json:"revision"`
 	Modified string `json:"modified"`
-}
-
-// molBurnMembersOnly is the reviewed build contract: this bd passes the
-// molecule loader's ids to Deleter with Cascade=false. A later fork release
-// must renew the source and native-binary proof during bd/gc pairing; sharing
-// an inventory, a version prefix or a source ancestor is not that proof.
-func (v bdTrustVerdict) molBurnMembersOnly() bool {
-	b := v.Build
-	return v.Inventory == "bd-1.3.4-dc.1" && v.SHA256 != "" && b != nil &&
-		b.Package == "github.com/steveyegge/beads/cmd/bd" &&
-		b.Module == "github.com/steveyegge/beads" && b.Version == "v1.3.4-dc.1" &&
-		b.VCS == "git" && b.Revision == "d202fffd7d349b675109db4eeed1572b29bb2df5" && b.Modified == "false"
 }
 
 // bdBinaryID identifies one bd binary file for the verdict cache. Every
@@ -272,7 +260,7 @@ var bdBuildInfoCheck = func(path string, inv *bdflags.Inventory) (*bdBuildProven
 	for _, setting := range bi.Settings {
 		if field, ok := settings[setting.Key]; ok {
 			if seen[setting.Key] {
-				return nil, nil // ambiguous metadata cannot narrow a burn
+				return nil, nil // ambiguous metadata cannot establish build provenance
 			}
 			seen[setting.Key] = true
 			*field = setting.Value

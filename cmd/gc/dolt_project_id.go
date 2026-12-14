@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -89,15 +90,18 @@ func newEnsureProjectIDCmd(stdout, stderr io.Writer) *cobra.Command {
 			}
 			// An omitted --port means "resolve from the binding bd persisted";
 			// an explicitly empty --port still fails loudly as a missing port.
-			if !cmd.Flags().Changed("port") {
-				var err error
-				target, err = resolveProviderOwnedProjectIdentityTarget(metadataPath, cityPath, database, user)
-				if err != nil {
-					fmt.Fprintf(stderr, "gc dolt-state ensure-project-id: %v\n", err) //nolint:errcheck
-					return errExit
+			var (
+				report managedDoltProjectIDReport
+				err    error
+			)
+			if cmd.Flags().Changed("port") {
+				report, err = ensureManagedDoltProjectIDAtTarget(metadataPath, target, cityPath, rec)
+			} else {
+				report, err = ensureProviderOwnedProjectID(metadataPath, cityPath, database, user, proxyendpoint.DefaultProcessTable(), rec)
+				if err == nil && report.Source == projectIdentitySourceDataAuthRequired {
+					fmt.Fprintf(stderr, "gc dolt-state ensure-project-id: database layer not reconciled: %v\n", errProjectIdentityDataAuthRequired) //nolint:errcheck
 				}
 			}
-			report, err := ensureManagedDoltProjectIDAtTarget(metadataPath, target, cityPath, rec)
 			if err != nil {
 				fmt.Fprintf(stderr, "gc dolt-state ensure-project-id: %v\n", err) //nolint:errcheck
 				return errExit
@@ -200,8 +204,30 @@ func ensureManagedDoltProjectIDAtTarget(metadataPath string, target contract.Dol
 	return applyReconcileDecision(ctx, fs, scopeRoot, metadataPath, decision, cityPath, rec, seedL3)
 }
 
-func resolveProviderOwnedProjectIdentityTarget(metadataPath, cityPath, database, user string) (contract.DoltConnectionTarget, error) {
-	return resolveProviderOwnedProjectIdentityTargetWithProcessTable(metadataPath, cityPath, database, user, proxyendpoint.DefaultProcessTable())
+// errProjectIdentityDataAuthRequired reports a provider-owned proxy whose
+// endpoint record carries bd's control_proto marker: its data port speaks
+// only bd's BDPROXY1 handshake, which gc cannot perform, so the reconcile
+// has no SQL endpoint it may dial (see proxyendpoint.Record.RequiresDataAuth).
+var errProjectIdentityDataAuthRequired = fmt.Errorf("provider-owned proxy data port requires bd's BDPROXY1 handshake: %w", proxyendpoint.ErrDataAuthRequired)
+
+// projectIdentitySourceDataAuthRequired is the report source when the
+// reconcile skipped every layer because the proxy's data port requires
+// BDPROXY1; bd owns the project identity it wrote at init.
+const projectIdentitySourceDataAuthRequired = "database_layer_not_reconciled"
+
+// ensureProviderOwnedProjectID resolves the SQL endpoint bd persisted for the
+// scope and reconciles the project identity against it. A proxy that requires
+// BDPROXY1 on its data port is never dialed: the result is a report with
+// Source projectIdentitySourceDataAuthRequired and no layer written.
+func ensureProviderOwnedProjectID(metadataPath, cityPath, database, user string, processTable proxyendpoint.ProcessTable, rec events.Recorder) (managedDoltProjectIDReport, error) {
+	target, err := resolveProviderOwnedProjectIdentityTargetWithProcessTable(metadataPath, cityPath, database, user, processTable)
+	if errors.Is(err, errProjectIdentityDataAuthRequired) {
+		return managedDoltProjectIDReport{Source: projectIdentitySourceDataAuthRequired, Layer: "none"}, nil
+	}
+	if err != nil {
+		return managedDoltProjectIDReport{}, err
+	}
+	return ensureManagedDoltProjectIDAtTarget(metadataPath, target, cityPath, rec)
 }
 
 func resolveProviderOwnedProjectIdentityTargetWithProcessTable(metadataPath, cityPath, database, user string, processTable proxyendpoint.ProcessTable) (contract.DoltConnectionTarget, error) {
@@ -241,24 +267,11 @@ func resolveLocalProxiedProjectIdentityTarget(scopeRoot string, target contract.
 		}
 		return contract.DoltConnectionTarget{}, fmt.Errorf("provider-owned proxy endpoint %s is not live (%s): %w", root, endpoint.Verdict, endpoint.Err)
 	}
-	// The proxy authenticates every data-port connection with the workspace
-	// secret before it dials its Dolt child (beads dbproxy handleConn). The
-	// identity read is a plain MySQL session to a DoltConnectionTarget, which
-	// carries a host and port (or a socket) but no proxy root, so it cannot
-	// make that handshake. The child bd publishes beside the proxy is the
-	// same server the proxy fronts and answers plain MySQL, so the identity
-	// read goes to it, but only after the child's own record proves its PID
-	// is the dolt sql-server bd started for THIS root, with the same
-	// argv+birth evidence the proxy record above is held to.
-	child := proxyendpoint.InspectChild(root, processTable)
-	if !child.Verdict.Live() {
-		if child.Err == nil {
-			return contract.DoltConnectionTarget{}, fmt.Errorf("the bd-supervised Dolt child for %s is not live (%s)", root, child.Verdict)
-		}
-		return contract.DoltConnectionTarget{}, fmt.Errorf("the bd-supervised Dolt child for %s is not live (%s): %w", root, child.Verdict, child.Err)
+	if endpoint.Record.RequiresDataAuth() {
+		return contract.DoltConnectionTarget{}, fmt.Errorf("provider-owned proxy endpoint %s: %w", root, errProjectIdentityDataAuthRequired)
 	}
 	target.Host = proxyendpoint.Host
-	target.Port = strconv.Itoa(child.Record.Port)
+	target.Port = strconv.Itoa(endpoint.Record.Port)
 	target.Socket = ""
 	target.External = false
 	return target, nil

@@ -149,9 +149,6 @@ jobs:
 
       - name: Check go.mod replace directives
         if: ${{ steps.rc.outputs.needs_create != 'true' }}
-        # The replace policy has one owner, scripts/check-gomod-replace.sh (the
-        # required CI check). It admits only the bd fork pairing named in
-        # deps.env; an inline "no replace at all" grep would contradict it.
         run: make check-gomod-replace
 
       - name: Run GoReleaser draft prerelease

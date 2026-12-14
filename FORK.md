@@ -50,8 +50,7 @@ scripts/fork/fork.sh sync
    A conflict stops the script: resolve each one at its cause in the worktree,
    commit, and run the gates (`make check`, runtime proof, `make test`) before
    pushing.
-3. Refreshes the bd pairing, where this repository has one.
-4. Pushes the lane and opens a draft PR against the integration branch.
+3. Pushes the lane and opens a draft PR against the integration branch.
 
 When the integration branch already contains the upstream head, `sync` prints
 `already at upstream <branch> <sha>` and changes nothing.
@@ -77,23 +76,11 @@ make fork-publish
 
 ## bd ↔ gc pairing
 
-Gas City checks that the `bd` CLI version equals the version of the beads
-library it links, as an exact string. In the gascity fork,
-`scripts/fork/fork.sh pair [<bd-fork-tag>]` does the pairing:
-- it points `go.mod`'s `replace` for `github.com/steveyegge/beads` at the bd
-  fork release, by default the newest one for the linked version;
-- it refreshes `go.sum`;
-- it records `BD_FORK_MODULE` and `BD_FORK_VERSION` in `deps.env`.
+Use the official Beads release pinned by upstream. Keep the Go module,
+`deps.env`, the command inventory and the Bazel archive on the same release.
+Run `make check-gomod-replace` before tagging. On a BDPROXY1 endpoint the
+native lane declines the open before dialing and routes reads through bd.
+See [the proxy contract](engdocs/design/beads-proxied-local-default.md).
 
-`scripts/check-gomod-replace.sh` accepts exactly that replace and nothing
-else. Release the bd fork first, then pair and release gc.
-
-The split-city `mol burn` guard also has an exact native-build contract. Its
-members-only deletion proof currently covers `v1.3.4-dc.1` at
-`d202fffd7d349b675109db4eeed1572b29bb2df5`, with clean Go build metadata read
-from the admitted executable and tied to its SHA-256. For a new paired
-release, verify the published artifact's checksum, inspect its own module,
-revision and modified status, review the deletion owner at that revision,
-and renew the contract only with the native integration proof of the actual
-deleted set and surviving dependents. Unknown, dirty or absent build metadata
-retains the wider guard; an inventory's source commit alone is insufficient.
+On split cities, the burn judge checks the whole dependency cascade before
+calling bd. A matching command inventory cannot narrow that deletion scope.

@@ -16,7 +16,6 @@ import (
 	"time"
 
 	mysql "github.com/go-sql-driver/mysql"
-	beadslib "github.com/steveyegge/beads"
 )
 
 // Probe budgets. A probe is a diagnostic, not a retry loop: it either answers
@@ -106,7 +105,9 @@ const (
 // schema corroborates it, and when a sentinel is missing it clamps the cursor
 // down (beads v1.3.0 internal/storage/schema/schema.go, currentVersion ->
 // cursorRealityFloor, and ignoredSource's sentinelTables/sentinelColumns at
-// :290-311; beads v1.3.1 adds sentinelFlooredTables). beads documents both
+// :290-311; beads v1.3.1 adds sentinelFlooredTables; beads v1.4.0 moves the
+// clamp into readCursor -> cursorReality, keeping cursorRealityFloor as a
+// wrapper, and adds the wisp_id_tombstones floored table). beads documents both
 // contradicted shapes as real in the field: a
 // historical ignored-v16 ordinal collision leaves `leases` present without the
 // column 0016 adds, and a database materialized out of band can be missing the
@@ -141,9 +142,11 @@ type IgnoredSentinelFlooredTable struct {
 }
 
 // ignoredSentinelFlooredTables are in the library's probing order. events is
-// created by ignored/0019 and bd_events_journal/bd_events_seq by ignored/0022,
-// hence floors 18 and 21. The retired-id tombstones are created by
-// ignored/0030, so their absence leaves only 29 believable.
+// created by ignored/0019, bd_events_journal/bd_events_seq by ignored/0022 and
+// wisp_id_tombstones by ignored/0030 (beads v1.4.0, #7931), hence floors 18,
+// 21 and 29. A clone at ignored 31 that lost wisp_id_tombstones is one the
+// library believes is at 29, and its next writable open replays ignored
+// 0030-0031, re-creating the table empty.
 var ignoredSentinelFlooredTables = []IgnoredSentinelFlooredTable{
 	{Table: "events", Floor: 18},
 	{Table: "bd_events_journal", Floor: 21},
@@ -397,6 +400,11 @@ type ProbeIO struct {
 // on driver error text, because "connection refused" and "EOF" are the driver's
 // spelling of the day, while "did anything accept me" is a property of the
 // proxy.
+//
+// Probe and DefaultProbeIO take a port, not a Record, so they do not check
+// Record.RequiresDataAuth: a direct caller must decline a BDPROXY1-marked
+// record itself (see ProbeEndpoint and ErrDataAuthRequired). The one direct
+// production caller is the proxied guard's cursor re-read, which does.
 func Probe(ctx context.Context, probeIO ProbeIO) ProbeResult {
 	return probeWithBudget(ctx, probeIO, ProbeSessionTimeout)
 }
@@ -476,13 +484,6 @@ func ClassifyProbe(sessionErr, dialErr error) ProbeOutcome {
 	case sessionErr == nil:
 		return ProbeServed
 	case IsIndeterminate(sessionErr):
-		return ProbeUnknown
-	case errors.Is(sessionErr, beadslib.ErrProxyDataAuth):
-		// The listener hung up on, or did not prove itself in answer to, bd's
-		// data-port hello. That is a fact about the secret gc dialed with (a
-		// root of another workspace, a secret rotated by a restart), not a
-		// greeting the proxy withheld: it no more says a served session failed
-		// than a denied login does, so it is no evidence for either verdict.
 		return ProbeUnknown
 	case !IsConnectionLevel(sessionErr):
 		return ProbeUnknown
@@ -620,22 +621,8 @@ func IsConnectionLevel(err error) bool {
 // already given up on. The probe therefore opens its own unregistered handle
 // with no idle slot at all and closes it before it returns: no connection to bd
 // survives the check that made it.
-func DefaultProbeIO(root string, port int, database string) ProbeIO {
-	return probeIOWithDriverTimeout(proxyDataDialer(root, port), port, database, probeDriverTimeout(ProbeSessionTimeout))
-}
-
-// dataDialer opens one connection to a proxy's data port, ready for the MySQL
-// session: the server speaks first, with its greeting.
-type dataDialer func(ctx context.Context) (net.Conn, error)
-
-// proxyDataDialer dials bd's proxy data port through bd's own client, which
-// makes the port's BDPROXY1 handshake under root's secret before any MySQL
-// byte: a plain dial is accepted and closed with no greeting. gc never reads
-// the secret itself.
-func proxyDataDialer(root string, port int) dataDialer {
-	return func(ctx context.Context) (net.Conn, error) {
-		return beadslib.DialProxyData(ctx, root, Host, port)
-	}
+func DefaultProbeIO(port int, database string) ProbeIO {
+	return probeIOWithDriverTimeout(port, database, probeDriverTimeout(ProbeSessionTimeout))
 }
 
 // probeIOWithDriverTimeout is DefaultProbeIO with the driver's socket deadlines
@@ -643,11 +630,11 @@ func proxyDataDialer(root string, port int) dataDialer {
 // deadlines it wants — including the equal-budget configuration this package
 // used to ship, which must classify as ProbeUnknown through the context guard in
 // probeWithBudget rather than through this margin.
-func probeIOWithDriverTimeout(dial dataDialer, port int, database string, driverTimeout time.Duration) ProbeIO {
+func probeIOWithDriverTimeout(port int, database string, driverTimeout time.Duration) ProbeIO {
 	addr := net.JoinHostPort(Host, strconv.Itoa(port))
 	return ProbeIO{
 		Session: func(ctx context.Context) (CursorReport, error) {
-			return readCursors(ctx, dial, port, database, driverTimeout)
+			return readCursors(ctx, port, database, driverTimeout)
 		},
 		Dial: func(ctx context.Context) error {
 			var dialer net.Dialer
@@ -660,6 +647,14 @@ func probeIOWithDriverTimeout(dial dataDialer, port int, database string, driver
 	}
 }
 
+// ErrDataAuthRequired reports an endpoint whose record carries bd's
+// control_proto marker (see Record.RequiresDataAuth): its data port accepts
+// only bd's BDPROXY1 handshake, which gc cannot perform, so ProbeEndpoint
+// declines it without a dial. A plain MySQL session there gets no greeting and
+// is closed unanswered after five seconds; it would cost bd a connection and
+// the caller its whole session budget, and conclude nothing.
+var ErrDataAuthRequired = errors.New("proxyendpoint: proxy data port requires bd's BDPROXY1 handshake")
+
 // ProbeEndpoint probes a validated endpoint's data port for one database.
 //
 // The database is required: the cursors are DATABASE()-scoped, so a probe with
@@ -667,8 +662,22 @@ func probeIOWithDriverTimeout(dial dataDialer, port int, database string, driver
 // ProbeUnknown and ErrNoDatabase instead. gc's own caller cannot reach it — the
 // connection target defaults the name to "beads" — which is precisely why the
 // refusal lives here rather than in a comment.
+//
+// A record that requires data auth (beads v1.4.0 and later) is never dialed:
+// the answer is ProbeUnknown with ErrDataAuthRequired. The refusal lives here,
+// below every caller, so nothing that reaches the data port through this
+// package can open a plain MySQL session on a BDPROXY1 port.
 func ProbeEndpoint(ctx context.Context, ep Endpoint, database string) ProbeResult {
-	return Probe(ctx, DefaultProbeIO(ep.Root, ep.Record.Port, database))
+	return probeEndpointWith(ctx, ep, database, DefaultProbeIO)
+}
+
+// probeEndpointWith is ProbeEndpoint with the IO constructor injected, so a
+// test can prove the data-auth decline happens before any IO is even built.
+func probeEndpointWith(ctx context.Context, ep Endpoint, database string, newIO func(port int, database string) ProbeIO) ProbeResult {
+	if ep.Record.RequiresDataAuth() {
+		return ProbeResult{Outcome: ProbeUnknown, Err: ErrDataAuthRequired}
+	}
+	return Probe(ctx, newIO(ep.Record.Port, database))
 }
 
 // readCursors reads both schema cursors over one pinned private connection.
@@ -681,12 +690,12 @@ func ProbeEndpoint(ctx context.Context, ep Endpoint, database string) ProbeResul
 // (internal/storage/schema/schema.go) and exists for the harsher version of the
 // same hazard: a bare SELECT against a not-yet-created cursor table poisons the
 // pooled connection for the rest of its life.
-func readCursors(ctx context.Context, dial dataDialer, port int, database string, driverTimeout time.Duration) (CursorReport, error) {
+func readCursors(ctx context.Context, port int, database string, driverTimeout time.Duration) (CursorReport, error) {
 	if strings.TrimSpace(database) == "" {
 		// Cursors read against no database are zeros, not evidence.
 		return CursorReport{}, ErrNoDatabase
 	}
-	connector, err := probeConnector(dial, port, database, driverTimeout)
+	connector, err := probeConnector(port, database, driverTimeout)
 	if err != nil {
 		return CursorReport{}, err
 	}
@@ -709,20 +718,16 @@ func probeDriverTimeout(budget time.Duration) time.Duration {
 // bound at all. They are also strictly ABOVE the session budget the context
 // carries, which is the F1 fix — see ProbeDriverTimeoutSlack for why an equal
 // deadline made a slow proxy read as a dead one.
-func probeConnector(dial dataDialer, port int, database string, driverTimeout time.Duration) (driver.Connector, error) {
+func probeConnector(port int, database string, driverTimeout time.Duration) (driver.Connector, error) {
 	cfg := mysql.NewConfig()
 	cfg.User = probeUser
 	cfg.Net = "tcp"
-	// The dialer makes the connection; the driver labels its errors with this.
 	cfg.Addr = net.JoinHostPort(Host, strconv.Itoa(port))
 	cfg.DBName = database
 	cfg.Timeout = driverTimeout
 	cfg.ReadTimeout = driverTimeout
 	cfg.WriteTimeout = driverTimeout
 	cfg.AllowNativePasswords = true
-	cfg.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return dial(ctx)
-	}
 	return mysql.NewConnector(cfg)
 }
 
