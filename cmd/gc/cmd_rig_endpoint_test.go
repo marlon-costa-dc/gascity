@@ -1912,3 +1912,38 @@ func TestSnapshotRigEndpointFilesRestoresSymlinkedCityToml(t *testing.T) {
 		t.Fatalf("repo city.toml = %q, want restored original %q", restored, original)
 	}
 }
+
+// TestRigBeadsDirPrefersDeclaredStoreDir pins the store_dir ownership: a rig
+// that declares where its bead store lives is never addressed at the checkout.
+func TestRigBeadsDirPrefersDeclaredStoreDir(t *testing.T) {
+	base := t.TempDir()
+	rig := config.Rig{Name: "r", Path: filepath.Join(base, "checkout")}
+	if got, want := rigBeadsDir(rig), filepath.Join(rig.Path, ".beads"); got != want {
+		t.Fatalf("rigBeadsDir() = %q, want %q", got, want)
+	}
+	rig.StoreDir = filepath.Join(base, "city", "rigs", "r", ".beads")
+	if got := rigBeadsDir(rig); got != rig.StoreDir {
+		t.Fatalf("rigBeadsDir() = %q, want declared store %q", got, rig.StoreDir)
+	}
+}
+
+// TestEnsureCanonicalScopeConfigWritesOutsideCheckout proves the canonical
+// writer targets the store directory it is given and never creates .beads in a
+// checkout.
+func TestEnsureCanonicalScopeConfigWritesOutsideCheckout(t *testing.T) {
+	base := t.TempDir()
+	checkout := filepath.Join(base, "checkout")
+	store := filepath.Join(base, "city", "rigs", "r", ".beads")
+	if err := os.MkdirAll(checkout, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureCanonicalScopeConfig(fsys.OSFS{}, store, contract.ConfigState{IssuePrefix: "r"}); err != nil {
+		t.Fatalf("ensureCanonicalScopeConfig() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(store, "config.yaml")); err != nil {
+		t.Fatalf("store config not written: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(checkout, ".beads")); !os.IsNotExist(err) {
+		t.Fatalf("checkout .beads must not exist, stat error = %v", err)
+	}
+}
