@@ -18,22 +18,6 @@ if [[ -z "$version" ]]; then
 fi
 shift || true
 
-# Fork pairing (deps.env, written by scripts/fork/fork.sh pair): gc links the
-# bd fork release BD_FORK_VERSION through go.mod's replace, so the bd that pairs
-# with the linked library (BD_VERSION) is installed from the fork. Any other
-# requested version (e.g. the BD_PREV_VERSION matrix cell) stays upstream.
-owner_repo="gastownhall/beads"
-deps_env="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/deps.env"
-if [[ -f "$deps_env" ]]; then
-  linked_version="$(sed -n 's/^BD_VERSION=//p' "$deps_env")"
-  fork_module="$(sed -n 's/^BD_FORK_MODULE=//p' "$deps_env")"
-  fork_version="$(sed -n 's/^BD_FORK_VERSION=//p' "$deps_env")"
-  if [[ -n "$fork_module" && -n "$fork_version" && "$version" == "$linked_version" ]]; then
-    owner_repo="${fork_module#github.com/}"
-    version="$fork_version"
-  fi
-fi
-
 use_cache=false
 while (($#)); do
   case "$1" in
@@ -73,14 +57,10 @@ version_no_v="${version#v}"
 platform_tuple="${os}_${arch}"
 expected_sha=""
 case "${version}:${platform_tuple}" in
-  v1.3.4-dc.1:linux_amd64) expected_sha="61c0d78e7b6912eb3dd3940f0df888a9433998c7fa75b2ea06dbe8191add15da" ;;
-  v1.3.4-dc.1:linux_arm64) expected_sha="d33b0629106b98ee35d97fd73e17cb9674193144de55a3d32c7a10eec8177f85" ;;
-  v1.3.4-dc.1:darwin_arm64) expected_sha="c84edd807298af0df5b9d470198ed8e5677bcb1dfc0cec3337f5ceac45e771dd" ;;
-  v1.3.4-dc.1:darwin_amd64) expected_sha="d2da806d7ebf85cf4da652d60a04eb0ec02557677084b73453dc5e9fd8a6a61c" ;;
-  v1.3.0-fd.6:linux_amd64) expected_sha="c6a43da469a4851dc16302ed4a316334b5241146eb6044564446fe52020b416a" ;;
-  v1.3.0-fd.6:linux_arm64) expected_sha="125a82410fc102cbc2ca02541e464846ce4f083fa3098041024ebd41a77254f3" ;;
-  v1.3.0-fd.6:darwin_arm64) expected_sha="dd98e09ff0a6cd21919257a8f0a77524a9539bffb8c2c2248829426f08de32a1" ;;
-  v1.3.0-fd.6:darwin_amd64) expected_sha="9a471c2b61f4cc67ae6e1959270b8e65502e2587857b405f52fcec54176f254f" ;;
+  v1.4.0:linux_amd64) expected_sha="aa15ed0645ad56ccccfb152d636c88877a3b8715c5c0c4a517da72dab0b81c5d" ;;
+  v1.4.0:linux_arm64) expected_sha="aeeb3adf3bec5d6d85a682d6e45db42f674d0f874e4dd17b8cc75047dd233ad0" ;;
+  v1.4.0:darwin_arm64) expected_sha="2bb68c65ba44767c92c8958ad75faab36b0586da00825430c7fb0af252720039" ;;
+  v1.4.0:darwin_amd64) expected_sha="bbf73cc13c9c40ab5a298c47ad61166e36855b331689021ff25a10d4b22944d5" ;;
   v1.3.4:linux_amd64) expected_sha="175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a" ;;
   v1.3.4:linux_arm64) expected_sha="f4ee6eb3ec79bb2d7eb9d717c73efbcb6fa763cc70f726b4d055b72afdd68ad5" ;;
   v1.3.4:darwin_arm64) expected_sha="b08a9c15bff80c42235f32946f94a6566a7d90944fe8afe45f3fd2f350596cdb" ;;
@@ -160,7 +140,7 @@ github_release_asset_sha() {
 
 archive="beads_${version_no_v}_${platform_tuple}.tar.gz"
 if [[ -z "$expected_sha" ]]; then
-  expected_sha="$(github_release_asset_sha "$owner_repo" "$version" "$archive")"
+  expected_sha="$(github_release_asset_sha "gastownhall/beads" "$version" "$archive")"
   if [[ -z "$expected_sha" ]]; then
     echo "No bd checksum found for ${version}/${platform_tuple}" >&2
     exit 1
@@ -212,7 +192,7 @@ else
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --retry-connrefused -o "${tmp}/${archive}" \
-    "https://github.com/${owner_repo}/releases/download/${version}/${archive}"
+    "https://github.com/gastownhall/beads/releases/download/${version}/${archive}"
   actual_sha="$(sha256_file "${tmp}/${archive}")"
   if [[ "$actual_sha" != "$expected_sha" ]]; then
     echo "bd checksum mismatch for ${version}/${platform_tuple}" >&2

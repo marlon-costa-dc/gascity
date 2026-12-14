@@ -151,9 +151,9 @@ func TestGcBdSplitAllowlistDecidesEveryCommand(t *testing.T) {
 		}
 	}
 
-	fork := bdflags.InventoryByName("bd-1.3.4-dc.1")
-	if fork == nil {
-		t.Fatal("missing pinned fork inventory bd-1.3.4-dc.1")
+	official := bdflags.InventoryByName("bd-1.4.0")
+	if official == nil {
+		t.Fatal("missing official inventory bd-1.4.0")
 	}
 	for _, tc := range []struct {
 		name   string
@@ -173,8 +173,8 @@ func TestGcBdSplitAllowlistDecidesEveryCommand(t *testing.T) {
 		{"label remove prefix", []string{"label", "remove", "demo-1", "--prefix", "gc:"}, true},
 		{"label remove prefix multiple IDs", []string{"label", "remove", "demo-1", "demo-2", "--prefix", "gc:"}, true},
 	} {
-		t.Run("fork/"+tc.name, func(t *testing.T) {
-			res := resolveBdSplitCommand(fork, tc.argv, "/scope")
+		t.Run("official/"+tc.name, func(t *testing.T) {
+			res := resolveBdSplitCommand(official, tc.argv, "/scope")
 			if tc.refuse {
 				if !strings.Contains(res.refusal, "not vetted for this command") {
 					t.Errorf("gc bd %s: want unvetted-flag refusal, got %q", strings.Join(tc.argv, " "), res.refusal)

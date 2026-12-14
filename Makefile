@@ -632,7 +632,7 @@ test-ci-policy:
 	$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 ./scripts/cipolicy
 	$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 ./scripts/prwatchdog/...
 	$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 -run '^(TestLintAndVetRunAsNogoInBazel|TestLintChangedBuildsNogoForChangedBazelPackages|TestChangedFormattingScopesToTheDiff)$$' ./scripts
-	$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 -run '^(TestBDVersionPins|TestDoltVersionPins|TestNativeBazelSuitesUseThePairedBeadsFork)$$' ./scripts
+	$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off go test -count=1 -run '^(TestBDVersionPins|TestDoltVersionPins|TestBdContractCellsRunTheDepsEnvPins)$$' ./scripts
 
 ## test: bazel test //..., bazel.yml's unit lane: every untagged go_test plus nogo, format, generated-artifact and policy targets
 test: bazel-tmpdir
@@ -940,7 +940,7 @@ test-bd-cli-contract-home-isolation:
 ## is the only contract that needs a real CAS-capable bd. Every pinned bd
 ## (BD_PREV_VERSION, BD_VERSION and BD_CURRENT_REF) carries
 ## `--if-assignee`/`--if-status`, so the row's capability skip fires on none
-## of them. CI runs the row only against the BD_CURRENT_REF bd (v1.3.4):
+## of them. CI runs the row only against the BD_CURRENT_REF bd (v1.4.0):
 ## strictly in //internal/beads:bd_conditional_release_contract_test, and in
 ## the integration-packages lane. A BD_PREV_VERSION cell is ga-7ryjc6.
 ## GC_REQUIRE_BD_CONDITIONAL_RELEASE=1 turns the row's capability skip into a
@@ -979,7 +979,7 @@ test-bd-conditional-release-contract:
 ## test-acceptance-b: run Tier B acceptance tests (lifecycle, ~5 min, nightly)
 ACCEPTANCE_B_TIMEOUT ?= 10m
 test-acceptance-b:
-	$(TEST_ENV) GC_ACCEPTANCE_BD_BIN="$${GC_ACCEPTANCE_BD_BIN-}" GC_ACCEPTANCE_SPLIT_RC1_GC_BIN="$${GC_ACCEPTANCE_SPLIT_RC1_GC_BIN-}" GC_REQUIRE_ACCEPTANCE_SPLIT_RC1_GC="$${GC_REQUIRE_ACCEPTANCE_SPLIT_RC1_GC-}" go test -tags acceptance_b -timeout $(ACCEPTANCE_B_TIMEOUT) -v ./test/acceptance/tier_b/...
+	$(TEST_ENV) GC_ACCEPTANCE_BD_BIN="$${GC_ACCEPTANCE_BD_BIN-}" GC_ACCEPTANCE_SPLIT_RC1_GC_BIN="$${GC_ACCEPTANCE_SPLIT_RC1_GC_BIN-}" GC_ACCEPTANCE_SPLIT_RC1_BD_BIN="$${GC_ACCEPTANCE_SPLIT_RC1_BD_BIN-}" GC_REQUIRE_ACCEPTANCE_SPLIT_RC1_GC="$${GC_REQUIRE_ACCEPTANCE_SPLIT_RC1_GC-}" go test -tags acceptance_b -timeout $(ACCEPTANCE_B_TIMEOUT) -v ./test/acceptance/tier_b/...
 
 ## test-acceptance-split-storage: run the split-storage end-to-end acceptance
 ## test (Tier B tag; #5987): a real controller and a scripted worker run a
@@ -987,11 +987,14 @@ test-acceptance-b:
 ## (GC_ACCEPTANCE_BD_BIN), dolt and jq. The upgraded-city scenario uses a
 ## v1.5.0-rc1 gc: GC_ACCEPTANCE_SPLIT_RC1_GC_BIN, or one the test builds from
 ## the v1.5.0-rc1 tag (git fetch --no-tags --depth=1 origin
-## +refs/tags/v1.5.0-rc1:refs/tags/v1.5.0-rc1). It skips without either unless
-## GC_REQUIRE_ACCEPTANCE_SPLIT_RC1_GC is set.
+## +refs/tags/v1.5.0-rc1:refs/tags/v1.5.0-rc1). That gc runs on the bd it
+## shipped with, a bd 1.3.x: GC_ACCEPTANCE_SPLIT_RC1_BD_BIN
+## (BD_INSTALL_BIN_DIR=<dir> .github/scripts/install-bd-archive.sh v1.3.1), or
+## GC_ACCEPTANCE_BD_BIN when that is one. It skips without the gc or the bd
+## unless GC_REQUIRE_ACCEPTANCE_SPLIT_RC1_GC is set.
 SPLIT_STORAGE_ACCEPTANCE_TIMEOUT ?= 20m
 test-acceptance-split-storage:
-	$(TEST_ENV) GC_ACCEPTANCE_BD_BIN="$${GC_ACCEPTANCE_BD_BIN-}" GC_ACCEPTANCE_GC_BIN="$${GC_ACCEPTANCE_GC_BIN-}" GC_ACCEPTANCE_SPLIT_RC1_GC_BIN="$${GC_ACCEPTANCE_SPLIT_RC1_GC_BIN-}" GC_REQUIRE_ACCEPTANCE_SPLIT_RC1_GC="$${GC_REQUIRE_ACCEPTANCE_SPLIT_RC1_GC-}" GC_REQUIRE_ACCEPTANCE_TOOLING="$(ACCEPTANCE_REQUIRE_TOOLING)" go test -tags acceptance_b -count=1 -timeout $(SPLIT_STORAGE_ACCEPTANCE_TIMEOUT) -v -run '^TestSplitStorageMigratedFormulaCompletes$$' ./test/acceptance/tier_b
+	$(TEST_ENV) GC_ACCEPTANCE_BD_BIN="$${GC_ACCEPTANCE_BD_BIN-}" GC_ACCEPTANCE_GC_BIN="$${GC_ACCEPTANCE_GC_BIN-}" GC_ACCEPTANCE_SPLIT_RC1_GC_BIN="$${GC_ACCEPTANCE_SPLIT_RC1_GC_BIN-}" GC_ACCEPTANCE_SPLIT_RC1_BD_BIN="$${GC_ACCEPTANCE_SPLIT_RC1_BD_BIN-}" GC_REQUIRE_ACCEPTANCE_SPLIT_RC1_GC="$${GC_REQUIRE_ACCEPTANCE_SPLIT_RC1_GC-}" GC_REQUIRE_ACCEPTANCE_TOOLING="$(ACCEPTANCE_REQUIRE_TOOLING)" go test -tags acceptance_b -count=1 -timeout $(SPLIT_STORAGE_ACCEPTANCE_TIMEOUT) -v -run '^TestSplitStorageMigratedFormulaCompletes$$' ./test/acceptance/tier_b
 
 ## test-acceptance-c: run Tier C acceptance tests (real inference, ~30-40 min, manual/nightly)
 test-acceptance-c:
@@ -1593,12 +1596,12 @@ test-beads-schema:
 	$(TEST_ENV) GOFLAGS="$(QUALITY_GATE_GOFLAGS)" scripts/go-test-observable test-beads-schema -- -run '^(TestSchemaCursorsMatchPinnedBeads|TestIgnoredSentinelsMatchPinnedBeads|TestSentinelDriftPinSeesEveryDirection|TestCursorRealityFloorDigestSeesAClampArm)$$' -count=1 -timeout 5m ./internal/beads
 
 .PHONY: update-bd-inventory
-## update-bd-inventory: regenerate the pinned fork's command inventory from BD_FORK_CHECKOUT
+## update-bd-inventory: regenerate the official command inventory from BD_CHECKOUT
 update-bd-inventory:
-	@test -n "$(strip $(BD_FORK_CHECKOUT))" || { echo "update-bd-inventory: set BD_FORK_CHECKOUT to the pinned Beads fork checkout" >&2; exit 2; }
+	@test -n "$(strip $(BD_CHECKOUT))" || { echo "update-bd-inventory: set BD_CHECKOUT to the pinned Beads checkout" >&2; exit 2; }
 	@set -eu; . ./deps.env; \
-	test "$$(git -C "$(BD_FORK_CHECKOUT)" rev-parse "$${BD_FORK_VERSION}^{commit}")" = "$$(git -C "$(BD_FORK_CHECKOUT)" rev-parse HEAD)"; \
-	CGO_ENABLED=1 bash internal/bdflags/inventorygen/generate.sh "bd-$${BD_FORK_VERSION#v}=$(BD_FORK_CHECKOUT)@$$BD_FORK_VERSION#gms_pure_go"
+	test "$$(git -C "$(BD_CHECKOUT)" rev-parse "$${BD_CURRENT_VERSION}^{commit}")" = "$$(git -C "$(BD_CHECKOUT)" rev-parse HEAD)"; \
+	CGO_ENABLED=1 bash internal/bdflags/inventorygen/generate.sh "bd-$${BD_CURRENT_VERSION#v}=$(BD_CHECKOUT)@$$BD_CURRENT_VERSION#gms_pure_go"
 
 ## update-workquery-goldens: regenerate exact shell fixtures using their owning test
 update-workquery-goldens:
