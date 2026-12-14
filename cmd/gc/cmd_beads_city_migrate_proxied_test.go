@@ -338,7 +338,7 @@ func TestMigrateProxiedRefusesLibraryBackendSharedRootRig(t *testing.T) {
 
 func TestMigrateProxiedRefusesExternalEndpointScope(t *testing.T) {
 	city, _ := newLegacyManagedCityFixture(t)
-	if err := ensureCanonicalScopeConfig(fsys.OSFS{}, city, contract.ConfigState{
+	if err := ensureCanonicalScopeConfig(fsys.OSFS{}, filepath.Join(city, ".beads"), contract.ConfigState{
 		IssuePrefix:    "ci",
 		EndpointOrigin: contract.EndpointOriginCityCanonical,
 		EndpointStatus: contract.EndpointStatusVerified,
@@ -517,7 +517,7 @@ func writeLegacyManagedScope(t *testing.T, scopeRoot, prefix, database string, o
 	if err := os.MkdirAll(filepath.Join(scopeRoot, ".beads", "dolt"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureCanonicalScopeConfig(fsys.OSFS{}, scopeRoot, contract.ConfigState{
+	if err := ensureCanonicalScopeConfig(fsys.OSFS{}, filepath.Join(scopeRoot, ".beads"), contract.ConfigState{
 		IssuePrefix:    prefix,
 		EndpointOrigin: origin,
 		EndpointStatus: contract.EndpointStatusVerified,

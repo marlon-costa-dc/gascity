@@ -224,7 +224,7 @@ func doBeadsCityEndpoint(fs fsys.FS, cityPath string, opts cityEndpointOptions, 
 		writeCityEndpointRollbackError(fs, stderr, snapshots, name, "canonicalizing metadata", err)
 		return 1
 	}
-	if err := ensureCanonicalScopeConfig(fs, cityPath, targetState); err != nil {
+	if err := ensureCanonicalScopeConfig(fs, filepath.Join(cityPath, ".beads"), targetState); err != nil {
 		writeCityEndpointRollbackError(fs, stderr, snapshots, name, "writing canonical config", err)
 		return 1
 	}
@@ -249,7 +249,7 @@ func doBeadsCityEndpoint(fs fsys.FS, cityPath string, opts cityEndpointOptions, 
 			writeCityEndpointRollbackError(fs, stderr, snapshots, name, "canonicalizing inherited rig metadata", err)
 			return 1
 		}
-		if err := ensureCanonicalScopeConfig(fs, plan.Rig.Path, plan.Target); err != nil {
+		if err := ensureCanonicalScopeConfig(fs, rigBeadsDir(plan.Rig), plan.Target); err != nil {
 			writeCityEndpointRollbackError(fs, stderr, snapshots, name, "writing inherited rig config", err)
 			return 1
 		}
