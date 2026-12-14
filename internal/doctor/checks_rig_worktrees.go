@@ -18,14 +18,12 @@ import (
 // gigabytes of per-bead trees was therefore invisible to every worktree
 // check doctor had, and the board came back green over it.
 //
-// Observation only. No automatic reclamation covers this population
-// today: the bead-worktree reaper (cmd/gc/bead_worktree_reaper.go:179)
-// skips any worktree not strictly under .gc/worktrees/<rig>/, and there
-// is no rig-root equivalent yet, so these trees are removed by hand.
-// Doctor still does not remove them — deciding when a worktree is
-// disposable (clean tree, no unpushed work, no in-flight detached head)
-// is a judgment doctor --fix should not grow a second, weaker opinion
-// about.
+// Observation only. The bead-worktree reaper (cmd/gc/bead_worktree_reaper.go)
+// now covers this population with the same discardability judgment it applies
+// to the city-owned .gc/worktrees/<rig>/ trees (closed bead, clean tree, no
+// unreachable commits, no live process), so a closed-bead worktree here is
+// collected automatically. Doctor itself still does not remove them: deciding
+// when a worktree is disposable is one judgment, kept in the reaper.
 type RigWorktreesCheck struct {
 	rig config.Rig
 	cfg config.DoctorConfig
@@ -112,7 +110,7 @@ func (c *RigWorktreesCheck) Run(_ *CheckContext) *CheckResult {
 
 	warn := c.cfg.WorktreeRigWarnBytes()
 	errBytes := c.cfg.WorktreeRigErrorBytes()
-	pruneHint := "no automatic reclamation covers this population — the bead-worktree reaper is scoped to .gc/worktrees/<rig>/; inspect with `git -C " + c.rig.Path + " worktree list` and remove individually with `git worktree remove <path>`"
+	pruneHint := "closed-bead worktrees under this root are collected by the bead-worktree reaper; inspect with `git -C " + c.rig.Path + " worktree list` and remove individually with `git worktree remove <path>`"
 
 	switch {
 	case bytes >= errBytes:

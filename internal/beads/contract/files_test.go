@@ -2443,3 +2443,91 @@ func TestReadMetadataDoltDataDirRawKeepsWhatBeadsKeeps(t *testing.T) {
 		})
 	}
 }
+
+// TestEnsureCanonicalConfigDropsEndpointStateItDoesNotOwn pins the
+// own-it-or-drop rule for the gc.endpoint_* keys: a state that does not claim
+// them must remove them, exactly like dolt.host and dolt.mode. A rig that
+// inherits its endpoint from the city passes no origin/status, so the
+// checkout must not keep a stale copy.
+func TestEnsureCanonicalConfigDropsEndpointStateItDoesNotOwn(t *testing.T) {
+	fs := fsys.OSFS{}
+	scope := t.TempDir()
+	writeCanonicalConfig(t, fs, scope, ConfigState{
+		IssuePrefix:    "ex",
+		EndpointOrigin: EndpointOriginInheritedCity,
+		EndpointStatus: EndpointStatusUnverified,
+	})
+
+	path := filepath.Join(scope, ".beads", "config.yaml")
+	changed, err := EnsureCanonicalConfig(fs, path, ConfigState{IssuePrefix: "ex"})
+	if err != nil {
+		t.Fatalf("EnsureCanonicalConfig() error = %v", err)
+	}
+	if !changed {
+		t.Fatal("EnsureCanonicalConfig() changed = false, want the unowned endpoint keys dropped")
+	}
+	cfg, ok, err := ReadConfigState(fs, path)
+	if err != nil || !ok {
+		t.Fatalf("ReadConfigState() = (%+v, %v, %v)", cfg, ok, err)
+	}
+	if cfg.EndpointOrigin != "" || cfg.EndpointStatus != "" {
+		t.Fatalf("endpoint state kept: origin=%q status=%q", cfg.EndpointOrigin, cfg.EndpointStatus)
+	}
+}
+
+// TestEndpointFromCityStatePrefersCityForInheritedScope proves the reader
+// outside the file: when the environment declares the scope inherits the city
+// endpoint, the city scope answers origin/status and the scope's own file is
+// never consulted.
+func TestEndpointFromCityStatePrefersCityForInheritedScope(t *testing.T) {
+	fs := fsys.OSFS{}
+	city := t.TempDir()
+	rig := filepath.Join(city, "rigs", "flext")
+	writeCanonicalConfig(t, fs, city, ConfigState{
+		IssuePrefix:    "gc",
+		EndpointOrigin: EndpointOriginManagedCity,
+		EndpointStatus: EndpointStatusVerified,
+	})
+	writeCanonicalConfig(t, fs, rig, ConfigState{
+		IssuePrefix:    "flext",
+		EndpointOrigin: EndpointOriginInheritedCity,
+		EndpointStatus: EndpointStatusUnverified,
+	})
+	t.Setenv("GC_RIG", "flext")
+	t.Setenv("GC_CITY_PATH", city)
+
+	origin, status, ok, err := EndpointFromCityState(fs, city, rig)
+	if err != nil {
+		t.Fatalf("EndpointFromCityState() error = %v", err)
+	}
+	if !ok {
+		t.Fatal("EndpointFromCityState() ok = false, want city state")
+	}
+	if origin != EndpointOriginManagedCity || status != EndpointStatusVerified {
+		t.Fatalf("EndpointFromCityState() = (%q, %q), want city (%q, %q)",
+			origin, status, EndpointOriginManagedCity, EndpointStatusVerified)
+	}
+}
+
+// TestEndpointFromCityStateDefersWithoutEnvironment keeps the file as the
+// authority for scopes the environment does not declare inherited.
+func TestEndpointFromCityStateDefersWithoutEnvironment(t *testing.T) {
+	fs := fsys.OSFS{}
+	city := t.TempDir()
+	rig := filepath.Join(city, "rigs", "flext")
+	writeCanonicalConfig(t, fs, city, ConfigState{
+		IssuePrefix:    "gc",
+		EndpointOrigin: EndpointOriginManagedCity,
+		EndpointStatus: EndpointStatusVerified,
+	})
+	t.Setenv("GC_RIG", "")
+	t.Setenv("GC_CITY_PATH", "")
+
+	_, _, ok, err := EndpointFromCityState(fs, city, rig)
+	if err != nil {
+		t.Fatalf("EndpointFromCityState() error = %v", err)
+	}
+	if ok {
+		t.Fatal("EndpointFromCityState() ok = true, want deferral to the scope file")
+	}
+}

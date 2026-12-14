@@ -923,9 +923,28 @@ func TestRigManagedRuntimeUnavailableReportsAStoppedManagedRuntime(t *testing.T)
 	}
 	t.Setenv("GC_BEADS", "bd")
 
-	writeReachableManagedDoltState(t, cityDir)
+	port := writeReachableManagedDoltState(t, cityDir)
 	if rigManagedRuntimeUnavailable(cityDir, cfg, rigDir) {
 		t.Fatal("rigManagedRuntimeUnavailable = true with the city's managed runtime running")
+	}
+
+	// The city scans all registered stores without a worker's GC_RIG.
+	if err := os.WriteFile(filepath.Join(rigDir, ".beads", "config.yaml"), []byte("issue_prefix: repo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cityDir, "city.toml"), []byte("[workspace]\nname = \"testcity\"\n[[rigs]]\nname = \"repo\"\npath = \"rigs/repo\"\nprefix = \"repo\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	target, ok, err := preflightProbeTarget(cityDir, rigDir)
+	if err != nil || !ok || target.Port != strconv.Itoa(port) {
+		t.Fatalf("registered rig probe = (%+v, %v, %v), want managed port %d", target, ok, err, port)
+	}
+	if _, ok, err := preflightProbeTarget(cityDir, filepath.Join(cityDir, "unregistered")); err != nil || ok {
+		t.Fatalf("unregistered scope acquired a target: ok=%v err=%v", ok, err)
+	}
+	t.Setenv("GC_RIG", "other")
+	if _, _, err := preflightProbeTarget(cityDir, rigDir); err == nil || !strings.Contains(err.Error(), "contradicts") {
+		t.Fatalf("preflightProbeTarget() with a contradicting GC_RIG error = %v, want an explicit contradiction", err)
 	}
 }
 

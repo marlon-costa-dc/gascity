@@ -317,6 +317,23 @@ func ReadEndpointStatus(fs fsys.FS, path string) (EndpointStatus, bool, error) {
 	return "", false, nil
 }
 
+// EndpointFromCityState reads the endpoint origin and status for a scope whose
+// environment declares it inherits the city endpoint (GC_RIG and GC_CITY_PATH).
+// The city scope owns both values, so the scope's own config file is never
+// consulted and a checkout does not need to carry them. ok is false when the
+// scope is not an inherited one, or when the city has no endpoint record; the
+// caller then falls back to the scope's own file.
+func EndpointFromCityState(fs fsys.FS, cityRoot, scopeRoot string) (EndpointOrigin, EndpointStatus, bool, error) {
+	if !envDeclaresInheritedScope(cityRoot, scopeRoot) {
+		return "", "", false, nil
+	}
+	cfg, ok, err := ReadConfigState(fs, filepath.Join(cityRoot, ".beads", "config.yaml"))
+	if err != nil || !ok || !ConfigHasEndpointAuthority(cfg) {
+		return "", "", false, err
+	}
+	return cfg.EndpointOrigin, cfg.EndpointStatus, true, nil
+}
+
 // ReadConfigState reads canonical endpoint config from .beads/config.yaml.
 func ReadConfigState(fs fsys.FS, path string) (ConfigState, bool, error) {
 	doc, err := readConfigDoc(fs, path)
@@ -617,11 +634,20 @@ func EnsureCanonicalConfig(fs fsys.FS, path string, state ConfigState) (bool, er
 	// root cause of the 2026-06-08 town-wide wedge (ga-0eq). BD_BACKUP_ENABLED
 	// env-var suppression only covers gc's own calls, so bake it in too.
 	changed = setConfigBool(root, "backup.enabled", false) || changed
+	// Own it or drop it, like dolt.host and dolt.mode below: an endpoint
+	// value the canonical state does not claim is stale mirror state. A rig
+	// whose endpoint is inherited from the city passes no origin/status
+	// here; the city scope is the authority, and the checkout must not keep
+	// a second copy that goes stale on the next restart.
 	if state.EndpointOrigin != "" {
 		changed = setConfigString(root, "gc.endpoint_origin", string(state.EndpointOrigin)) || changed
+	} else {
+		changed = deleteConfigKeys(root, "gc.endpoint_origin") || changed
 	}
 	if state.EndpointStatus != "" {
 		changed = setConfigString(root, "gc.endpoint_status", string(state.EndpointStatus)) || changed
+	} else {
+		changed = deleteConfigKeys(root, "gc.endpoint_status") || changed
 	}
 
 	host := strings.TrimSpace(state.DoltHost)
