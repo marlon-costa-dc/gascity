@@ -2028,6 +2028,7 @@ go_test(
         "loopback_port_hold_other_test.go",
         "mail_inject_newest_window_test.go",
         "mail_session_inbox_test.go",
+        "main_gitcommon_test.go",
         "main_scope_symlink_test.go",
         "main_test.go",
         "maintenance_startup_test.go",
