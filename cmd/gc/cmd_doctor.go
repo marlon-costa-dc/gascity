@@ -686,6 +686,10 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 		// bead-store-preflight already registered early (near city data gates) when storeOK is false.
 		for _, rig := range activeRigs {
 			register(doctor.NewRigPathCheck(rig))
+			// Where the rig's bead store actually lives, relative to the
+			// registered project: the city owns it, so an in-project store
+			// is a migration leftover worth surfacing.
+			register(doctor.NewRigStoreLocationCheck(cityPath, rig))
 			// Per-bead worktrees live at <rig>/worktrees/, not under
 			// $CITY/.gc/worktrees/, so none of the city-scoped worktree
 			// checks above can see them.
