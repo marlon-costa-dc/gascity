@@ -393,18 +393,14 @@ func (c PreflightChecker) checkDoltModeSafe(metadata preflightMetadata, ctx Pref
 	}
 }
 
-// scopeConfigIsLegacyMinimal reports whether the scope's .beads/config.yaml
-// resolves to a legacy-minimal endpoint config (no endpoint declared at all).
-func (c PreflightChecker) scopeConfigIsLegacyMinimal(scope string) bool {
+// scopeConfigState reads the scope's canonical config. ok is false when the
+// file is absent; an unreadable file is an error, not an absence.
+func (c PreflightChecker) scopeConfigState(scope string) (ConfigState, bool, error) {
 	files := c.FS
 	if files == nil {
 		files = fsys.OSFS{}
 	}
-	cfg, ok, err := ReadConfigState(files, filepath.Join(scope, ".beads", "config.yaml"))
-	if err != nil || !ok {
-		return false
-	}
-	return IsLegacyMinimalEndpointConfig(cfg)
+	return ReadConfigState(files, filepath.Join(scope, ".beads", "config.yaml"))
 }
 
 func (c PreflightChecker) checkIdentityMatch(scope string, metadata preflightMetadata) PreflightCheckResult {
@@ -439,7 +435,9 @@ func (c PreflightChecker) checkIdentityMatch(scope string, metadata preflightMet
 		// the concrete repair instead of claiming a confirmation that was never
 		// made — or, worse, a FAIL that blames metadata for a condition that is
 		// really the missing endpoint declaration.
-		if c.scopeConfigIsLegacyMinimal(scope) {
+		if cfg, cfgOK, cfgErr := c.scopeConfigState(scope); cfgErr != nil {
+			return NewPreflightCheckResult(PreflightCheckIdentityMatch, PreflightCheckWarn, fmt.Sprintf("scope config could not be read: %v", cfgErr), details)
+		} else if cfgOK && IsLegacyMinimalEndpointConfig(cfg) {
 			return NewPreflightCheckResult(PreflightCheckIdentityMatch, PreflightCheckWarn, "scope config legacy-minimal: no endpoint declared; declare an endpoint with `gc rig set-endpoint <rig> --inherit` or store it in the city", details)
 		}
 		return NewPreflightCheckResult(PreflightCheckIdentityMatch, PreflightCheckWarn, "database project_id could not be confirmed", details)
