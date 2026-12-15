@@ -5274,11 +5274,11 @@ Output includes:
   - With --agent/--session: that agent's agents/&lt;name&gt;/skills/ catalog
 
 The listing is a diagnostic view of what's *available*. It does not
-collapse precedence, filter to agents whose provider has a vendor
-sink, or predict exactly which entries the materializer will pick on
-name collision. For the materialized set, inspect the
-&lt;scope-root&gt;/.&lt;vendor&gt;/skills/ sink after "gc start" or run
-"gc doctor" to surface collisions.
+collapse precedence, filter to agents whose provider has a skill sink,
+or predict exactly which entries the materializer will pick on
+name collision. For the materialized set, inspect the provider's
+user-global skills directory (e.g. ~/.claude/skills/) after "gc start"
+or run "gc doctor" to surface collisions.
 
 ```
 gc skill

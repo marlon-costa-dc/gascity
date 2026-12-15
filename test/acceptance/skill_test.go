@@ -26,7 +26,8 @@ import (
 )
 
 // TestSkillMaterializeCLI runs `gc internal materialize-skills` with
-// a non-default workdir and asserts the expected symlinks appear.
+// a non-default workdir and asserts the expected symlinks appear in the
+// provider-global sink (never in the workdir).
 // Exercises the Phase 3A + the full config-load-plus-vendor-sink
 // lookup path through the real binary.
 func TestSkillMaterializeCLI(t *testing.T) {
@@ -60,8 +61,8 @@ func TestSkillMaterializeCLI(t *testing.T) {
 		t.Errorf("expected 'materialized' in output: %s", out)
 	}
 
-	// Assert the symlink landed at the expected path.
-	link := filepath.Join(workdir, ".claude", "skills", "plan")
+	// Assert the symlink landed in the provider-global sink.
+	link := filepath.Join(c.Env.Get("HOME"), ".claude", "skills", "plan")
 	info, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("lstat %q: %v", link, err)
@@ -72,6 +73,10 @@ func TestSkillMaterializeCLI(t *testing.T) {
 	tgt, _ := os.Readlink(link)
 	if !strings.HasSuffix(tgt, filepath.Join("skills", "plan")) {
 		t.Errorf("symlink target = %q, want suffix skills/plan", tgt)
+	}
+	// The workdir is not a sink anymore.
+	if _, err := os.Lstat(filepath.Join(workdir, ".claude", "skills")); !os.IsNotExist(err) {
+		t.Errorf("workdir received a skill sink, lstat err = %v", err)
 	}
 }
 

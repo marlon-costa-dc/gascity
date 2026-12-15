@@ -3,7 +3,8 @@ package main
 import (
 	"fmt"
 	"io"
-	"path/filepath"
+	"sort"
+	"strings"
 
 	"github.com/gastownhall/gascity/internal/config"
 	"github.com/gastownhall/gascity/internal/doctor"
@@ -12,18 +13,17 @@ import (
 )
 
 // runStage1SkillMaterialization performs stage-1 skill materialization
-// for every eligible agent in cfg. Stage 1 materializes at each
-// agent's scope root (city or rig path). Session-worktree
-// materialization (stage 2) is a separate PreStart-based path wired
-// in by template_resolve.go via skill_integration.go.
+// for every eligible agent in cfg. Stage 1 materializes into each
+// provider's user-global skills directory (materialize.GlobalSink),
+// never into a city or rig checkout. Stage 2 (a PreStart invocation of
+// `gc internal materialize-skills`) reconciles the same global sinks.
 //
 // Stage-1 runs in the gc controller process on the host filesystem,
-// so eligibility is "can the agent read from this host scope root?"
-// — broader than the stage-2 "runtime executes host-side PreStart"
-// gate. tmux and subprocess are both eligible (both read files from
-// the host). k8s and acp are not (k8s pods don't share the scope
-// root; acp runs in-process and doesn't read from it). Hybrid is
-// per-session-routed; conservatively ineligible until v0.15.2.
+// so eligibility is "can the agent read from this host?" — broader than
+// the stage-2 "runtime executes host-side PreStart" gate. tmux and
+// subprocess are both eligible (both read files from the host). k8s and
+// acp are not (k8s pods don't share the host dirs; acp runs in-process).
+// Hybrid is per-session-routed; conservatively ineligible until v0.15.2.
 //
 // Catalog load happens once per scope per call and feeds every
 // agent's materialization in this tick. Per-agent errors
@@ -64,59 +64,124 @@ func runStage1SkillMaterialization(cityPath string, cfg *config.City, stderr io.
 	return nil
 }
 
-// stage1SkillRequest is one agent's stage-1 skill materialization pass.
+// stage1SkillRequest is one sink's stage-1 skill materialization pass.
+// Agent names every agent whose catalog feeds the pass, joined for logs.
 type stage1SkillRequest struct {
 	Agent   string
 	Request materialize.Request
 }
 
-// stage1SkillRequests builds the stage-1 skill pass of every eligible agent,
-// in config order, loading each scope's shared catalog once. Catalog load
-// errors are logged and degrade as runStage1SkillMaterialization documents.
-// Both the real pass and the dry-run plan run exactly these requests.
+// skillSinkOwner is the stable ownership identity recorded in a global
+// sink's manifest. The city is the unit that configures skills, so two
+// cities sharing one provider-global sink never manage each other's
+// links.
+func skillSinkOwner(cityPath string) string {
+	return canonicaliseFilePath(cityPath, cityPath)
+}
+
+// stage1SkillRequests builds the stage-1 skill pass for the city: one
+// request per provider-global sink, merging every eligible agent that
+// writes there. Both the real pass and the dry-run plan run exactly these
+// requests.
 func stage1SkillRequests(cityPath string, cfg *config.City, stderr io.Writer) []stage1SkillRequest {
+	return skillSinkRequests(cityPath, cfg, stderr, canStage1Materialize, nil, "", true)
+}
+
+// skillSinkRequests builds one materialization pass per provider-global
+// sink, merging the desired sets and owned roots of every eligible agent
+// that writes there. Grouping is required now that sinks are global: two
+// agents of the same provider share one directory, so a per-agent pass
+// would delete the previous agent's agent-local links (same owner, name
+// absent from the later pass's desired set). A name collision between
+// agents is rejected earlier by the skill-collision validator; if one
+// slips through, the first agent in config order wins.
+//
+// snapshot, when non-nil, replaces the shared catalog for snapshotRig
+// (stage 2's controller-provided catalog); every other rig loads live.
+// Catalog load errors are logged and degrade as
+// runStage1SkillMaterialization documents.
+func skillSinkRequests(
+	cityPath string,
+	cfg *config.City,
+	stderr io.Writer,
+	eligible func(materializationRuntime, *config.Agent) bool,
+	snapshot *materialize.CityCatalog,
+	snapshotRig string,
+	useFallbackCache bool,
+) []stage1SkillRequest {
 	catalogs := make(map[string]materialize.CityCatalog)
+	logCatalogError := func(rigName string, err error) {
+		if stderr == nil {
+			return
+		}
+		if rigName == "" {
+			fmt.Fprintf(stderr, "gc: materialize-skills: load shared skill catalog for city scope: %v\n", err) //nolint:errcheck // best-effort stderr
+		} else {
+			fmt.Fprintf(stderr, "gc: materialize-skills: load shared skill catalog for rig %q: %v\n", rigName, err) //nolint:errcheck // best-effort stderr
+		}
+	}
 	loadCatalog := func(rigName string) materialize.CityCatalog {
 		if cat, ok := catalogs[rigName]; ok {
+			return cat
+		}
+		if snapshot != nil && rigName == snapshotRig {
+			cat := cloneCityCatalog(*snapshot)
+			catalogs[rigName] = cat
+			return cat
+		}
+		if !useFallbackCache {
+			// Stage 2 is a one-shot process in production: it has no
+			// last-good cache to preserve, and pruning stale links after
+			// a catalog failure is its documented behavior.
+			cat, err := loadSharedSkillCatalog(cfg, rigName)
+			if err != nil {
+				logCatalogError(rigName, err)
+				cat.Entries = nil
+				cat.Shadowed = nil
+			}
+			catalogs[rigName] = cat
 			return cat
 		}
 		result := loadSharedSkillCatalogWithFallback(cityPath, cfg, rigName)
 		cat := result.Catalog
 		if result.Err != nil {
-			if stderr != nil {
-				if rigName == "" {
-					fmt.Fprintf(stderr, "gc: stage-1 materialize-skills: load shared skill catalog for city scope: %v\n", result.Err) //nolint:errcheck // best-effort stderr
-				} else {
-					fmt.Fprintf(stderr, "gc: stage-1 materialize-skills: load shared skill catalog for rig %q: %v\n", rigName, result.Err) //nolint:errcheck // best-effort stderr
-				}
-			}
+			logCatalogError(rigName, result.Err)
 			if result.Mode == sharedCatalogLoadDirect {
 				cat.Entries = nil
 				cat.Shadowed = nil
 			}
 			catalogs[rigName] = cat
-			return catalogs[rigName]
+			return cat
 		}
 		catalogs[rigName] = cat
 		return cat
 	}
 
-	var reqs []stage1SkillRequest
+	// Groups are keyed by sink; order preserves first-appearance order so
+	// logs and dry-run plans stay deterministic.
+	type sinkGroup struct {
+		agents []string
+		byName map[string]materialize.SkillEntry
+		owned  []string
+	}
+	groups := make(map[string]*sinkGroup)
+	var order []string
+
 	rt := cityMaterializationRuntime(cfg, cityPath)
 	for i := range cfg.Agents {
 		agent := &cfg.Agents[i]
-		if !canStage1Materialize(rt, agent) {
+		if !eligible(rt, agent) {
 			continue
 		}
 		provider := effectiveAgentProviderFamily(agent, cfg.Workspace.Provider, cfg.Providers)
-		vendor, ok := materialize.VendorSink(provider)
+		sinkDir, ok := materialize.GlobalSink(provider)
 		if !ok {
 			continue
 		}
 
 		agentCat, lerr := materialize.LoadAgentCatalog(agent.SkillsDir)
 		if lerr != nil {
-			fmt.Fprintf(stderr, "gc: stage-1 materialize-skills for agent %q: LoadAgentCatalog %q: %v\n", //nolint:errcheck // best-effort stderr
+			fmt.Fprintf(stderr, "gc: materialize-skills for agent %q: LoadAgentCatalog %q: %v\n", //nolint:errcheck // best-effort stderr
 				agent.QualifiedName(), agent.SkillsDir, lerr)
 			// Continue with empty agent catalog rather than skipping the
 			// whole materialization — the shared catalog still delivers.
@@ -127,32 +192,44 @@ func stage1SkillRequests(cityPath string, cfg *config.City, stderr io.Writer) []
 		cityCat := loadCatalog(rigName)
 		desired := materialize.EffectiveSet(cityCat, agentCat)
 
-		// Resolve the agent's scope root to an absolute path. Use the
-		// un-canonicalized form here so the materializer writes into
-		// the operator-intended location (e.g., /city/rigs/fe even
-		// when it's a symlink to /private/city/...). canonicalisation
-		// happens at comparison time inside MaterializeAgent via
-		// EvalSymlinks, so owner-root matching still works.
-		scopeRoot := resolveAgentScopeRoot(agent, cityPath, cfg.Rigs)
-		if !filepath.IsAbs(scopeRoot) {
-			scopeRoot = filepath.Join(cityPath, scopeRoot)
-		}
-		sinkDir := filepath.Join(scopeRoot, vendor)
-
 		owned := append([]string{}, cityCat.OwnedRoots...)
 		if agentCat.OwnedRoot != "" {
 			owned = append(owned, agentCat.OwnedRoot)
 		}
-		if len(desired) == 0 && len(owned) == 0 {
+
+		g := groups[sinkDir]
+		if g == nil {
+			g = &sinkGroup{byName: make(map[string]materialize.SkillEntry)}
+			groups[sinkDir] = g
+			order = append(order, sinkDir)
+		}
+		g.agents = append(g.agents, agent.QualifiedName())
+		for _, e := range desired {
+			if _, dup := g.byName[e.Name]; !dup {
+				g.byName[e.Name] = e
+			}
+		}
+		g.owned = append(g.owned, owned...)
+	}
+
+	reqs := make([]stage1SkillRequest, 0, len(order))
+	for _, sinkDir := range order {
+		g := groups[sinkDir]
+		desired := make([]materialize.SkillEntry, 0, len(g.byName))
+		for _, e := range g.byName {
+			desired = append(desired, e)
+		}
+		sort.Slice(desired, func(i, j int) bool { return desired[i].Name < desired[j].Name })
+		if len(desired) == 0 && len(g.owned) == 0 {
 			continue
 		}
-
 		reqs = append(reqs, stage1SkillRequest{
-			Agent: agent.QualifiedName(),
+			Agent: strings.Join(g.agents, ", "),
 			Request: materialize.Request{
 				SinkDir:          sinkDir,
+				Owner:            skillSinkOwner(cityPath),
 				Desired:          desired,
-				OwnedRoots:       owned,
+				OwnedRoots:       g.owned,
 				LegacyNames:      materialize.LegacyStubNames(),
 				LegacyOwnedRoots: materialize.LegacyOwnedRootsFor(cityPath),
 			},
@@ -162,8 +239,8 @@ func stage1SkillRequests(cityPath string, cfg *config.City, stderr io.Writer) []
 }
 
 // checkSkillCollisions runs the skill-collision validator before
-// materialization. Two agents sharing the same (scope-root, vendor)
-// sink cannot both provide an agent-local skill under the same name
+// materialization. Two agents sharing the same provider-global sink
+// cannot both provide an agent-local skill under the same name
 // — one of them would overwrite the other's symlink with a different
 // target. Returns a formatted error suitable for direct display to
 // the operator; nil when there are no collisions.

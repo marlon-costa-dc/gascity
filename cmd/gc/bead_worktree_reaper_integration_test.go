@@ -328,3 +328,68 @@ func TestReapClosedBeadWorktrees_SkipsOpenBead(t *testing.T) {
 		t.Fatalf("worktree for open bead %s was removed: %v", wt, err)
 	}
 }
+
+// addRigNativeWorktree creates a per-bead worktree at <rig>/worktrees/<beadID>,
+// the location formulas use inside the registered project, with its
+// creation-age signal backdated past the freshness quarantine.
+func addRigNativeWorktree(t *testing.T, rigRoot, beadID string) string {
+	t.Helper()
+	wtPath := filepath.Join(rigRoot, "worktrees", beadID)
+	if err := os.MkdirAll(filepath.Dir(wtPath), 0o755); err != nil {
+		t.Fatalf("mkdir rig-native worktree parent: %v", err)
+	}
+	mustGit(t, rigRoot, "worktree", "add", "-b", "wt-"+beadID, wtPath)
+	backdateWorktreeGitFile(t, wtPath, 24*time.Hour)
+	return wtPath
+}
+
+// TestReapClosedBeadWorktrees_ReapsIdleRigNativeWorktree proves the scope
+// extension: a per-bead worktree under <rig>/worktrees/ (inside the registered
+// project, created by formulas) is reaped under the same judgment as the
+// city-owned .gc/worktrees/<rig>/ population when its bead is closed, the
+// tree is clean and nothing is live.
+func TestReapClosedBeadWorktrees_ReapsIdleRigNativeWorktree(t *testing.T) {
+	cityPath, rigRoot := initReapRig(t)
+	wt := addRigNativeWorktree(t, rigRoot, "ga-native1")
+	store := beads.NewMemStoreFrom(1, []beads.Bead{{ID: "ga-native1", Status: "closed"}}, nil)
+	cfg := reapTestConfig(rigRoot)
+	injectLiveness(t, liveWorktreeState{scanned: true}) // scanned, but no live cwds
+
+	var stderr bytes.Buffer
+	report := reapClosedBeadWorktrees(cityPath, cfg, map[string]beads.Store{reapTestRigName: store}, nil, false, events.Discard, nil, &stderr)
+
+	if len(report.Reaped) != 1 || report.Reaped[0].BeadID != "ga-native1" {
+		t.Fatalf("Reaped = %+v, want exactly ga-native1\nstderr:\n%s", report.Reaped, stderr.String())
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Fatalf("worktree %s still present after reap (stat err=%v)", wt, err)
+	}
+}
+
+// TestReapClosedBeadWorktrees_ProtectsDirtyRigNativeWorktree proves the
+// discardability judgment is the same for the rig-native population: a
+// closed-bead worktree under <rig>/worktrees/ with uncommitted changes is
+// protected, never removed.
+func TestReapClosedBeadWorktrees_ProtectsDirtyRigNativeWorktree(t *testing.T) {
+	cityPath, rigRoot := initReapRig(t)
+	wt := addRigNativeWorktree(t, rigRoot, "ga-native2")
+	if err := os.WriteFile(filepath.Join(wt, "dirty.txt"), []byte("uncommitted\n"), 0o644); err != nil {
+		t.Fatalf("write dirty file: %v", err)
+	}
+	store := beads.NewMemStoreFrom(1, []beads.Bead{{ID: "ga-native2", Status: "closed"}}, nil)
+	cfg := reapTestConfig(rigRoot)
+	injectLiveness(t, liveWorktreeState{scanned: true})
+
+	var stderr bytes.Buffer
+	report := reapClosedBeadWorktrees(cityPath, cfg, map[string]beads.Store{reapTestRigName: store}, nil, false, events.Discard, nil, &stderr)
+
+	if len(report.Reaped) != 0 {
+		t.Fatalf("dirty worktree reaped: %+v", report.Reaped)
+	}
+	if len(report.Protected) != 1 || !strings.Contains(report.Protected[0].Reason, "unsafe git state") {
+		t.Fatalf("Protected = %+v, want one unsafe-git-state protection", report.Protected)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("protected worktree %s was removed: %v", wt, err)
+	}
+}

@@ -14,70 +14,44 @@ import (
 	"github.com/gastownhall/gascity/internal/materialize"
 )
 
-// citySentinel is the ScopeRoot marker used for city-scoped groupings.
-// The validator operates on an in-memory *config.City and does not know
-// the filesystem path of the city root; callers that want to substitute
-// a real path (e.g. the doctor check) can do so when formatting errors.
-const citySentinel = "<city>"
-
-// SkillCollision describes an agent-local skill name provided by two
-// or more agents whose skills materialize into the same scope root and
-// the same on-disk sink. Providers are grouped by resolved sink, not by
-// name: distinct providers that share a sink (codex and pi both use
-// .agents/skills) collide with each other.
+// SkillCollision describes an agent-local skill name provided by two or
+// more agents whose skills materialize into the same provider-global sink.
 type SkillCollision struct {
-	// ScopeRoot is the scope root the colliding agents materialize
-	// into. For rig-scoped agents this is the rig's configured path
-	// (which may be relative to the city root). For city-scoped
-	// agents this is the sentinel "<city>".
-	ScopeRoot string
+	// SinkDir is the provider-global skills directory the colliding
+	// agents materialize into (materialize.GlobalSink).
+	SinkDir string
 	// Vendor names one provider contributing to the collision — the
-	// one belonging to the first agent in AgentNames. Grouping is by
-	// resolved sink, so when providers share a sink the other
-	// contributors' providers may differ; this field exists to give
-	// operator-facing messages a concrete provider to name.
+	// one belonging to the first agent in AgentNames.
 	Vendor string
 	// SkillName is the colliding agent-local skill name.
 	SkillName string
 	// AgentNames lists, in sorted order, every agent providing the
-	// same agent-local skill name into this (ScopeRoot, sink) pair.
+	// same agent-local skill name into this sink.
 	AgentNames []string
 }
 
-// ValidateSkillCollisions groups agents by (scope-root, resolved sink),
-// builds the multi-map agent-local-skill-name → [agent-names], and
+// ValidateSkillCollisions groups agents by their resolved provider-global
+// sink, builds the multi-map agent-local-skill-name → [agent-names], and
 // returns one SkillCollision entry per name with more than one agent.
 // Returns nil when there are no collisions. The sink comes from
-// materialize.VendorSink, so this gate stays in step with what the
-// materializer actually writes — including providers that share a sink.
+// materialize.GlobalSink, so this gate stays in step with what the
+// materializer actually writes.
 //
-// Scope-root derivation mirrors the spec:
-//   - agent.Scope == "city" → scope root = city sentinel
-//   - agent.Scope == "rig"  → scope root = rig path (from agent.Dir
-//     looked up in cfg.Rigs); if no matching rig is found the agent's
-//     Dir is used as-is (supports inline agents with a custom Dir)
-//   - empty scope is treated as "rig" (the default)
+// Scope no longer separates agents: every agent of a provider writes the
+// same user-global directory. Providers with distinct sinks do not
+// collide. Agents whose provider resolves to no sink contribute nothing,
+// and neither do agents with no SkillsDir or an empty one.
 //
-// Agents whose provider resolves to no sink contribute nothing — they
-// have nowhere to collide. Agents with no SkillsDir or whose SkillsDir
-// holds no skills also contribute nothing.
-//
-// Collisions are returned sorted by (ScopeRoot, Vendor, SkillName) so
-// tests and user-facing output are stable.
+// Collisions are returned sorted by (SinkDir, Vendor, SkillName) so tests
+// and user-facing output are stable.
 func ValidateSkillCollisions(cfg *config.City) []SkillCollision {
 	if cfg == nil || len(cfg.Agents) == 0 {
 		return nil
 	}
 
-	rigPath := make(map[string]string, len(cfg.Rigs))
-	for _, rig := range cfg.Rigs {
-		rigPath[rig.Name] = rig.Path
-	}
-
-	type bucketKey struct{ scope, sink string }
-	// buckets: scope+sink → skillName → agent name → that agent's
-	// provider (kept so the collision can name a concrete provider).
-	buckets := make(map[bucketKey]map[string]map[string]string)
+	// buckets: sink → skillName → agent name → that agent's provider
+	// (kept so the collision can name a concrete provider).
+	buckets := make(map[string]map[string]map[string]string)
 
 	for i := range cfg.Agents {
 		a := &cfg.Agents[i]
@@ -97,15 +71,8 @@ func ValidateSkillCollisions(cfg *config.City) []SkillCollision {
 		if family := config.BuiltinFamily(vendor, cfg.Providers); family != "" {
 			vendor = family
 		}
-		sink, ok := materialize.VendorSink(vendor)
+		sink, ok := materialize.GlobalSink(vendor)
 		if !ok {
-			continue
-		}
-
-		scope := scopeRootFor(a, rigPath)
-		if scope == "" {
-			// Rig-scoped agent without a resolvable rig — skip. It
-			// can't contribute a concrete sink anyway.
 			continue
 		}
 
@@ -114,11 +81,10 @@ func ValidateSkillCollisions(cfg *config.City) []SkillCollision {
 			continue
 		}
 
-		key := bucketKey{scope: scope, sink: sink}
-		bucket := buckets[key]
+		bucket := buckets[sink]
 		if bucket == nil {
 			bucket = make(map[string]map[string]string)
-			buckets[key] = bucket
+			buckets[sink] = bucket
 		}
 		for _, name := range names {
 			agents := bucket[name]
@@ -131,7 +97,7 @@ func ValidateSkillCollisions(cfg *config.City) []SkillCollision {
 	}
 
 	var collisions []SkillCollision
-	for key, bucket := range buckets {
+	for sink, bucket := range buckets {
 		for skillName, agents := range bucket {
 			if len(agents) < 2 {
 				continue
@@ -142,7 +108,7 @@ func ValidateSkillCollisions(cfg *config.City) []SkillCollision {
 			}
 			sort.Strings(names)
 			collisions = append(collisions, SkillCollision{
-				ScopeRoot: key.scope,
+				SinkDir: sink,
 				// Deterministic: the provider of the first agent
 				// in sorted order.
 				Vendor:     agents[names[0]],
@@ -153,8 +119,8 @@ func ValidateSkillCollisions(cfg *config.City) []SkillCollision {
 	}
 
 	sort.Slice(collisions, func(i, j int) bool {
-		if collisions[i].ScopeRoot != collisions[j].ScopeRoot {
-			return collisions[i].ScopeRoot < collisions[j].ScopeRoot
+		if collisions[i].SinkDir != collisions[j].SinkDir {
+			return collisions[i].SinkDir < collisions[j].SinkDir
 		}
 		if collisions[i].Vendor != collisions[j].Vendor {
 			return collisions[i].Vendor < collisions[j].Vendor
@@ -162,39 +128,6 @@ func ValidateSkillCollisions(cfg *config.City) []SkillCollision {
 		return collisions[i].SkillName < collisions[j].SkillName
 	})
 	return collisions
-}
-
-// scopeRootFor returns the scope-root key for an agent. Empty scope is
-// treated as rig-scoped per the spec. Rig-scoped agents resolve their
-// rig by Dir against cfg.Rigs; if no rig matches, Dir is used as-is
-// (inline-agent case). Rig-scoped agents with empty Dir collapse to
-// the city sentinel — which is defensive; a well-formed expanded
-// config always stamps Dir = rigName for rig-scoped agents.
-func scopeRootFor(a *config.Agent, rigPath map[string]string) string {
-	scope := a.Scope
-	if scope == "" {
-		scope = "rig"
-	}
-	switch scope {
-	case "city":
-		return citySentinel
-	case "rig":
-		if a.Dir == "" {
-			// No rig stamped — fall back to city sentinel so we
-			// at least bucket the agent somewhere. In practice
-			// pack expansion sets Dir for rig-scoped agents.
-			return citySentinel
-		}
-		if path, ok := rigPath[a.Dir]; ok && path != "" {
-			return path
-		}
-		return a.Dir
-	default:
-		// Unknown scope values are validated elsewhere
-		// (config.ValidateAgents). Treat as rig for best-effort
-		// bucketing.
-		return a.Dir
-	}
 }
 
 // listAgentLocalSkills returns the sorted list of skill names under the

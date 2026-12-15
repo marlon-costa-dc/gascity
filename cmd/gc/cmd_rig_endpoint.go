@@ -258,7 +258,7 @@ func doRigSetEndpoint(fs fsys.FS, cityPath, rigName string, opts rigEndpointOpti
 		writeRigEndpointRollbackError(fs, stderr, snapshots, "canonicalizing metadata", err)
 		return 1
 	}
-	if err := ensureCanonicalScopeConfig(fs, rig.Path, targetState); err != nil {
+	if err := ensureCanonicalScopeConfig(fs, rigBeadsDir(rig), targetState); err != nil {
 		writeRigEndpointRollbackError(fs, stderr, snapshots, "writing canonical config", err)
 		return 1
 	}
@@ -403,8 +403,20 @@ func requestedRigEndpointState(rig config.Rig, currentState, cityState contract.
 	return state
 }
 
-func ensureCanonicalScopeConfig(fs fsys.FS, scopeRoot string, state contract.ConfigState) error {
-	beadsDir := filepath.Join(scopeRoot, ".beads")
+// rigBeadsDir returns the .beads directory of a rig's bead store. The store
+// can live outside the checkout (Rig.store_dir, city-owned): every canonical
+// writer must target it, never the checkout's .beads.
+func rigBeadsDir(rig config.Rig) string {
+	if dir := strings.TrimSpace(rig.EffectiveStoreDir()); dir != "" {
+		return dir
+	}
+	return filepath.Join(rig.Path, ".beads")
+}
+
+// ensureCanonicalScopeConfig writes the canonical config into beadsDir, the
+// scope's bead store directory (which may live outside the checkout), never
+// into the checkout itself.
+func ensureCanonicalScopeConfig(fs fsys.FS, beadsDir string, state contract.ConfigState) error {
 	if err := ensureBeadsDir(fs, beadsDir); err != nil {
 		return err
 	}

@@ -545,8 +545,23 @@ func canonicalScopeDoltTarget(cityPath, scopeRoot string) (contract.DoltConnecti
 	if err != nil {
 		return contract.DoltConnectionTarget{}, false, err
 	}
+	// City-wide probes have no worker environment. Only the registered
+	// store root may inherit when a checkout carries identity alone.
 	if resolved.Kind != contract.ScopeConfigAuthoritative {
-		return contract.DoltConnectionTarget{}, false, nil
+		if samePath(cityPath, scopeRoot) {
+			return contract.DoltConnectionTarget{}, false, nil
+		}
+		cfg, err := loadCityConfigWithoutBuiltinPackRefresh(cityPath)
+		if err != nil {
+			return contract.DoltConnectionTarget{}, false, err
+		}
+		rig := rigConfigForScopeRoot(cityPath, scopeRoot, cfg.Rigs)
+		if rig == nil || !samePath(resolveStoreScopeRoot(cityPath, rig.EffectiveStoreRoot()), scopeRoot) {
+			return contract.DoltConnectionTarget{}, false, nil
+		}
+		if name := strings.TrimSpace(os.Getenv("GC_RIG")); name != "" && name != rig.Name {
+			return contract.DoltConnectionTarget{}, false, fmt.Errorf("GC_RIG=%q contradicts registered rig %q", name, rig.Name)
+		}
 	}
 	target, err := contract.ResolveDoltConnectionTarget(fsys.OSFS{}, cityPath, scopeRoot)
 	if err != nil {

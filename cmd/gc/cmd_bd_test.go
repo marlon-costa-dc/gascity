@@ -3549,3 +3549,53 @@ printf '{"id":"gc-1","status":"in_progress"}\n'
 		t.Fatalf("warning = %q, want one line naming ignored BD_BIN %q", msg, stale)
 	}
 }
+
+// TestBdScopeFallbackTargetRejectsCwdRigContradiction pins the measured
+// 2026-12-13 case where `cd ~/gc` with GC_RIG=aihub created a bead in the
+// aihub store: an inherited GC_RIG never outranks the scope the working
+// directory proves.
+func TestBdScopeFallbackTargetRejectsCwdRigContradiction(t *testing.T) {
+	cityDir := t.TempDir()
+	rigA := filepath.Join(cityDir, "rigs", "a")
+	rigB := filepath.Join(cityDir, "rigs", "b")
+	for _, dir := range []string{rigA, rigB} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.City{Rigs: []config.Rig{
+		{Name: "a", Path: rigA, Prefix: "aa"},
+		{Name: "b", Path: rigB, Prefix: "bb"},
+	}}
+	cityTarget := execStoreTarget{ScopeRoot: cityDir, ScopeKind: "city", Prefix: "ga"}
+
+	t.Run("city root with GC_RIG is an error", func(t *testing.T) {
+		t.Chdir(cityDir)
+		t.Setenv("GC_RIG", "a")
+		_, _, err := bdScopeFallbackTarget(cfg, cityDir, cityTarget, []string{"list"})
+		if err == nil || !strings.Contains(err.Error(), "city root") {
+			t.Fatalf("bdScopeFallbackTarget() error = %v, want a city-root contradiction", err)
+		}
+	})
+
+	t.Run("another rig cwd with GC_RIG is an error", func(t *testing.T) {
+		t.Chdir(rigB)
+		t.Setenv("GC_RIG", "a")
+		_, _, err := bdScopeFallbackTarget(cfg, cityDir, cityTarget, []string{"list"})
+		if err == nil || !strings.Contains(err.Error(), `belongs to rig "b"`) {
+			t.Fatalf("bdScopeFallbackTarget() error = %v, want a rig contradiction", err)
+		}
+	})
+
+	t.Run("matching rig keeps GC_RIG", func(t *testing.T) {
+		t.Chdir(rigA)
+		t.Setenv("GC_RIG", "a")
+		target, _, err := bdScopeFallbackTarget(cfg, cityDir, cityTarget, []string{"list"})
+		if err != nil {
+			t.Fatalf("bdScopeFallbackTarget() error = %v", err)
+		}
+		if target.ScopeKind != "rig" || target.RigName != "a" {
+			t.Fatalf("bdScopeFallbackTarget() = %+v, want rig a", target)
+		}
+	})
+}

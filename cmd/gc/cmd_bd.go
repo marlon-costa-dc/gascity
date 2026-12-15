@@ -1335,6 +1335,22 @@ func bdScopeFallbackTarget(cfg *config.City, cityPath string, cityTarget execSto
 	gcRigDiscarded := ""
 	if gcRig := strings.TrimSpace(os.Getenv("GC_RIG")); gcRig != "" {
 		if rig, ok := rigByName(cfg, gcRig); ok && strings.TrimSpace(rig.Path) != "" {
+			// The controller sets GC_RIG for every rig agent, but an inherited
+			// value must never outrank the scope the working directory proves.
+			// Measured 2026-12-13: `cd ~/gc` with GC_RIG=aihub created a bead
+			// in the aihub store. A contradiction is an explicit error; an
+			// unresolvable cwd (polecat worktrees) keeps GC_RIG as the answer.
+			cwdRig, cwdOk, err := bdRigFromCwd(cfg, cityPath)
+			if err != nil {
+				return execStoreTarget{}, "", err
+			}
+			cwd, _ := os.Getwd()
+			switch {
+			case cwdOk && !samePath(cwdRig.Path, rig.Path):
+				return execStoreTarget{}, "", fmt.Errorf("GC_RIG=%q names rig %q, but the working directory belongs to rig %q", gcRig, rig.Name, cwdRig.Name)
+			case !cwdOk && samePath(cwd, cityPath):
+				return execStoreTarget{}, "", fmt.Errorf("GC_RIG=%q names rig %q, but the working directory is the city root", gcRig, rig.Name)
+			}
 			return bdRigScopeTarget(cityPath, rig), "", nil
 		}
 		gcRigDiscarded = gcRig

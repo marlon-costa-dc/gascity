@@ -107,6 +107,7 @@ func TestCmdWorktreeEnsureAgentFlagAttemptsMaterialization(t *testing.T) {
 
 func TestCmdWorktreeEnsureAgentMaterializesSkillsAndKeepsJSONPure(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	cityDir := t.TempDir()
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_HOME", t.TempDir())
@@ -134,13 +135,16 @@ func TestCmdWorktreeEnsureAgentMaterializesSkillsAndKeepsJSONPure(t *testing.T) 
 	if err := json.Unmarshal(stdout.Bytes(), &v); err != nil {
 		t.Fatalf("stdout is not a single JSON document: %v\nstdout: %q", err, stdout.String())
 	}
-	link := filepath.Join(wt, ".claude", "skills", "core.gc-work")
+	link := filepath.Join(home, ".claude", "skills", "core.gc-work")
 	info, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("lstat(%s): %v; stderr: %s", link, err, stderr.String())
 	}
 	if info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("%s is not a symlink", link)
+	}
+	if _, err := os.Lstat(filepath.Join(wt, ".claude", "skills")); !os.IsNotExist(err) {
+		t.Fatalf("worktree checkout received a skill sink, lstat err = %v", err)
 	}
 }
 

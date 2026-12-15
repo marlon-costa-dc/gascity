@@ -186,20 +186,22 @@ func runWorktreeEnsure(opts worktreeCmdOpts, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if !opts.DryRun && opts.Agent != "" {
-		materializeWorktreeAgentSkills(opts.Agent, rep.Path, stderr)
+		materializeWorktreeAgentSkills(opts.Agent, stderr)
 	}
 	return writeWorktreeReport("ensure", rep, opts, stdout, stderr)
 }
 
 // materializeWorktreeAgentSkills best-effort materializes agent's skills
-// into path, reusing the same resolve-city/resolve-agent/materialize.Run
-// sequence the per-session PreStart hook drives via
-// `gc internal materialize-skills` (see materializeSkillsIntoWorkdir in
-// cmd_internal_materialize_skills.go). A failure at any step is logged to
-// stderr and never returned: worktree existence is ensure's postcondition,
-// not a materialized skill catalog. All materializer output goes to stderr
-// so stdout carries only the ensure report (and stays parseable under --json).
-func materializeWorktreeAgentSkills(agentName, path string, stderr io.Writer) {
+// into the provider-global sink, reusing the same
+// resolve-city/resolve-agent/materialize.Run sequence the per-session
+// PreStart hook drives via `gc internal materialize-skills` (see
+// materializeSkillsIntoWorkdir in cmd_internal_materialize_skills.go). The
+// worktree path is deliberately not a sink: skills live outside checkouts.
+// A failure at any step is logged to stderr and never returned: worktree
+// existence is ensure's postcondition, not a materialized skill catalog. All
+// materializer output goes to stderr so stdout carries only the ensure
+// report (and stays parseable under --json).
+func materializeWorktreeAgentSkills(agentName string, stderr io.Writer) {
 	cityPath, err := resolveCity()
 	if err != nil {
 		fmt.Fprintf(stderr, "gc worktree ensure: skill materialization skipped: city not found: %v\n", err) //nolint:errcheck
@@ -215,7 +217,7 @@ func materializeWorktreeAgentSkills(agentName, path string, stderr io.Writer) {
 		fmt.Fprintf(stderr, "gc worktree ensure: skill materialization skipped: unknown agent %q\n", agentName) //nolint:errcheck
 		return
 	}
-	if err := materializeSkillsIntoWorkdir(cfg, &agent, cityPath, path, nil, stderr, stderr); err != nil {
+	if err := materializeSkillsIntoWorkdir(cfg, &agent, cityPath, nil, stderr, stderr); err != nil {
 		fmt.Fprintln(stderr, "gc worktree ensure: skill materialization failed (see above)") //nolint:errcheck
 	}
 }

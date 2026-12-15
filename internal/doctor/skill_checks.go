@@ -61,15 +61,15 @@ func (c *SkillCollisionCheck) CanFix() bool { return false }
 func (c *SkillCollisionCheck) Fix(_ *CheckContext) error { return nil }
 
 // FormatSkillCollisions renders a user-facing multi-line message
-// describing every collision. cityPath substitutes for the "<city>"
-// sentinel when non-empty.
+// describing every collision. cityPath is accepted for call-site
+// compatibility; the sink directory is already absolute.
 //
 // Format per collision (matches engdocs/proposals/skill-materialization.md):
 //
-//	agent-local skill collision at scope root <path> (<vendor>):
+//	agent-local skill collision at sink <path> (<vendor>):
 //	  "<name>" is provided by both <agent1> and <agent2>
 //	  rename one of the colliding skills to resolve
-func FormatSkillCollisions(collisions []validation.SkillCollision, cityPath string) string {
+func FormatSkillCollisions(collisions []validation.SkillCollision, _ string) string {
 	if len(collisions) == 0 {
 		return ""
 	}
@@ -78,11 +78,7 @@ func FormatSkillCollisions(collisions []validation.SkillCollision, cityPath stri
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		scope := c.ScopeRoot
-		if scope == "<city>" && cityPath != "" {
-			scope = cityPath
-		}
-		fmt.Fprintf(&b, "agent-local skill collision at scope root %s (%s):\n", scope, c.Vendor)
+		fmt.Fprintf(&b, "agent-local skill collision at sink %s (%s):\n", c.SinkDir, c.Vendor)
 		fmt.Fprintf(&b, "  %q is provided by %s\n", c.SkillName, joinAgentsHuman(c.AgentNames))
 		b.WriteString("  rename one of the colliding skills to resolve")
 	}

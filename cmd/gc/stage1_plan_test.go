@@ -102,6 +102,7 @@ command = "other"
 }
 
 func TestPlanStage1SkillMaterializationReportsWithoutWriting(t *testing.T) {
+	home := isolateSkillGlobalDir(t)
 	cityPath := t.TempDir()
 	skillDir := filepath.Join(cityPath, "skills", "plan")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
@@ -119,7 +120,7 @@ func TestPlanStage1SkillMaterializationReportsWithoutWriting(t *testing.T) {
 
 	var stderr bytes.Buffer
 	lines := planStage1SkillMaterialization(cityPath, cfg, &stderr)
-	sink := filepath.Join(cityPath, ".claude", "skills")
+	sink := filepath.Join(home, ".claude", "skills")
 	if got := strings.Join(lines, "\n"); got != "link 1 skill in "+sink {
 		t.Fatalf("plan = %q (stderr %q)", got, stderr.String())
 	}

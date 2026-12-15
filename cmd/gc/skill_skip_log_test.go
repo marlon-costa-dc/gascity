@@ -36,10 +36,11 @@ func runStage1ForSkipTest(t *testing.T, cityPath string, cfg *config.City, stder
 // its reason changes, and again after a pass that no longer skips the path.
 func TestStage1SkillSkipReportsOncePerEpisode(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	t.Setenv("GC_HOME", t.TempDir())
 	t.Setenv("GC_DEBUG", "")
 	cityPath, cfg := stage1SkipTestCity(t)
-	sink := filepath.Join(cityPath, ".claude", "skills", "plan")
+	sink := filepath.Join(home, ".claude", "skills", "plan")
 	if err := os.MkdirAll(sink, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -91,10 +92,11 @@ func TestStage1SkillSkipReportsOncePerEpisode(t *testing.T) {
 
 func TestStage1SkillSkipReportsEveryPassUnderGCDebug(t *testing.T) {
 	clearGCEnv(t)
+	home := isolateSkillGlobalDir(t)
 	t.Setenv("GC_HOME", t.TempDir())
 	t.Setenv("GC_DEBUG", "1")
 	cityPath, cfg := stage1SkipTestCity(t)
-	if err := os.MkdirAll(filepath.Join(cityPath, ".claude", "skills", "plan"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, ".claude", "skills", "plan"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var stderr bytes.Buffer

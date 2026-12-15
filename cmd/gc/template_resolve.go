@@ -565,32 +565,32 @@ func resolveTemplate(p *agentBuildParams, cfgAgent *config.Agent, qualifiedName 
 
 	// Step 9b: Append the assigned-skills appendix when the agent
 	// has a vendor sink, hasn't opted out, AND the runtime actually
-	// delivers the skills to the session workdir. The appendix claims
-	// "these skills are materialized in your provider's skill
-	// directory and load automatically" — that claim has to match
-	// reality, so we gate on the same availability conditions as
-	// materialization itself:
+	// delivers the skills. The appendix claims "these skills are
+	// materialized in your provider's skill directory and load
+	// automatically" — that claim has to match reality, so we gate on
+	// the same availability conditions as materialization itself:
 	//
-	//   - Stage-1-eligible runtime + workdir == scope root: stage 1
-	//     wrote the sink into the scope root the agent sees.
-	//   - Stage-2-eligible runtime (regardless of workdir): the
-	//     session PreStart invokes `gc internal materialize-skills`
-	//     into the session workdir before the agent starts.
+	//   - Stage-1-eligible runtime: the controller wrote the
+	//     provider-global sink, which the session reads regardless of
+	//     its workdir.
+	//   - Stage-2-eligible runtime: the session PreStart invokes
+	//     `gc internal materialize-skills` against the same global
+	//     sink before the agent starts.
 	//
-	// Agents for which neither path delivers (ACP, k8s, hybrid,
-	// subprocess with WorkDir ≠ scope root — because subprocess
-	// doesn't execute PreStart) get no appendix; we'd be lying to
-	// them. Discovered via the pass-1 Codex review.
+	// Agents for which neither path delivers (ACP, k8s, hybrid) get no
+	// appendix; we'd be lying to them. Discovered via the pass-1 Codex
+	// review.
 	if !suppressStartupPrompt && effectiveInjectAssignedSkills(cfgAgent) {
 		wsProvider := ""
 		if p.workspace != nil {
 			wsProvider = p.workspace.Provider
 		}
 		provider := effectiveAgentProviderFamily(cfgAgent, wsProvider, p.providers)
-		if _, ok := materialize.VendorSink(provider); ok {
-			scopeRoot := agentScopeRoot(cfgAgent, p.cityPath, p.rigs)
-			canonWorkDir := canonicaliseFilePath(workDir, p.cityPath)
-			stage1Delivers := canStage1Materialize(materializationRT, cfgAgent) && canonWorkDir == scopeRoot
+		if _, ok := materialize.GlobalSink(provider); ok {
+			// Stage 1 writes the provider-global sink, which no longer
+			// depends on the session workdir; stage 2 reconciles the same
+			// sink before the agent command runs.
+			stage1Delivers := canStage1Materialize(materializationRT, cfgAgent)
 			stage2Delivers := isStage2EligibleSession(materializationRT, cfgAgent)
 			if stage1Delivers || stage2Delivers {
 				var agentCat materialize.AgentCatalog
