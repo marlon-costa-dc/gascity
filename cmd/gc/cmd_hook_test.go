@@ -143,6 +143,7 @@ work_query = "kill -9 $$"
 	}
 	t.Setenv("GC_CITY", cityDir)
 	t.Setenv("GC_TEMPLATE", "worker")
+	t.Setenv("GC_AGENT", "worker")
 	t.Setenv("GC_SESSION_ID", "sess-hook-123")
 	t.Setenv("GC_SESSION_NAME", "worker-1")
 

@@ -357,6 +357,21 @@ func cmdHookWithOptions(args []string, opts hookCommandOptions, stdout, stderr i
 		hasSessionContext := strings.TrimSpace(os.Getenv("GC_SESSION_NAME")) != "" ||
 			strings.TrimSpace(os.Getenv("GC_SESSION_ID")) != ""
 		if template != "" && hasSessionContext {
+			if agentName == "" {
+				// A shell that carries the template and session context but
+				// neither GC_AGENT nor GC_ALIAS has lost its identity: a
+				// managed session is always stamped with both at spawn.
+				// Measured after an opencode server restart mid-session, where
+				// fresh shells kept GC_TEMPLATE/GC_SESSION_ID/GC_SESSION_NAME
+				// and reported GC_AGENT/GC_RIG/GC_ALIAS empty (bead gct-rgazp).
+				// Substituting the template here would run work queries and a
+				// claim under an identity this shell never proved, and bd reads
+				// an empty --assignee as no filter, serving unassigned beads
+				// that belong to other seats. Refuse instead of guessing.
+				fmt.Fprintf(stderr, "gc hook: session identity lost: GC_AGENT and GC_ALIAS are both empty (GC_TEMPLATE=%q GC_SESSION_ID=%q GC_SESSION_NAME=%q); refusing to run under a guessed identity\n", //nolint:errcheck // best-effort stderr
+					template, strings.TrimSpace(os.Getenv("GC_SESSION_ID")), strings.TrimSpace(os.Getenv("GC_SESSION_NAME")))
+				return 1
+			}
 			agentName = template
 			sessionTemplateContext = true
 		}

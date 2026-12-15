@@ -607,6 +607,7 @@ func TestHookCommandRendersDefaultWorkQueryTimeoutAsExitTwo(t *testing.T) {
 	}
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GC_TEMPLATE", "worker")
+	t.Setenv("GC_AGENT", "worker")
 	t.Setenv("GC_SESSION_NAME", "worker-session")
 
 	var stdout, stderr bytes.Buffer

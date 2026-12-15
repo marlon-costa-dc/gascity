@@ -395,10 +395,6 @@ filegroup(
 filegroup(
     name = "repo_source_tree",
     srcs = [
-        ":Makefile",
-        ":TESTING.md",
-        ":go.mod",
-        ":root_extras",
         "//cmd:bazel_repo_srcs",
         "//cmd/gc:bazel_repo_srcs",
         "//cmd/gc-osc7501:bazel_repo_srcs",
@@ -651,6 +647,7 @@ filegroup(
         "//test/acceptance/tier_c:bazel_repo_srcs",
         "//test/acceptance/tutorial_goldens:bazel_repo_srcs",
         "//test/acceptance/worker_inference:bazel_repo_srcs",
+        "//test/acceptance/wrappers:bazel_repo_srcs",
         "//test/containerhost:bazel_repo_srcs",
         "//test/conversationlane:bazel_repo_srcs",
         "//test/conversationlane/fakeclaude:bazel_repo_srcs",
@@ -686,6 +683,10 @@ filegroup(
         "//tools/nogo/analyzers/v2purity:bazel_repo_srcs",
         "//tools/nogo/analyzers/worklegs:bazel_repo_srcs",
         "//tools/nogo/nolinttest:bazel_repo_srcs",
+        ":go.mod",
+        ":Makefile",
+        ":TESTING.md",
+        ":root_extras",
     ],
     visibility = ["//visibility:public"],
 )
@@ -694,7 +695,6 @@ filegroup(
 filegroup(
     name = "repo_go_srcs",
     srcs = [
-        ":schemas_embed.go",
         "//cmd:bazel_go_srcs",
         "//cmd/gc:bazel_go_srcs",
         "//cmd/gc-osc7501:bazel_go_srcs",
@@ -947,6 +947,7 @@ filegroup(
         "//test/acceptance/tier_c:bazel_go_srcs",
         "//test/acceptance/tutorial_goldens:bazel_go_srcs",
         "//test/acceptance/worker_inference:bazel_go_srcs",
+        "//test/acceptance/wrappers:bazel_go_srcs",
         "//test/containerhost:bazel_go_srcs",
         "//test/conversationlane:bazel_go_srcs",
         "//test/conversationlane/fakeclaude:bazel_go_srcs",
@@ -982,6 +983,7 @@ filegroup(
         "//tools/nogo/analyzers/v2purity:bazel_go_srcs",
         "//tools/nogo/analyzers/worklegs:bazel_go_srcs",
         "//tools/nogo/nolinttest:bazel_go_srcs",
+        ":schemas_embed.go",
     ],
     visibility = ["//visibility:public"],
 )
@@ -1242,6 +1244,7 @@ filegroup(
         "//test/acceptance/tier_c:bazel_go_test_srcs",
         "//test/acceptance/tutorial_goldens:bazel_go_test_srcs",
         "//test/acceptance/worker_inference:bazel_go_test_srcs",
+        "//test/acceptance/wrappers:bazel_go_test_srcs",
         "//test/containerhost:bazel_go_test_srcs",
         "//test/conversationlane:bazel_go_test_srcs",
         "//test/conversationlane/fakeclaude:bazel_go_test_srcs",
