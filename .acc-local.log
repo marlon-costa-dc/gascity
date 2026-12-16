@@ -1,0 +1,125 @@
+mise WARN  unknown field in ~/.config/mise/config.toml:6:1: settings.trusted
+(06:02:08) [32mINFO: [0mCurrent date is 2026-12-04
+(06:02:08) [32mComputing main repo mapping:[0m 
+(06:02:08) [32mLoading:[0m 
+(06:02:08) [32mLoading:[0m 0 packages loaded
+(06:02:08) [35mWARNING: [0mBuild option --define has changed, discarding analysis cache (this can be expensive, see https://bazel.build/advanced/performance/iteration-speed).
+(06:02:08) [32mAnalyzing:[0m target //test/acceptance:beads_topology_matrix_test (0 packages loaded, 0 targets configured)
+(06:02:08) [32mAnalyzing:[0m target //test/acceptance:beads_topology_matrix_test (0 packages loaded, 0 targets configured)
+
+(06:02:10) [32mAnalyzing:[0m target //test/acceptance:beads_topology_matrix_test (3 packages loaded, 10695 targets configured)
+
+(06:02:10) [32mINFO: [0mAnalyzed target //test/acceptance:beads_topology_matrix_test (3 packages loaded, 10772 targets configured).
+(06:02:11) [32m[1,380 / 3,059][0m GoStdlib external/rules_go+/stdlib_/pkg; 0s linux-sandbox
+(06:02:22) [32m[1,381 / 3,059][0m [Prepa] GoCompilePkg internal/testpolicy/waiverclock/waiverclock.a
+(06:02:23) [32m[1,421 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_vitess/go/vt/log/log.a; 0s linux-sandbox ... (397 actions, 20 running)
+(06:02:24) [32m[1,484 / 3,059][0m GoCompilePkg external/gazelle++go_deps+net_pgregory_rapid/rapid.a; 0s linux-sandbox ... (359 actions, 21 running)
+(06:02:25) [32m[1,567 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/sql/encodings/encodings.a; 0s linux-sandbox ... (327 actions, 21 running)
+(06:02:26) [32m[1,660 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/sql/encodings/encodings.a; 1s linux-sandbox ... (263 actions, 21 running)
+(06:02:27) [32m[1,734 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/sql/encodings/encodings.a; 2s linux-sandbox ... (210 actions, 21 running)
+(06:02:28) [32m[1,803 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/sql/encodings/encodings.a; 3s linux-sandbox ... (170 actions, 20 running)
+(06:02:29) [32m[1,842 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_icu_regex/internal/icu/icu.a; 1s linux-sandbox ... (148 actions, 21 running)
+(06:02:30) [32m[1,874 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_icu_regex/internal/icu/icu.a; 2s linux-sandbox ... (132 actions, 21 running)
+(06:02:31) [32m[1,909 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_icu_regex/internal/icu/icu.a; 3s linux-sandbox ... (124 actions, 21 running)
+(06:02:32) [32m[1,939 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 4s linux-sandbox ... (121 actions, 21 running)
+(06:02:33) [32m[1,992 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 5s linux-sandbox ... (97 actions, 21 running)
+(06:02:34) [32m[2,047 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 6s linux-sandbox ... (75 actions, 20 running)
+(06:02:35) [32m[2,075 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 7s linux-sandbox ... (63 actions, 21 running)
+(06:02:36) [32m[2,108 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 8s linux-sandbox ... (68 actions, 20 running)
+(06:02:37) [32m[2,122 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 9s linux-sandbox ... (67 actions, 21 running)
+(06:02:39) [32m[2,153 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 10s linux-sandbox ... (61 actions, 21 running)
+(06:02:40) [32m[2,186 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 11s linux-sandbox ... (51 actions, 21 running)
+(06:02:41) [32m[2,212 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 13s linux-sandbox ... (34 actions, 21 running)
+(06:02:42) [32m[2,246 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 14s linux-sandbox ... (37 actions, 21 running)
+(06:02:43) [32m[2,299 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 15s linux-sandbox ... (33 actions, 20 running)
+(06:02:44) [32m[2,338 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 16s linux-sandbox ... (25 actions, 20 running)
+(06:02:45) [32m[2,357 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 17s linux-sandbox ... (46 actions, 21 running)
+(06:02:46) [32m[2,374 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 18s linux-sandbox ... (40 actions, 21 running)
+(06:02:47) [32m[2,378 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 19s linux-sandbox ... (38 actions, 20 running)
+(06:02:48) [32m[2,409 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 20s linux-sandbox ... (29 actions, 20 running)
+(06:02:49) [32m[2,419 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 21s linux-sandbox ... (23 actions, 20 running)
+(06:02:50) [32m[2,439 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 22s linux-sandbox ... (33 actions, 21 running)
+(06:02:51) [32m[2,460 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 23s linux-sandbox ... (29 actions, 21 running)
+(06:02:52) [32m[2,484 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 24s linux-sandbox ... (31 actions, 21 running)
+(06:02:53) [32m[2,518 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 25s linux-sandbox ... (57 actions, 20 running)
+(06:02:54) [32m[2,531 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 26s linux-sandbox ... (47 actions, 21 running)
+(06:02:55) [32m[2,544 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 27s linux-sandbox ... (35 actions, 21 running)
+(06:02:56) [32m[2,577 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 28s linux-sandbox ... (18 actions, 17 running)
+(06:02:57) [32m[2,597 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 29s linux-sandbox ... (7 actions, 6 running)
+(06:02:58) [32m[2,609 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 30s linux-sandbox ... (6 actions, 5 running)
+(06:02:59) [32m[2,615 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 31s linux-sandbox ... (24 actions, 21 running)
+(06:03:01) [32m[2,630 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 32s linux-sandbox ... (17 actions, 16 running)
+(06:03:02) [32m[2,655 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 33s linux-sandbox ... (11 actions, 10 running)
+(06:03:03) [32m[2,686 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 35s linux-sandbox ... (8 actions, 7 running)
+(06:03:04) [32m[2,703 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 36s linux-sandbox ... (36 actions, 20 running)
+(06:03:05) [32m[2,722 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_gozstd/gozstd.a; 37s linux-sandbox ... (42 actions, 21 running)
+(06:03:06) [32m[2,759 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_vitess/go/vt/sqlparser/sqlparser.a; 8s linux-sandbox ... (34 actions, 20 running)
+(06:03:07) [32m[2,776 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_vitess/go/vt/sqlparser/sqlparser.a; 9s linux-sandbox ... (35 actions, 20 running)
+(06:03:08) [32m[2,787 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_vitess/go/vt/sqlparser/sqlparser.a; 10s linux-sandbox ... (32 actions, 20 running)
+(06:03:09) [32m[2,801 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_vitess/go/vt/sqlparser/sqlparser.a; 11s linux-sandbox ... (27 actions, 21 running)
+(06:03:10) [32m[2,829 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_vitess/go/vt/sqlparser/sqlparser.a; 12s linux-sandbox ... (7 actions, 6 running)
+(06:03:11) [32m[2,843 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_vitess/go/vt/sqlparser/sqlparser.a; 14s linux-sandbox ... (2 actions, 1 running)
+(06:03:12) [32m[2,849 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_vitess/go/mysql/mysql.a; 0s linux-sandbox ... (3 actions, 1 running)
+(06:03:14) [32m[2,857 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/sql/sql.a; 1s linux-sandbox ... (2 actions, 1 running)
+(06:03:15) [32m[2,870 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_steveyegge_beads/internal/storage/issueops/issueops.a; 1s linux-sandbox ... (3 actions running)
+(06:03:16) [32m[2,871 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_steveyegge_beads/internal/storage/issueops/issueops.a; 2s linux-sandbox ... (3 actions, 2 running)
+(06:03:17) [32m[2,878 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/sql/types/types.a; 3s linux-sandbox ... (4 actions, 3 running)
+(06:03:18) [32m[2,886 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_dolt_go/store/nbs/nbs.a; 1s linux-sandbox ... (4 actions, 3 running)
+(06:03:19) [32m[2,893 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_dolt_go/store/nbs/nbs.a; 2s linux-sandbox ... (7 actions, 6 running)
+(06:03:20) [32m[2,899 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/sql/variables/variables.a; 2s linux-sandbox ... (9 actions, 4 running)
+(06:03:21) [32m[2,911 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/memory/memory.a; 1s linux-sandbox ... (4 actions, 3 running)
+(06:03:23) [32m[2,925 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/sql/plan/plan.a; 1s linux-sandbox ... (2 actions running)
+(06:03:24) [32m[2,929 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/sql/memo/memo.a; 0s linux-sandbox ... (3 actions running)
+(06:03:25) [32m[2,936 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_dolt_go/libraries/doltcore/dbfactory/dbfactory.a; 0s linux-sandbox ... (4 actions, 3 running)
+(06:03:26) [32m[2,941 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/sql/analyzer/analyzer.a; 0s linux-sandbox ... (2 actions, 1 running)
+(06:03:27) [32m[2,946 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_go_mysql_server/sql/analyzer/analyzer.a; 1s linux-sandbox ... (3 actions, 2 running)
+(06:03:28) [32m[2,958 / 3,059][0m [Prepa] GoCompilePkg external/gazelle++go_deps+com_github_dolthub_dolt_go/libraries/doltcore/sqle/index/index.a
+(06:03:29) [32m[2,966 / 3,059][0m [Prepa] GoCompilePkg external/gazelle++go_deps+com_github_dolthub_dolt_go/libraries/doltcore/merge/merge.a
+(06:03:31) [32m[2,968 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_dolt_go/libraries/doltcore/sqle/writer/writer.a; 0s linux-sandbox ... (6 actions running)
+(06:03:32) [32m[2,975 / 3,059][0m [Prepa] GoCompilePkg external/gazelle++go_deps+com_github_dolthub_dolt_go/libraries/doltcore/sqle/dtables/dtables.a
+(06:03:33) [32m[2,977 / 3,059][0m [Prepa] GoCompilePkg external/gazelle++go_deps+com_github_dolthub_dolt_go/libraries/doltcore/sqle/sqle.a
+(06:03:34) [32m[2,978 / 3,059][0m [Prepa] GoCompilePkg external/gazelle++go_deps+com_github_dolthub_dolt_go/libraries/doltcore/table/untyped/sqlexport/sqlexport.a ... (3 actions, 0 running)
+(06:03:36) [32m[2,984 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_dolt_go/cmd/dolt/commands/engine/engine.a; 0s linux-sandbox
+(06:03:37) [32m[2,985 / 3,059][0m GoCompilePkg external/gazelle++go_deps+com_github_dolthub_dolt_go/cmd/dolt/commands/commands.a; 0s linux-sandbox
+(06:03:38) [32m[2,986 / 3,059][0m [Prepa] GoCompilePkg external/gazelle++go_deps+com_github_dolthub_driver_v2/driver.a
+(06:03:39) [32m[2,988 / 3,059][0m [Prepa] GoCompilePkg external/gazelle++go_deps+com_github_steveyegge_beads/beads.a
+(06:03:41) [32m[2,990 / 3,059][0m [Prepa] GoCompilePkg internal/nudgequeue/nudgequeue.a ... (3 actions, 0 running)
+(06:03:42) [32m[3,002 / 3,059][0m GoCompilePkg internal/opjournal/opjournal.a; 1s linux-sandbox ... (5 actions running)
+(06:03:43) [32m[3,009 / 3,059][0m GoCompilePkg internal/config/config.a; 0s linux-sandbox
+(06:03:44) [32m[3,037 / 3,059][0m GoCompilePkg internal/session/session.a; 0s linux-sandbox ... (2 actions running)
+(06:03:45) [32m[3,047 / 3,059][0m GoCompilePkg internal/worker/worker.a; 0s linux-sandbox ... (4 actions, 3 running)
+(06:03:47) [32m[3,053 / 3,059][0m GoLink test/acceptance/acceptance_test_/acceptance_test; 1s linux-sandbox ... (2 actions running)
+(06:03:51) [32m[3,054 / 3,059][0m GoLink test/acceptance/acceptance_test_/acceptance_test; 5s linux-sandbox ... (2 actions, 1 running)
+(06:03:53) [32m[3,054 / 3,059][0m GoLink test/acceptance/acceptance_test_/acceptance_test; 7s linux-sandbox ... (2 actions running)
+(06:04:01) [32m[3,055 / 3,059][0m GoCompilePkg cmd/gc/gc.a; 9s linux-sandbox ... (2 actions, 1 running)
+(06:04:02) [32m[3,056 / 3,059][0m GoCompilePkg cmd/gc/gc.a; 10s linux-sandbox
+(06:04:12) [32m[3,056 / 3,059][0m GoCompilePkg cmd/gc/gc.a; 20s linux-sandbox
+(06:04:14) [32m[3,057 / 3,059][0m GoLink cmd/gc/gc_/gc; 0s linux-sandbox
+(06:04:24) [32m[3,057 / 3,059][0m GoLink cmd/gc/gc_/gc; 11s linux-sandbox
+(06:04:33) [32m[3,058 / 3,059][0m [Prepa] runfiles for //test/acceptance:beads_topology_matrix_test
+(06:04:35) [32m[3,059 / 3,060][0m Testing //test/acceptance:beads_topology_matrix_test; 1s linux-sandbox
+(06:04:44) [32m[3,059 / 3,060][0m Testing //test/acceptance:beads_topology_matrix_test; 11s linux-sandbox
+(06:05:14) [32m[3,059 / 3,060][0m Testing //test/acceptance:beads_topology_matrix_test; 41s linux-sandbox
+(06:06:02) [31m[1mFAIL: [0m//test/acceptance:beads_topology_matrix_test (Exit 1) (see /home/marlonsc/.cache/bazel/_bazel_marlonsc/a43d3147d2407adabe3a7c4a7d0eab45/execroot/_main/bazel-out/k8-fastbuild/testlogs/test/acceptance/beads_topology_matrix_test/test.log)
+(06:06:02) [32m[3,059 / 3,060][0m 1 / 1 tests, [31m[1m1 failed[0m;[0m Testing //test/acceptance:beads_topology_matrix_test; 88s linux-sandbox
+(06:06:02) [32mINFO: [0mFrom Testing //test/acceptance:beads_topology_matrix_test:
+==================== Test output for //test/acceptance:beads_topology_matrix_test:
+[mysql] 2026/12/04 09:04:51 packets.go:58 unexpected EOF
+--- FAIL: TestBeadsInitTopologyMatrix (85.76s)
+    --- FAIL: TestBeadsInitTopologyMatrix/M1-proxied-local (85.71s)
+        beads_topology_matrix_test.go:42: M1-proxied-local — the default: no selector at all, bd owns a proxy and its Dolt child
+        --- FAIL: TestBeadsInitTopologyMatrix/M1-proxied-local/init-shape (5.00s)
+            beads_topology_matrix_test.go:59: read M1 database project identity: invalid connection
+FAIL
+================================================================================
+(06:06:02) [32mINFO: [0mFound 1 test target...
+Target //test/acceptance:beads_topology_matrix_test up-to-date:
+  bazel-bin/test/acceptance/beads_topology_matrix_test
+(06:06:02) [32mINFO: [0mElapsed time: 235.418s, Critical Path: 231.75s
+(06:06:02) [32mINFO: [0m1685 processes: 1375 action cache hit, 6 internal, 1679 linux-sandbox.
+(06:06:02) [32mINFO: [0mBuild completed, 1 test FAILED, 1685 total actions
+//test/acceptance:beads_topology_matrix_test                             [0m[31m[1mFAILED[0m in 88.8s
+  /home/marlonsc/.cache/bazel/_bazel_marlonsc/a43d3147d2407adabe3a7c4a7d0eab45/execroot/_main/bazel-out/k8-fastbuild/testlogs/test/acceptance/beads_topology_matrix_test/test.log
+
+Executed 1 out of 1 test: [0m[31m[1m1 fails locally[0m.
+[0mEXIT=3

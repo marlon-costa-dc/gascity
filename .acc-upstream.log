@@ -1,0 +1,37 @@
+mise WARN  unknown field in ~/.config/mise/config.toml:6:1: settings.trusted
+(06:06:48) [32mINFO: [0mCurrent date is 2026-12-04
+(06:06:48) [32mComputing main repo mapping:[0m 
+(06:06:48) [32mLoading:[0m 
+(06:06:48) [32mLoading:[0m 0 packages loaded
+(06:06:49) [32mAnalyzing:[0m target //test/acceptance:beads_topology_matrix_test (1 packages loaded, 0 targets configured)
+(06:06:49) [32mAnalyzing:[0m target //test/acceptance:beads_topology_matrix_test (1 packages loaded, 0 targets configured)
+
+(06:06:49) [32mINFO: [0mAnalyzed target //test/acceptance:beads_topology_matrix_test (2 packages loaded, 62 targets configured).
+(06:06:50) [32m[2,823 / 2,824][0m Testing //test/acceptance:beads_topology_matrix_test; 1s linux-sandbox
+(06:06:51) [31m[1mFAIL: [0m//test/acceptance:beads_topology_matrix_test (Exit 2) (see /home/marlonsc/.cache/bazel/_bazel_marlonsc/a43d3147d2407adabe3a7c4a7d0eab45/execroot/_main/bazel-out/k8-fastbuild/testlogs/test/acceptance/beads_topology_matrix_test/test.log)
+(06:06:51) [32m[2,823 / 2,824][0m 1 / 1 tests, [31m[1m1 failed[0m;[0m Testing //test/acceptance:beads_topology_matrix_test; 2s linux-sandbox
+(06:06:51) [32mINFO: [0mFrom Testing //test/acceptance:beads_topology_matrix_test:
+==================== Test output for //test/acceptance:beads_topology_matrix_test:
+panic: acceptance: bd schema skew: /home/marlonsc/.cache/bazel/_bazel_marlonsc/a43d3147d2407adabe3a7c4a7d0eab45/sandbox/linux-sandbox/6357/execroot/_main/bazel-out/k8-fastbuild/bin/test/acceptance/beads_topology_matrix_test.runfiles/+http_archive+bd_bin_v1_3_4/bd tops out at schema v66, 8 migration(s) behind the beads library linked into gc (v74).
+	The acceptance matrix cannot characterize a topology through a mismatched pair — on the external shapes it shows up as a gc store fallback or as bd locked out of its own database, not as a version error.
+	Build bd from the module this tree pins:
+	  GOFLAGS=-mod=mod go build -o <path>/bd github.com/steveyegge/beads/cmd/bd
+	then point GC_ACCEPTANCE_BD_BIN at it
+
+goroutine 1 [running]:
+test/acceptance/acceptance_test_test.TestMain(0x2f7182c2ec80)
+	test/acceptance/init_lifecycle_test.go:67 +0x385
+main.main()
+	bazel-out/k8-fastbuild/bin/test/acceptance/acceptance_test_/testmain.go:394 +0x347
+================================================================================
+(06:06:51) [32mINFO: [0mFound 1 test target...
+Target //test/acceptance:beads_topology_matrix_test up-to-date:
+  bazel-bin/test/acceptance/beads_topology_matrix_test
+(06:06:52) [32mINFO: [0mElapsed time: 3.487s, Critical Path: 2.30s
+(06:06:52) [32mINFO: [0m6 processes: 6 action cache hit, 5 internal, 1 linux-sandbox.
+(06:06:52) [32mINFO: [0mBuild completed, 1 test FAILED, 6 total actions
+//test/acceptance:beads_topology_matrix_test                             [0m[31m[1mFAILED[0m in 2.2s
+  /home/marlonsc/.cache/bazel/_bazel_marlonsc/a43d3147d2407adabe3a7c4a7d0eab45/execroot/_main/bazel-out/k8-fastbuild/testlogs/test/acceptance/beads_topology_matrix_test/test.log
+
+Executed 1 out of 1 test: [0m[31m[1m1 fails locally[0m.
+[0m
