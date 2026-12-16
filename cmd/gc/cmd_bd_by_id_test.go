@@ -1155,8 +1155,10 @@ func TestBdByIDSurfaceResolvesOneStoreNotAProviderPerOperation(t *testing.T) {
 	// probing bindings the plan had retired. A raw count of Get calls cannot pin
 	// this (the claim and update paths legitimately re-read the resolved bead),
 	// so the pin is on the seam.
-	if counts["cliByIDBindingOwner"] != 1 {
-		t.Errorf("%s calls cliByIDBindingOwner %d time(s), want exactly 1: residence is decided by storeref's plan, once, not by a probe this file keeps of its own", file, counts["cliByIDBindingOwner"])
+	// The surface carries the literal-selector intent, so it enters the seam
+	// through cliByIDBindingOwnerIntent; cliByIDBindingOwner is its id-only form.
+	if owners := counts["cliByIDBindingOwner"] + counts["cliByIDBindingOwnerIntent"]; owners != 1 {
+		t.Errorf("%s calls the cliByIDBindingOwner seam %d time(s), want exactly 1: residence is decided by storeref's plan, once, not by a probe this file keeps of its own", file, owners)
 	}
 }
 
