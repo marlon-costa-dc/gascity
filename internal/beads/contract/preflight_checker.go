@@ -52,6 +52,11 @@ type PreflightChecker struct {
 	FS fsys.FS
 	// Provider is the already-resolved beads provider name from configuration.
 	Provider string
+	// CityPath is the path of the city owning the scope, when known. It lets the
+	// identity check distinguish a city (or proxied) scope from a rig scope for
+	// scope-type-aware messaging. Empty means "unknown" and treats the scope as
+	// a rig for messaging purposes.
+	CityPath string
 	// BDContext reads bd context state for the scope.
 	BDContext func(scope string) (PreflightBDContext, error)
 	// DatabaseProjectID reads the authoritative database _project_id for the scope.
@@ -386,11 +391,15 @@ func (c PreflightChecker) scopeConfigIsLegacyMinimal(scope string) bool {
 	if files == nil {
 		files = fsys.OSFS{}
 	}
-	cfg, ok, err := ReadConfigState(files, filepath.Join(scope, ".beads", "config.yaml"))
-	if err != nil || !ok {
+	cityRoot := strings.TrimSpace(c.CityPath)
+	if cityRoot == "" {
+		cityRoot = scope
+	}
+	resolved, err := ResolveScopeConfigState(files, cityRoot, scope, "")
+	if err != nil {
 		return false
 	}
-	return IsLegacyMinimalEndpointConfig(cfg)
+	return resolved.Kind == ScopeConfigLegacyMinimal
 }
 
 func (c PreflightChecker) checkIdentityMatch(scope string, metadata preflightMetadata) PreflightCheckResult {
@@ -415,7 +424,10 @@ func (c PreflightChecker) checkIdentityMatch(scope string, metadata preflightMet
 		// than claiming a confirmation the control plane cannot make, so the
 		// scope stays native-eligible without a false proof. A local endpoint,
 		// whose probe should have succeeded, still degrades so its genuine probe
-		// failure is not silently ignored.
+		// failure is not silently ignored. On Windows a provider-owned direct
+		// scope may still expose a probe target even when its config is
+		// legacy-minimal, so the legacy-minimal message below applies only when
+		// no probe target was available (err == nil with no confirmed id).
 		if c.DeferIdentityToNativeOpen != nil && c.DeferIdentityToNativeOpen(scope) {
 			return NewPreflightCheckResult(PreflightCheckIdentityMatch, PreflightCheckPass, "database identity deferred to native-open verification (external endpoint)", details)
 		}
@@ -424,8 +436,15 @@ func (c PreflightChecker) checkIdentityMatch(scope string, metadata preflightMet
 		// honestly report a project_id match or mismatch. Degrade (WARN) with
 		// the concrete repair instead of claiming a confirmation that was never
 		// made — or, worse, a FAIL that blames metadata for a condition that is
-		// really the missing endpoint declaration.
-		if c.scopeConfigIsLegacyMinimal(scope) {
+		// really the missing endpoint declaration. Only when there was no probe
+		// target at all: a probe that ran and failed keeps the generic
+		// "could not be confirmed" wording so a genuine probe failure is not
+		// mislabelled as a missing endpoint.
+		noProbeTarget := err == nil && (!ok || strings.TrimSpace(details.DBProjectID) == "")
+		if noProbeTarget && c.scopeConfigIsLegacyMinimal(scope) {
+			if c.CityPath != "" && filepath.Clean(c.CityPath) == filepath.Clean(scope) {
+				return NewPreflightCheckResult(PreflightCheckIdentityMatch, PreflightCheckWarn, "scope config legacy-minimal: no endpoint declared (city or proxied scope; expected, no repair needed)", details)
+			}
 			return NewPreflightCheckResult(PreflightCheckIdentityMatch, PreflightCheckWarn, "scope config legacy-minimal: no endpoint declared; declare an endpoint with `gc rig set-endpoint <rig> --inherit` or store it in the city", details)
 		}
 		return NewPreflightCheckResult(PreflightCheckIdentityMatch, PreflightCheckWarn, "database project_id could not be confirmed", details)

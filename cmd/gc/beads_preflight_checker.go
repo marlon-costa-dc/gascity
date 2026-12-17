@@ -27,6 +27,7 @@ func newBeadsPreflightChecker(cityPath, provider string, cfg *config.City) contr
 	return contract.PreflightChecker{
 		FS:                         fsys.OSFS{},
 		Provider:                   provider,
+		CityPath:                   cityPath,
 		BDContext:                  preflightBDContextReader(cityPath),
 		DatabaseProjectID:          preflightDatabaseProjectIDReader(cityPath),
 		DeferIdentityToNativeOpen:  preflightIdentityDeferredReader(cityPath),
