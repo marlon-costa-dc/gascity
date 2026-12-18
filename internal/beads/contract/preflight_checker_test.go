@@ -303,7 +303,59 @@ func TestPreflightRespectsSkipOverrideAsRecoveryOnly(t *testing.T) {
 }
 
 func TestPreflightWarnsWhenScopeConfigIsLegacyMinimal(t *testing.T) {
-	scope := "/city"
+	tests := []struct {
+		name        string
+		cityPath    string
+		probeErr    error
+		wantSummary string
+		wantRepair  bool
+	}{
+		{
+			name:        "rig scope cites the repair command",
+			wantSummary: "legacy-minimal",
+			wantRepair:  true,
+		},
+		{
+			name:        "city scope does not suggest a rig repair",
+			cityPath:    "/city",
+			wantSummary: "city scope",
+		},
+		{
+			name:        "failed probe keeps the generic wording",
+			probeErr:    errors.New("dial dolt"),
+			wantSummary: "could not be confirmed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scope := "/city"
+			checker := testLegacyMinimalPreflightChecker(t, scope)
+			checker.CityPath = tt.cityPath
+			checker.DatabaseProjectID = func(string) (string, bool, error) {
+				return "", false, tt.probeErr
+			}
+
+			result, err := checker.Check(scope)
+			if err != nil {
+				t.Fatalf("Check() error = %v", err)
+			}
+
+			assertCheckState(t, result, PreflightCheckIdentityMatch, PreflightCheckWarn)
+			check := findPreflightCheck(t, result, PreflightCheckIdentityMatch)
+			if !strings.Contains(check.Summary, tt.wantSummary) {
+				t.Fatalf("identity summary = %q, want it to cite %q", check.Summary, tt.wantSummary)
+			}
+			if gotRepair := strings.Contains(check.Summary, "gc rig set-endpoint"); gotRepair != tt.wantRepair {
+				t.Fatalf("identity summary = %q, repair command present = %v, want %v", check.Summary, gotRepair, tt.wantRepair)
+			}
+		})
+	}
+}
+
+// testLegacyMinimalPreflightChecker builds a checker whose scope carries a
+// bd-owned legacy-minimal config (no endpoint declared at all).
+func testLegacyMinimalPreflightChecker(t *testing.T, scope string) PreflightChecker {
+	t.Helper()
 	fs := fsys.NewFake()
 	fs.Dirs[filepath.Join(scope, ".beads")] = true
 	fs.Files[filepath.Join(scope, ".beads", "metadata.json")] = []byte(preflightMetadataJSON(`{
@@ -312,37 +364,19 @@ func TestPreflightWarnsWhenScopeConfigIsLegacyMinimal(t *testing.T) {
 		"dolt_database": "gascity",
 		"project_id": "metadata-id"
 	}`))
-	// Legacy-minimal scope: no endpoint declared at all.
 	fs.Files[filepath.Join(scope, ".beads", "config.yaml")] = []byte("")
-	checker := PreflightChecker{
+	return PreflightChecker{
 		FS:                  fs,
 		Provider:            "bd",
 		BeadsLibraryVersion: "1.0.4",
 		BDContext: func(string) (PreflightBDContext, error) {
 			return PreflightBDContext{Backend: "dolt", DoltMode: "server", BDVersion: "1.0.4"}, nil
 		},
-		DatabaseProjectID: func(string) (string, bool, error) {
-			return "", false, errors.New("dial dolt")
-		},
 		SchemaLatestVersion:        1,
 		SchemaLatestIgnoredVersion: 1,
 		DatabaseSchemaCursors: func(string) (PreflightSchemaCursors, bool, error) {
 			return PreflightSchemaCursors{Main: 1, Ignored: 1, IgnoredChecked: true}, true, nil
 		},
-	}
-
-	result, err := checker.Check(scope)
-	if err != nil {
-		t.Fatalf("Check() error = %v", err)
-	}
-
-	assertCheckState(t, result, PreflightCheckIdentityMatch, PreflightCheckWarn)
-	check := findPreflightCheck(t, result, PreflightCheckIdentityMatch)
-	if !strings.Contains(strings.ToLower(check.Summary), "legacy-minimal") {
-		t.Fatalf("identity summary = %q, want it to cite legacy-minimal", check.Summary)
-	}
-	if !strings.Contains(check.Summary, "gc rig set-endpoint") {
-		t.Fatalf("identity summary = %q, want it to cite the repair command", check.Summary)
 	}
 }
 
