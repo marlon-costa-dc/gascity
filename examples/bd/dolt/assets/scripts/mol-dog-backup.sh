@@ -91,22 +91,38 @@ scope_bd_bounded() {
 scope_database() {
     local out
     local db
+    local store_dir
     local err_file
     err_file=$(mktemp)
-    out=$(scope_bd_bounded "$BACKUP_BD_TIMEOUT_SECS" sql --csv "SELECT DATABASE()" 2>"$err_file") || {
+    out=$(scope_bd_bounded "$BACKUP_BD_TIMEOUT_SECS" --readonly dolt show --json 2>"$err_file") || {
         printf '%s %s' "$(cat "$err_file" 2>/dev/null)" "$out"
         rm -f "$err_file"
         return 1
     }
     rm -f "$err_file"
-    db=$(printf '%s\n' "$out" | tail -n 1 | tr -d '\r')
+    if ! db=$(jq -er '.database | strings' <<<"$out"); then
+        printf 'bd dolt show did not report a database'
+        return 1
+    fi
     case "$db" in
         '' | -* | *[!A-Za-z0-9_-]*)
             printf 'bd reported an unusable database name: %s' "$db"
             return 1
             ;;
     esac
-    printf '%s' "$db"
+    if ! store_dir=$(jq -er '
+        if .embedded == true then
+            .data_dir | strings | select(startswith("/") and (test("[\\t\\r\\n]") | not))
+        elif .embedded == false and .connection_ok == true then
+            ""
+        else
+            empty
+        end
+    ' <<<"$out"); then
+        printf 'bd dolt show did not identify a readable store for %s' "$db"
+        return 1
+    fi
+    printf '%s\t%s' "$db" "$store_dir"
 }
 
 same_path() {
@@ -427,7 +443,7 @@ FAILED=0
 UNSUPPORTED=0
 FAILED_DBS=""
 FAILED_DETAILS=""
-VISITED_DBS=""
+VISITED_STORES=""
 
 while IFS= read -r SCOPE_SPEC; do
     [ -n "$SCOPE_SPEC" ] || continue
@@ -439,8 +455,8 @@ while IFS= read -r SCOPE_SPEC; do
             SCOPE_LABEL="rig:$SCOPE_RIG"
             ;;
     esac
-    if ! db=$(scope_database); then
-        case "$db" in
+    if ! identity=$(scope_database); then
+        case "$identity" in
             *"only supported for bd-backed beads providers"*)
                 # Not a bd store (file- or exec-backed): nothing to back up here.
                 echo "backup: $SCOPE_LABEL is not a bd bead store; skipped" >&2
@@ -450,24 +466,36 @@ while IFS= read -r SCOPE_SPEC; do
         esac
         TOTAL=$((TOTAL + 1))
         append_failed_db "$SCOPE_LABEL(unreachable)"
-        append_failed_detail "$SCOPE_LABEL" "$db"
+        append_failed_detail "$SCOPE_LABEL" "$identity"
         outcome_scope_skipped "$SCOPE_LABEL" "bead store unreachable"
         continue
     fi
+    IFS=$'\t' read -r db store_dir <<<"$identity"
     database_selected "$db" || continue
+    store_key="$db"
+    artifact_name="$db"
+    if [ -n "$store_dir" ]; then
+        store_key="$store_dir"
+        # A single artifact directory keeps the backup health walk able to
+        # see its manifest. @ separates this namespace from database names.
+        artifact_name="embedded@city"
+        if [ -n "$SCOPE_RIG" ]; then
+            artifact_name="embedded@rig-$SCOPE_RIG"
+        fi
+    fi
     case "
-$VISITED_DBS
+$VISITED_STORES
 " in
         *"
-$db
+$store_key
 "*) continue ;;
     esac
-    VISITED_DBS="${VISITED_DBS}${db}
+    VISITED_STORES="${VISITED_STORES}${store_key}
 "
     TOTAL=$((TOTAL + 1))
 
     dest_rc=0
-    dest_detail=$(ensure_backup_destination "$db") || dest_rc=$?
+    dest_detail=$(ensure_backup_destination "$artifact_name") || dest_rc=$?
     if [ "$dest_rc" -eq 2 ]; then
         UNSUPPORTED=$((UNSUPPORTED + 1))
         echo "backup: $SCOPE_LABEL ($db): bd does not support backup for this scope's transport; skipped" >&2

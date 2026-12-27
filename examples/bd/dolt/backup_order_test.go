@@ -15,12 +15,13 @@ import (
 
 // backupFakeGC is a gc test double for mol-dog-backup.sh. It serves
 // `gc rig list --json` and the `gc bd --city C [--rig R] ...` verbs the backup
-// order uses (sql SELECT DATABASE(), backup status/init/sync), plus the mail
+// order uses (dolt show, backup status/init/sync), plus the mail
 // and nudge calls, and logs every call. Per-scope behavior is configured
 // through environment variables so one double covers every case:
 //
 //	FAKE_RIG_LIST_JSON       gc rig list --json output (default: no rigs)
 //	FAKE_SCOPE_DBS           "city=prod rig:api=apidb" (default city=prod)
+//	FAKE_EMBEDDED_SCOPES     scopes whose database is stored locally
 //	FAKE_NOT_BD_SCOPES       scopes gc refuses as not bd-backed (file provider)
 //	FAKE_UNREACHABLE_SCOPES  scopes whose bd calls fail
 //	FAKE_UNSUPPORTED_SCOPES  scopes where backup is refused (proxied, bd v1.3.0)
@@ -65,6 +66,7 @@ shift
 scope=city
 if [ "${1:-}" = "--city" ]; then shift 2; fi
 if [ "${1:-}" = "--rig" ]; then scope="rig:$2"; shift 2; fi
+if [ "${1:-}" = "--readonly" ]; then shift; fi
 case " ${FAKE_NOT_BD_SCOPES:-} " in
   *" $scope "*) printf 'gc bd: only supported for bd-backed beads providers (resolved "file" for %%s)\n' "$scope" >&2; exit 1 ;;
 esac
@@ -75,9 +77,14 @@ db=prod
 for pair in ${FAKE_SCOPE_DBS:-}; do
   case "$pair" in "$scope="*) db="${pair#*=}" ;; esac
 done
+config_key="$db"
+case " ${FAKE_EMBEDDED_SCOPES:-} " in *" $scope "*) config_key="$scope" ;; esac
 case "${1:-} ${2:-}" in
-  "sql --csv")
-    printf 'DATABASE()\n%%s\n' "$db"
+  "dolt show")
+    case " ${FAKE_EMBEDDED_SCOPES:-} " in
+      *" $scope "*) printf '{"database":"%%s","embedded":true,"data_dir":"/fixture/%%s"}\n' "$db" "$scope" ;;
+      *) printf '{"database":"%%s","embedded":false,"connection_ok":true}\n' "$db" ;;
+    esac
     ;;
   "backup "*)
     case " ${FAKE_UNSUPPORTED_SCOPES:-} " in
@@ -93,14 +100,14 @@ case "${1:-} ${2:-}" in
         esac
         configured=false
         case " ${FAKE_CONFIGURED_DBS:-} " in *" $db "*) configured=true ;; esac
-        [ -f "$state/$db.configured" ] && configured=true
+        [ -f "$state/$config_key.configured" ] && configured=true
         printf '{"backup":{},"dolt":{"configured":%%s}}\n' "$configured"
         ;;
       init)
         case " ${FAKE_INIT_FAIL_DBS:-} " in
           *" $db "*) printf 'Error: failed to add backup destination for %%s%%s\n' "$db" "${FAKE_FAILURE_DETAIL:+ $FAKE_FAILURE_DETAIL}" >&2; exit 1 ;;
         esac
-        printf '%%s\n' "$3" > "$state/$db.configured"
+        printf '%%s\n' "$3" > "$state/$config_key.configured"
         printf '{"backup_name":"default","backup_url":"%%s","initialized":true}\n' "$3"
         ;;
       sync)
@@ -203,6 +210,29 @@ func readBackupOutcome(t *testing.T, path string) (backupOutcome, bool) {
 		t.Fatalf("outcome file is not the typed declaration: %v\n%s", err, data)
 	}
 	return out, true
+}
+
+func TestBackupOrderSeparatesEmbeddedStoresWithTheSameDatabaseName(t *testing.T) {
+	cityPath := resolvedTempDir(t)
+	binDir := resolvedTempDir(t)
+	fake := writeBackupFakeGC(t, binDir)
+	out := mustRunBackupOrder(t, binDir, cityPath,
+		`FAKE_RIG_LIST_JSON={"rigs":[{"name":"first"},{"name":"second"}]}`,
+		"FAKE_SCOPE_DBS=city=prod rig:first=beads rig:second=beads",
+		"FAKE_EMBEDDED_SCOPES=rig:first rig:second",
+	)
+	if !strings.Contains(out, "synced: 3/3") {
+		t.Fatalf("expected all stores to sync, got %s", out)
+	}
+	log := fake.log(t)
+	for _, rig := range []string{"first", "second"} {
+		if !strings.Contains(log, "--rig "+rig+" backup sync --json") {
+			t.Errorf("no sync for embedded rig %s: %s", rig, log)
+		}
+		if _, err := os.Stat(filepath.Join(cityPath, ".dolt-backup", "embedded@rig-"+rig)); err != nil {
+			t.Errorf("backup directory for %s: %v", rig, err)
+		}
+	}
 }
 
 func TestBackupOrderSyncsEveryScopeThroughGCBdAndPublishesOffsite(t *testing.T) {

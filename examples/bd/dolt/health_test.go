@@ -2510,7 +2510,7 @@ func TestHealthUnmeasuredBackupFreshnessIsNotAHealthyVerdict(t *testing.T) {
 func TestHealthReportsStaleBackupPerDatabase(t *testing.T) {
 	cityPath := t.TempDir()
 	artifactDir := filepath.Join(cityPath, ".dolt-backup")
-	for _, db := range []string{"hq", "aa"} {
+	for _, db := range []string{"hq", "embedded@rig-aa"} {
 		if err := os.MkdirAll(filepath.Join(artifactDir, db), 0o755); err != nil {
 			t.Fatalf("mkdir %s: %v", db, err)
 		}
@@ -2523,7 +2523,7 @@ func TestHealthReportsStaleBackupPerDatabase(t *testing.T) {
 	if err := os.Chtimes(stale, staleAt, staleAt); err != nil {
 		t.Fatalf("chtimes: %v", err)
 	}
-	fresh := filepath.Join(artifactDir, "aa", "manifest")
+	fresh := filepath.Join(artifactDir, "embedded@rig-aa", "manifest")
 	if err := os.WriteFile(fresh, []byte("x"), 0o644); err != nil {
 		t.Fatalf("write aa manifest: %v", err)
 	}
@@ -2549,8 +2549,8 @@ func TestHealthReportsStaleBackupPerDatabase(t *testing.T) {
 	if !byName["hq"] {
 		t.Errorf("hq reported not stale at 20h; an operator cannot act on an aggregate that does not name the database\n%s", out)
 	}
-	if byName["aa"] {
-		t.Errorf("aa reported stale on a backup written just now\n%s", out)
+	if stale, found := byName["embedded@rig-aa"]; !found || stale {
+		t.Errorf("embedded rig backup written just now was not reported as fresh\n%s", out)
 	}
 }
 

@@ -175,6 +175,10 @@ for c in missing:
   coverage. It's operator-managed through gas-city, runs on a 6h
   cooldown rather than per-command, and is the one targeted by
   retention work in `gastownhall/gascity`.
+  The order reads the database identity with `bd dolt show --json` through
+  the selected scope. Embedded stores use their resolved data directory
+  for deduplication and a separate backup destination per scope when no
+  destination has been configured.
 - **Watch `gc doctor` for `dolt-noms-size` alongside this check.** Both
   surfaces grow together on busy cities; treating them as a single
   disk-pressure signal works better than reasoning about each in

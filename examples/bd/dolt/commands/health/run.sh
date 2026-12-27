@@ -350,8 +350,8 @@ backup_db_list=""
 now=$(date +%s)
 
 # A database is backup-eligible when the artifact directory holds a
-# same-named subdirectory, which is where the backup order points every remote
-# it configures (file://$BACKUP_ARTIFACT_DIR/<db>). This costs no dolt call, so
+# subdirectory named for its database or its embedded scope, which is where
+# the backup order points every remote it configures. This costs no dolt call, so
 # it stays inside the patrol's fork budget. An eligible database whose
 # directory holds no manifest yet is measured and reported stale: never
 # having been backed up is a known-bad state, not an unknown one.
@@ -366,9 +366,13 @@ if [ -d "$backup_artifact_dir" ]; then
     [ -d "$bdir" ] || continue
     bname="$(basename "$bdir")"
     case "$(printf '%s' "$bname" | tr '[:upper:]' '[:lower:]')" in information_schema|mysql|dolt_cluster|performance_schema|sys|__gc_probe) continue ;; esac
+    backup_name_token="$bname"
     case "$bname" in
+      embedded@city|embedded@rig-?*) backup_name_token="${bname#embedded@}" ;;
+    esac
+    case "$backup_name_token" in
       [A-Za-z0-9_]*)
-        case "$bname" in *[!A-Za-z0-9_-]*) continue ;; esac
+        case "$backup_name_token" in *[!A-Za-z0-9_-]*) continue ;; esac
         ;;
       *) continue ;;
     esac
