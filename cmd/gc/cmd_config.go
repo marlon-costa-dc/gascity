@@ -16,10 +16,15 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var configInspectionLoad = config.LoadOptions{InspectOnly: true, SkipRevisionSnapshot: true}
+
+func resolveConfigInspectionCity() (string, error) {
+	ctx, err := resolveContextMode(contextResolutionMode{cityOnly: true, inspectOnly: true})
+	return ctx.CityPath, err
+}
+
 func loadConfigCommandCityConfig(cityPath string) (*config.City, *config.Provenance, error) {
-	return loadResolvedCityConfig(filepath.Join(cityPath, "city.toml"), config.LoadOptions{
-		InspectOnly: true, SkipRevisionSnapshot: true,
-	}, extraConfigFiles...)
+	return loadResolvedCityConfig(filepath.Join(cityPath, "city.toml"), configInspectionLoad, extraConfigFiles...)
 }
 
 // loadCityConfigWithBuiltinPacks loads the city config after refreshing the
@@ -106,7 +111,7 @@ config element. Use -f to layer additional config files.`,
 // doConfigShow loads city.toml (with includes) and dumps the resolved
 // config, validates it, or shows provenance.
 func doConfigShow(validate, showProvenance, asJSON bool, stdout, stderr io.Writer) int {
-	cityPath, err := resolveCityPathOnly()
+	cityPath, err := resolveConfigInspectionCity()
 	if err != nil {
 		fmt.Fprintf(stderr, "gc config show: %v\n", err) //nolint:errcheck // best-effort stderr
 		return 1
@@ -530,7 +535,7 @@ func collectLegacyGraphAssigneeErrors(
 // doConfigExplain shows the resolved config for agents with provenance
 // annotations showing where each value originated.
 func doConfigExplain(rigFilter, agentFilter string, stdout, stderr io.Writer) int {
-	cityPath, err := resolveCityPathOnly()
+	cityPath, err := resolveConfigInspectionCity()
 	if err != nil {
 		fmt.Fprintf(stderr, "gc config explain: %v\n", err) //nolint:errcheck // best-effort stderr
 		return 1
@@ -665,7 +670,7 @@ func explainAgent(w io.Writer, a *config.Agent, prov *config.Provenance) {
 // doConfigExplainProvider explains a single provider's resolved chain.
 // Emits human-readable output by default, or JSON when asJSON is true.
 func doConfigExplainProvider(providerName string, asJSON bool, stdout, stderr io.Writer) int {
-	cityPath, err := resolveCityPathOnly()
+	cityPath, err := resolveConfigInspectionCity()
 	if err != nil {
 		fmt.Fprintf(stderr, "gc config explain: %v\n", err) //nolint:errcheck
 		return 1
