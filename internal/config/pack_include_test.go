@@ -286,7 +286,7 @@ func TestValidateInstalledRemoteCacheLockedMemoizesSuccess(t *testing.T) {
 	t.Cleanup(func() { runRepoCacheGit = orig })
 
 	const source = "git@github.com:example/pack"
-	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit, false); err != nil {
+	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit, LoadOptions{}); err != nil {
 		t.Fatalf("first validate: %v", err)
 	}
 	first := calls
@@ -294,7 +294,7 @@ func TestValidateInstalledRemoteCacheLockedMemoizesSuccess(t *testing.T) {
 		t.Fatal("first validation should run git (rev-parse + status)")
 	}
 
-	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit, false); err != nil {
+	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit, LoadOptions{}); err != nil {
 		t.Fatalf("second validate: %v", err)
 	}
 	if calls != first {
@@ -309,7 +309,7 @@ func TestValidateInstalledRemoteCacheLockedMemoizesSuccess(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cacheDir, ".git", "index.lock"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit, false); err != nil {
+	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit, LoadOptions{}); err != nil {
 		t.Fatalf("post-.git-touch validate: %v", err)
 	}
 	if calls != first {
@@ -328,7 +328,7 @@ func TestValidateInstalledRemoteCacheLockedMemoizesSuccess(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cacheDir, ".git", "index"), []byte("idx2-longer"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit, false); err != nil {
+	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit, LoadOptions{}); err != nil {
 		t.Fatalf("third validate: %v", err)
 	}
 	if calls == first {
@@ -385,7 +385,7 @@ func TestResolvePackRefUsesLockedImportForGitHubTreeURL(t *testing.T) {
 	const ref = "https://github.com/example/packs/tree/main/gastown"
 	cityDir, cacheDir := setupLockedPackRefTest(t, ref)
 
-	got, err := resolvePackRef(ref, cityDir, cityDir, false)
+	got, err := resolvePackRef(ref, cityDir, cityDir, LoadOptions{})
 	if err != nil {
 		t.Fatalf("resolvePackRef: %v", err)
 	}
@@ -399,7 +399,7 @@ func TestResolvePackRefUsesLockedImportForRefRemoteInclude(t *testing.T) {
 	const ref = "git@github.com:example/packs//gastown#main"
 	cityDir, cacheDir := setupLockedPackRefTest(t, ref)
 
-	got, err := resolvePackRef(ref, cityDir, cityDir, false)
+	got, err := resolvePackRef(ref, cityDir, cityDir, LoadOptions{})
 	if err != nil {
 		t.Fatalf("resolvePackRef: %v", err)
 	}
@@ -418,7 +418,7 @@ func TestResolvePackRefFallsBackToIncludeCacheWhenUnlocked(t *testing.T) {
 	mustMkdirAll(t, cityDir, 0o755)
 
 	const ref = "https://github.com/example/packs/tree/main/gastown"
-	_, err := resolvePackRef(ref, cityDir, cityDir, false)
+	_, err := resolvePackRef(ref, cityDir, cityDir, LoadOptions{})
 	if err == nil {
 		t.Fatal("expected uncached include error for unlocked remote ref")
 	}
@@ -460,7 +460,7 @@ func TestResolveBundledSourceWithoutLockHitsFastPathOnPreMaterializedCache(t *te
 		t.Fatalf("MaterializeSyntheticRepo: %v", err)
 	}
 
-	got, ok, err := resolveBundledSourceWithoutLock(source, "", false)
+	got, ok, err := resolveBundledSourceWithoutLock(source, "", LoadOptions{})
 	if err != nil {
 		t.Fatalf("resolveBundledSourceWithoutLock: %v", err)
 	}

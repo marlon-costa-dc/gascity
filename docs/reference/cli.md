@@ -885,7 +885,10 @@ Inspect, validate, and debug the resolved city configuration.
 
 The config system supports multi-file composition with includes,
 packs, patches, and overrides. Use "show" to dump the resolved
-config and "explain" to see where each value originated.
+config and "explain" to see where each value originated. These
+commands inspect local files and installed packs without fetching,
+updating, or repairing a pack cache. Prepare packs explicitly with
+"gc import install" or "gc pack fetch" before inspecting them.
 
 ```
 gc config

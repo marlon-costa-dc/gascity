@@ -98,7 +98,7 @@ func parseGitHubTreeURL(s string) (source, subpath, ref string) {
 
 // resolvePackRef resolves a pack reference to a local directory.
 // Handles local paths, GitHub tree URLs, and git source//sub#ref URLs.
-func resolvePackRef(ref, declDir, cityRoot string, nonBlocking bool) (string, error) {
+func resolvePackRef(ref, declDir, cityRoot string, opts LoadOptions) (string, error) {
 	if isGitHubTreeURL(ref) || isRemoteInclude(ref) {
 		// parseRemoteInclude handles GitHub tree/blob URLs too
 		// (remotesource.Parse short-circuits to ParseGitHubTreeOrBlob),
@@ -123,7 +123,7 @@ func resolvePackRef(ref, declDir, cityRoot string, nonBlocking bool) (string, er
 			lockKeys = append(lockKeys, source)
 		}
 		for _, key := range lockKeys {
-			if cacheDir, ok, err := resolveLockedRemoteImport(key, cityRoot, nonBlocking); err != nil {
+			if cacheDir, ok, err := resolveLockedRemoteImport(key, cityRoot, opts); err != nil {
 				return "", err
 			} else if ok {
 				if subpath != "" {
@@ -152,7 +152,7 @@ type remoteImportLockEntry struct {
 	Commit string `toml:"commit"`
 }
 
-func resolveLockedRemoteImport(source, cityRoot string, nonBlocking bool) (string, bool, error) {
+func resolveLockedRemoteImport(source, cityRoot string, opts LoadOptions) (string, bool, error) {
 	lockPath := filepath.Join(cityRoot, "packs.lock")
 	data, err := os.ReadFile(lockPath)
 	if err != nil {
@@ -176,7 +176,7 @@ func resolveLockedRemoteImport(source, cityRoot string, nonBlocking bool) (strin
 		return "", false, err
 	}
 	cacheDir := filepath.Join(cacheRoot, RepoCacheKey(source, entry.Commit))
-	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, entry.Commit, nonBlocking); err != nil {
+	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, entry.Commit, opts); err != nil {
 		return "", false, err
 	}
 	return cacheDir, true, nil
@@ -340,7 +340,7 @@ func isSupersededEmbeddedOnlyPin(source, commit string) bool {
 // embedded content, see isSupersededEmbeddedOnlyPin). This
 // fallback keeps cities composable before the first "gc import install"
 // writes the lock.
-func resolveBundledSourceWithoutLock(source, declaredVersion string, nonBlocking bool) (string, bool, error) {
+func resolveBundledSourceWithoutLock(source, declaredVersion string, opts LoadOptions) (string, bool, error) {
 	if !builtinpacks.IsSource(source) {
 		return "", false, nil
 	}
@@ -361,10 +361,12 @@ func resolveBundledSourceWithoutLock(source, declaredVersion string, nonBlocking
 	if !ok {
 		return "", true, fmt.Errorf("resolving bundled repository for %q", source)
 	}
-	if builtinpacks.ValidateSyntheticRepoFast(cacheDir, repository, commit) == nil {
+	if err := builtinpacks.ValidateSyntheticRepoFast(cacheDir, repository, commit); err == nil {
 		return cacheDir, true, nil
+	} else if opts.InspectOnly {
+		return "", true, fmt.Errorf("reading cached import %s: %w; %s", source, err, notCachedRemediation(source, declaredVersion))
 	}
-	if _, err := withRepoCacheWriteLock(cacheRoot, nonBlocking, func() (string, error) {
+	if _, err := withRepoCacheWriteLock(cacheRoot, opts.RepoCacheNonBlocking, func() (string, error) {
 		if builtinpacks.ValidateSyntheticRepo(cacheDir, repository, commit) == nil {
 			return cacheDir, nil
 		}
@@ -378,12 +380,12 @@ func resolveBundledSourceWithoutLock(source, declaredVersion string, nonBlocking
 	return cacheDir, true, nil
 }
 
-func resolveInstalledRemoteImport(source, declaredVersion, cityRoot string, nonBlocking bool) (string, error) {
+func resolveInstalledRemoteImport(source, declaredVersion, cityRoot string, opts LoadOptions) (string, error) {
 	lockPath := filepath.Join(cityRoot, "packs.lock")
 	data, err := os.ReadFile(lockPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if cacheDir, ok, err := resolveBundledSourceWithoutLock(source, declaredVersion, nonBlocking); ok {
+			if cacheDir, ok, err := resolveBundledSourceWithoutLock(source, declaredVersion, opts); ok {
 				if err != nil {
 					return "", fmt.Errorf("resolving remote import %s without lock: %w", source, err)
 				}
@@ -400,7 +402,7 @@ func resolveInstalledRemoteImport(source, declaredVersion, cityRoot string, nonB
 	}
 	entry, ok := lock.Packs[source]
 	if !ok || entry.Commit == "" {
-		if cacheDir, ok, err := resolveBundledSourceWithoutLock(source, declaredVersion, nonBlocking); ok {
+		if cacheDir, ok, err := resolveBundledSourceWithoutLock(source, declaredVersion, opts); ok {
 			if err != nil {
 				return "", fmt.Errorf("resolving remote import %s without lock entry: %w", source, err)
 			}
@@ -414,7 +416,7 @@ func resolveInstalledRemoteImport(source, declaredVersion, cityRoot string, nonB
 		return "", err
 	}
 	cacheDir := filepath.Join(cacheRoot, RepoCacheKey(source, entry.Commit))
-	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, entry.Commit, nonBlocking); err != nil {
+	if err := validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, entry.Commit, opts); err != nil {
 		return "", err
 	}
 	return cacheDir, nil
@@ -437,11 +439,8 @@ type remoteCacheValidationEntry struct{ fingerprint string }
 // the size+mtime of the checkout root and the git index. `gc import install`
 // rewrites the tree (changing root mtime); git checkout/reset update the
 // index. The .git directory itself is intentionally excluded: git status
-// --porcelain creates and removes a lock file inside .git/ as a side effect,
-// updating .git dir mtime on every run and defeating the memo. git status
-// may opportunistically write refreshed stat data back to .git/index, but
-// validation records the fingerprint only after status returns, so that
-// write-back does not invalidate the memo on the next load. A nested manual worktree edit touching neither root nor the index escapes
+// optional bookkeeping is disabled by the cache Git runner. A nested manual
+// worktree edit touching neither root nor the index escapes
 // detection until the process restarts — acceptable for a pinned,
 // gc-managed cache.
 func remoteCacheFingerprint(cacheDir string) string {
@@ -459,7 +458,12 @@ func remoteCacheFingerprint(cacheDir string) string {
 // validateInstalledRemoteCacheLocked validates the remote cache under the
 // repo-cache read lock, memoizing the success so a warm, unchanged cache skips
 // both the flock and the git execs on subsequent loads.
-func validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit string, nonBlocking bool) error {
+func validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit string, opts LoadOptions) error {
+	if opts.InspectOnly {
+		return withExistingRepoCacheReadLock(cacheRoot, opts.RepoCacheNonBlocking, func() error {
+			return validateInstalledRemoteCache(source, cacheDir, commit)
+		})
+	}
 	key := cacheDir + "\x00" + commit
 	fp := remoteCacheFingerprint(cacheDir)
 	if v, ok := remoteCacheValidationCache.Load(key); ok {
@@ -468,7 +472,7 @@ func validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit stri
 		}
 	}
 	readLock := WithRepoCacheReadLock
-	if nonBlocking {
+	if opts.RepoCacheNonBlocking {
 		readLock = TryWithRepoCacheReadLock
 	}
 	if err := readLock(cacheRoot, func() error {
@@ -488,7 +492,7 @@ func validateInstalledRemoteCacheLocked(source, cacheRoot, cacheDir, commit stri
 		// case so a present-but-invalid cache (content drift, tampering, bad
 		// marker) still fails loudly per its security contract. The read lock
 		// above is already released here, so taking the write lock is safe.
-		if rematerializeAbsentBundledCache(source, cacheRoot, cacheDir, commit, nonBlocking) {
+		if rematerializeAbsentBundledCache(source, cacheRoot, cacheDir, commit, opts.RepoCacheNonBlocking) {
 			remoteCacheValidationCache.Store(key, remoteCacheValidationEntry{fingerprint: remoteCacheFingerprint(cacheDir)})
 			return nil
 		}
@@ -621,6 +625,7 @@ func dirtyStatusSummary(status string) string {
 
 func defaultRunRepoCacheGit(dir string, args ...string) (string, error) {
 	return RunRepoCacheGit(dir, []string{
+		"--no-optional-locks",
 		"-c", "core.fsmonitor=false",
 		"-c", "core.hooksPath=/dev/null",
 		"-c", "core.untrackedCache=false",

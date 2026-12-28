@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -16,7 +17,9 @@ import (
 )
 
 func loadConfigCommandCityConfig(cityPath string) (*config.City, *config.Provenance, error) {
-	return loadCityConfigWithBuiltinPacks(cityPath, extraConfigFiles...)
+	return loadResolvedCityConfig(filepath.Join(cityPath, "city.toml"), config.LoadOptions{
+		InspectOnly: true, SkipRevisionSnapshot: true,
+	}, extraConfigFiles...)
 }
 
 // loadCityConfigWithBuiltinPacks loads the city config after refreshing the
@@ -28,11 +31,15 @@ func loadCityConfigWithBuiltinPacks(cityPath string, includes ...string) (*confi
 	if err := ensureBuiltinPacksForConfigLoad(fsys.OSFS{}, tomlPath, resolveLoadCityConfigWarningWriter()); err != nil {
 		return nil, nil, err
 	}
-	cfg, prov, err := config.LoadWithIncludes(fsys.OSFS{}, tomlPath, includes...)
+	return loadResolvedCityConfig(tomlPath, config.LoadOptions{}, includes...)
+}
+
+func loadResolvedCityConfig(tomlPath string, opts config.LoadOptions, includes ...string) (*config.City, *config.Provenance, error) {
+	cfg, prov, err := config.LoadWithIncludesOptions(fsys.OSFS{}, tomlPath, opts, includes...)
 	if err != nil {
 		return nil, nil, err
 	}
-	warnMissingRequiredBuiltinImports(fsys.OSFS{}, cfg, tomlPath, resolveLoadCityConfigWarningWriter())
+	warnMissingRequiredBuiltinImports(fsys.OSFS{}, cfg, tomlPath, opts, resolveLoadCityConfigWarningWriter())
 	if err := validatePackRuntimeRegistrations(cfg); err != nil {
 		return nil, nil, err
 	}
@@ -48,7 +55,10 @@ func newConfigCmd(stdout, stderr io.Writer) *cobra.Command {
 
 The config system supports multi-file composition with includes,
 packs, patches, and overrides. Use "show" to dump the resolved
-config and "explain" to see where each value originated.`,
+config and "explain" to see where each value originated. These
+commands inspect local files and installed packs without fetching,
+updating, or repairing a pack cache. Prepare packs explicitly with
+"gc import install" or "gc pack fetch" before inspecting them.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
@@ -99,11 +109,6 @@ func doConfigShow(validate, showProvenance, asJSON bool, stdout, stderr io.Write
 	cityPath, err := resolveCity()
 	if err != nil {
 		fmt.Fprintf(stderr, "gc config show: %v\n", err) //nolint:errcheck // best-effort stderr
-		return 1
-	}
-
-	if err := ensureLegacyNamedPacksCached(cityPath); err != nil {
-		fmt.Fprintf(stderr, "gc config show: fetching packs: %v\n", err) //nolint:errcheck // best-effort stderr
 		return 1
 	}
 
@@ -210,10 +215,15 @@ func doConfigShow(validate, showProvenance, asJSON bool, stdout, stderr io.Write
 }
 
 func writeConfigShowJSON(stdout io.Writer, cityPath string, cfg *config.City, warnings, validationWarnings, validationErrors []string, provenance any) int {
+	display := configForDisplay(cfg)
+	if display != nil {
+		display.Rigs = slices.Clone(display.Rigs)
+		resolveRigPaths(cityPath, display.Rigs)
+	}
 	payload := map[string]any{
 		"schema_version": "1",
 		"city_path":      cityPath,
-		"config":         configForDisplay(cfg),
+		"config":         display,
 		"warnings":       nonNilStrings(warnings),
 		"validation": map[string]any{
 			"ok":       len(validationErrors) == 0,
@@ -526,11 +536,6 @@ func doConfigExplain(rigFilter, agentFilter string, stdout, stderr io.Writer) in
 		return 1
 	}
 
-	if err := ensureLegacyNamedPacksCached(cityPath); err != nil {
-		fmt.Fprintf(stderr, "gc config explain: fetching packs: %v\n", err) //nolint:errcheck // best-effort stderr
-		return 1
-	}
-
 	cfg, prov, err := loadConfigCommandCityConfig(cityPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "gc config explain: %v\n", err) //nolint:errcheck // best-effort stderr
@@ -664,13 +669,6 @@ func doConfigExplainProvider(providerName string, asJSON bool, stdout, stderr io
 	if err != nil {
 		fmt.Fprintf(stderr, "gc config explain: %v\n", err) //nolint:errcheck
 		return 1
-	}
-
-	if quickCfg, qErr := config.Load(fsys.OSFS{}, filepath.Join(cityPath, "city.toml")); qErr == nil && len(quickCfg.Packs) > 0 {
-		if fErr := config.FetchPacks(quickCfg.Packs, cityPath); fErr != nil {
-			fmt.Fprintf(stderr, "gc config explain: fetching packs: %v\n", fErr) //nolint:errcheck
-			return 1
-		}
 	}
 
 	cfg, _, err := loadConfigCommandCityConfig(cityPath)

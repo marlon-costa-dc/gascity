@@ -162,7 +162,7 @@ func doGitHubPRBackfill(opts githubPRBackfillOptions, stdout, stderr io.Writer) 
 		fmt.Fprintf(stderr, "gc github pr backfill: %v\n", err) //nolint:errcheck // best-effort stderr
 		return 1
 	}
-	cfg, prov, err := loadConfigCommandCityConfig(cityPath)
+	cfg, prov, err := loadCityConfigWithBuiltinPacks(cityPath, extraConfigFiles...)
 	if err != nil {
 		fmt.Fprintf(stderr, "gc github pr backfill: %v\n", err) //nolint:errcheck // best-effort stderr
 		return 1

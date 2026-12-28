@@ -96,6 +96,8 @@ type Provenance struct {
 
 // LoadOptions controls optional config-loading behavior.
 type LoadOptions struct {
+	// InspectOnly resolves installed assets without changing any pack cache.
+	InspectOnly bool
 	// SuppressDeprecatedOrderWarnings suppresses only legacy order-path
 	// migration warnings produced while discovering pack orders.
 	SuppressDeprecatedOrderWarnings bool
@@ -415,7 +417,7 @@ func LoadWithIncludesOptions(fs fsys.FS, path string, opts LoadOptions, extraInc
 	}
 	root.Include = origInclude
 
-	if err := mergeIncludeFragments(fs, root, includes, cityRoot, opts.RepoCacheNonBlocking, legacyV1SurfaceWarningsEnabled, prov); err != nil {
+	if err := mergeIncludeFragments(fs, root, includes, cityRoot, opts, legacyV1SurfaceWarningsEnabled, prov); err != nil {
 		return nil, nil, err
 	}
 	if err := ValidateStorageConfig(root); err != nil {
@@ -437,7 +439,7 @@ func LoadWithIncludesOptions(fs fsys.FS, path string, opts LoadOptions, extraInc
 	resolveNamedPacks(root, cityRoot)
 	rootIncludes = root.Workspace.LegacyIncludes()
 
-	existingPacks, err := resolvedConfigPackNames(root, fs, cityRoot, opts.RepoCacheNonBlocking)
+	existingPacks, err := resolvedConfigPackNames(root, fs, cityRoot, opts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -527,7 +529,7 @@ func LoadWithIncludesOptions(fs fsys.FS, path string, opts LoadOptions, extraInc
 	// Anything that would change what composes has already been resolved and
 	// hard-failed upstream by then.
 	for _, ref := range root.Workspace.LegacyIncludes() {
-		topoDir, _ := resolvePackRef(ref, cityRoot, cityRoot, opts.RepoCacheNonBlocking)
+		topoDir, _ := resolvePackRef(ref, cityRoot, cityRoot, opts)
 		topoPath := filepath.Join(topoDir, packFile)
 		for _, a := range root.Agents {
 			if a.Dir == "" {
@@ -886,7 +888,7 @@ func ComposeFragments(fs fsys.FS, path string) (*City, *Provenance, error) {
 	prov := newProvenance(path)
 	prov.recordSource(path, data)
 	prov.Warnings = append(prov.Warnings, rootWarnings...)
-	if err := mergeIncludeFragments(fs, root, root.Include, filepath.Dir(path), false, false, prov); err != nil {
+	if err := mergeIncludeFragments(fs, root, root.Include, filepath.Dir(path), LoadOptions{}, false, prov); err != nil {
 		return nil, nil, err
 	}
 	if err := ValidateStorageConfig(root); err != nil {
@@ -901,11 +903,11 @@ func ComposeFragments(fs fsys.FS, path string) (*City, *Provenance, error) {
 // LoadOptions.RepoCacheNonBlocking), and a fragment may not include another.
 // legacyV1SurfaceChecks refuses PackV1 authoring surfaces in a fragment, as a
 // schema 2 city pack does.
-func mergeIncludeFragments(fs fsys.FS, root *City, includes []string, cityRoot string, nonBlocking, legacyV1SurfaceChecks bool, prov *Provenance) error {
+func mergeIncludeFragments(fs fsys.FS, root *City, includes []string, cityRoot string, opts LoadOptions, legacyV1SurfaceChecks bool, prov *Provenance) error {
 	for _, inc := range includes {
 		var fragPath string
 		if isRemoteInclude(inc) || isGitHubTreeURL(inc) {
-			resolved, err := resolvePackRef(inc, cityRoot, cityRoot, nonBlocking)
+			resolved, err := resolvePackRef(inc, cityRoot, cityRoot, opts)
 			if err != nil {
 				return fmt.Errorf("resolving include %q: %w", inc, err)
 			}
@@ -1959,7 +1961,7 @@ func LoadPackGraphDirsForDoctor(fs fsys.FS, cityTomlPath string) ([]string, erro
 }
 
 func loadImportPackGraphDirsForDoctor(fs fsys.FS, imp Import, declDir, cityRoot string, cache *packLoadCache) ([]string, error) {
-	impDir, err := resolveImportPackRef(imp.Source, imp.Version, declDir, cityRoot, false)
+	impDir, err := resolveImportPackRef(imp.Source, imp.Version, declDir, cityRoot, LoadOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -2089,7 +2091,7 @@ func trackStorageFragment(prov *Provenance, fragMeta toml.MetaData, fragPath str
 // short set would inject a builtin the city already has, so it is reported
 // instead — this set decides what gets injected, and a busy cache must never
 // quietly change that.
-func resolvedPackNames(includes []string, imports map[string]Import, sysFS fsys.FS, cityRoot string, nonBlocking bool) (map[string]bool, error) {
+func resolvedPackNames(includes []string, imports map[string]Import, sysFS fsys.FS, cityRoot string, opts LoadOptions) (map[string]bool, error) {
 	names := make(map[string]bool, len(includes)+len(imports))
 	seenShallowDirs := make(map[string]bool)
 	expandedDirs := make(map[string]bool)
@@ -2152,7 +2154,7 @@ func resolvedPackNames(includes []string, imports map[string]Import, sysFS fsys.
 	}
 
 	visitInclude = func(ref, declDir string, transitive bool) {
-		dir, err := resolvePackRef(ref, declDir, cityRoot, nonBlocking)
+		dir, err := resolvePackRef(ref, declDir, cityRoot, opts)
 		if err != nil {
 			noteResolveErr(err)
 			return
@@ -2161,7 +2163,7 @@ func resolvedPackNames(includes []string, imports map[string]Import, sysFS fsys.
 	}
 
 	visitImport = func(ref, declDir string, transitive bool) {
-		dir, err := resolveImportPackRef(ref, "", declDir, cityRoot, nonBlocking)
+		dir, err := resolveImportPackRef(ref, "", declDir, cityRoot, opts)
 		if err != nil {
 			noteResolveErr(err)
 			return
@@ -2198,8 +2200,8 @@ func (c *City) PackDirByName(name string) string {
 // packs (core, and bd for bd-provider cities) are explicitly included.
 // A blocking walk waits out any contention, so the error can only be a busy
 // cache and only a non-blocking caller can see one.
-func ReachablePackNames(cfg *City, sysFS fsys.FS, cityRoot string) map[string]bool {
-	names, _ := resolvedConfigPackNames(cfg, sysFS, cityRoot, false)
+func ReachablePackNames(cfg *City, sysFS fsys.FS, cityRoot string, opts LoadOptions) map[string]bool {
+	names, _ := resolvedConfigPackNames(cfg, sysFS, cityRoot, opts)
 	return names
 }
 
@@ -2207,8 +2209,8 @@ func ReachablePackNames(cfg *City, sysFS fsys.FS, cityRoot string) map[string]bo
 // rig, and default-rig pack graphs before builtin extra includes are injected.
 // It returns ErrRepoCacheBusy if any graph could not be walked because another
 // process held the repo-cache lock.
-func resolvedConfigPackNames(cfg *City, sysFS fsys.FS, cityRoot string, nonBlocking bool) (map[string]bool, error) {
-	names, err := resolvedPackNames(cfg.Workspace.LegacyIncludes(), cfg.Imports, sysFS, cityRoot, nonBlocking)
+func resolvedConfigPackNames(cfg *City, sysFS fsys.FS, cityRoot string, opts LoadOptions) (map[string]bool, error) {
+	names, err := resolvedPackNames(cfg.Workspace.LegacyIncludes(), cfg.Imports, sysFS, cityRoot, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -2223,15 +2225,15 @@ func resolvedConfigPackNames(cfg *City, sysFS fsys.FS, cityRoot string, nonBlock
 	}
 
 	for _, rig := range cfg.Rigs {
-		if err := add(resolvedPackNames(rig.Includes, rig.Imports, sysFS, cityRoot, nonBlocking)); err != nil {
+		if err := add(resolvedPackNames(rig.Includes, rig.Imports, sysFS, cityRoot, opts)); err != nil {
 			return nil, err
 		}
 	}
 
-	if err := add(resolvedPackNames(cfg.Workspace.LegacyDefaultRigIncludes(), nil, sysFS, cityRoot, nonBlocking)); err != nil {
+	if err := add(resolvedPackNames(cfg.Workspace.LegacyDefaultRigIncludes(), nil, sysFS, cityRoot, opts)); err != nil {
 		return nil, err
 	}
-	if err := add(resolvedPackNames(nil, cfg.DefaultRigImports, sysFS, cityRoot, nonBlocking)); err != nil {
+	if err := add(resolvedPackNames(nil, cfg.DefaultRigImports, sysFS, cityRoot, opts)); err != nil {
 		return nil, err
 	}
 
