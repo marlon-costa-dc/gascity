@@ -51,7 +51,7 @@ func TestResolvePackRefNonBlockingRefusesBusyCache(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := resolvePackRef(ref, cityDir, cityDir, true)
+		_, err := resolvePackRef(ref, cityDir, cityDir, LoadOptions{RepoCacheNonBlocking: true})
 		done <- err
 	}()
 
@@ -75,7 +75,7 @@ func TestResolvePackRefBlockingWaitsOnBusyCache(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := resolvePackRef(ref, cityDir, cityDir, false)
+		_, err := resolvePackRef(ref, cityDir, cityDir, LoadOptions{})
 		done <- err
 	}()
 

@@ -27,12 +27,12 @@ import (
 
 // missingRequiredBuiltinImports reports which required builtin packs are
 // not reachable from the composed config's explicit imports/includes.
-func missingRequiredBuiltinImports(fs fsys.FS, cfg *config.City, cityPath string) []string {
+func missingRequiredBuiltinImports(fs fsys.FS, cfg *config.City, cityPath string, opts config.LoadOptions) []string {
 	if cfg == nil {
 		return nil
 	}
 	requiredBuiltinImportScans.Add(1)
-	reachable := config.ReachablePackNames(cfg, fs, cityPath)
+	reachable := config.ReachablePackNames(cfg, fs, cityPath, opts)
 	var missing []string
 	for _, name := range requiredBuiltinPackNames(cityPath) {
 		if !reachable[name] {
@@ -58,12 +58,12 @@ var builtinImportWarningCache sync.Map
 // Silent loaders (io.Discard) must not consume the once-per-city slot:
 // commands often pre-load config quietly before the user-visible load, and
 // the warning has to reach the visible one.
-func warnMissingRequiredBuiltinImports(fs fsys.FS, cfg *config.City, tomlPath string, w io.Writer) {
+func warnMissingRequiredBuiltinImports(fs fsys.FS, cfg *config.City, tomlPath string, opts config.LoadOptions, w io.Writer) {
 	if w == nil || w == io.Discard || !usesOSFS(fs) {
 		return
 	}
 	cityPath := filepath.Dir(tomlPath)
-	missing := missingRequiredBuiltinImports(fs, cfg, cityPath)
+	missing := missingRequiredBuiltinImports(fs, cfg, cityPath, opts)
 	if len(missing) == 0 {
 		return
 	}
@@ -332,7 +332,7 @@ func (c *builtinImportDoctorCheck) Run(_ *doctor.CheckContext) *doctor.CheckResu
 	var missing []string
 	cfg, loadErr := loadCityConfigWithoutBuiltinPackRefresh(c.cityPath, io.Discard)
 	if loadErr == nil {
-		missing = missingRequiredBuiltinImports(fsys.OSFS{}, cfg, c.cityPath)
+		missing = missingRequiredBuiltinImports(fsys.OSFS{}, cfg, c.cityPath, config.LoadOptions{})
 	}
 
 	if len(refs) == 0 && len(missing) == 0 && loadErr == nil {
@@ -619,7 +619,7 @@ func (c *builtinImportDoctorCheck) Fix(_ *doctor.CheckContext) error {
 // does not compose.
 func (c *builtinImportDoctorCheck) missingAfterIncludeStrip() []string {
 	if cfg, loadErr := loadCityConfigWithoutBuiltinPackRefresh(c.cityPath, io.Discard); loadErr == nil {
-		return missingRequiredBuiltinImports(fsys.OSFS{}, maskLegacySystemPacksRoutes(cfg, c.cityPath), c.cityPath)
+		return missingRequiredBuiltinImports(fsys.OSFS{}, maskLegacySystemPacksRoutes(cfg, c.cityPath), c.cityPath, config.LoadOptions{})
 	}
 	declared, err := collectAllImportsFS(c.cityPath)
 	if err != nil {

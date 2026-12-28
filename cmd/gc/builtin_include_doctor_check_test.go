@@ -166,7 +166,7 @@ provider = "file"
 	if err != nil {
 		t.Fatalf("loading fixture config: %v", err)
 	}
-	if !config.ReachablePackNames(cfg, fsys.OSFS{}, dir)["gastown"] {
+	if !config.ReachablePackNames(cfg, fsys.OSFS{}, dir, config.LoadOptions{})["gastown"] {
 		t.Fatal("fixture does not compose gastown through the legacy include")
 	}
 
@@ -207,7 +207,7 @@ provider = "file"
 	if err != nil {
 		t.Fatalf("loading migrated config: %v", err)
 	}
-	if !config.ReachablePackNames(cfg, fsys.OSFS{}, dir)["gastown"] {
+	if !config.ReachablePackNames(cfg, fsys.OSFS{}, dir, config.LoadOptions{})["gastown"] {
 		t.Fatal("gastown is no longer reachable after Fix — the migration narrowed the composed pack set")
 	}
 
@@ -358,7 +358,7 @@ provider = "file"
 	if err != nil {
 		t.Fatalf("loading config after fix: %v", err)
 	}
-	if !config.ReachablePackNames(cfg, fsys.OSFS{}, dir)["mypack"] {
+	if !config.ReachablePackNames(cfg, fsys.OSFS{}, dir, config.LoadOptions{})["mypack"] {
 		t.Fatal("mypack is no longer reachable after Fix")
 	}
 
@@ -1216,7 +1216,7 @@ provider = "file"
 	if err != nil {
 		t.Fatalf("loading legacy fragment city config: %v", err)
 	}
-	if missing := missingRequiredBuiltinImports(fsys.OSFS{}, cfg, dir); len(missing) != 0 {
+	if missing := missingRequiredBuiltinImports(fsys.OSFS{}, cfg, dir, config.LoadOptions{}); len(missing) != 0 {
 		t.Fatalf("fragment city composes without %v during the upgrade window", missing)
 	}
 
@@ -1319,7 +1319,7 @@ provider = "file"
 	if err != nil {
 		t.Fatalf("loading legacy city config: %v", err)
 	}
-	if missing := missingRequiredBuiltinImports(fsys.OSFS{}, cfg, dir); len(missing) != 0 {
+	if missing := missingRequiredBuiltinImports(fsys.OSFS{}, cfg, dir, config.LoadOptions{}); len(missing) != 0 {
 		t.Fatalf("legacy city composes without %v during the upgrade window", missing)
 	}
 

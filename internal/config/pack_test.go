@@ -5498,7 +5498,7 @@ source = "../roles"
 // the error rather than the names.
 func mustResolvedPackNames(t *testing.T, includes []string, imports map[string]Import, sysFS fsys.FS, cityRoot string) map[string]bool {
 	t.Helper()
-	names, err := resolvedPackNames(includes, imports, sysFS, cityRoot, false)
+	names, err := resolvedPackNames(includes, imports, sysFS, cityRoot, LoadOptions{})
 	if err != nil {
 		t.Fatalf("resolvedPackNames: %v", err)
 	}

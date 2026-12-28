@@ -145,14 +145,14 @@ func expandPacks(cfg *City, fs fsys.FS, cityRoot string, rigFormulaDirs map[stri
 		var rigImportPackDirs []string
 		var rigGlobals []ResolvedPackGlobal
 		for _, ref := range topoRefs {
-			topoDir, err := resolvePackRef(ref, cityRoot, cityRoot, opts.RepoCacheNonBlocking)
+			topoDir, err := resolvePackRef(ref, cityRoot, cityRoot, opts)
 			if err != nil {
 				return fmt.Errorf("rig %q pack %q: %w", rig.Name, ref, err)
 			}
 			topoPath := filepath.Join(topoDir, packFile)
 
 			// Skip remote packs whose subpath was deleted upstream.
-			if isRemoteRef(ref) {
+			if !opts.InspectOnly && isRemoteRef(ref) {
 				if _, sErr := fs.Stat(topoPath); sErr != nil {
 					log.Printf("rig %q pack %q: not found, skipping: %v", rig.Name, ref, sErr)
 					continue
@@ -271,7 +271,7 @@ func expandPacks(cfg *City, fs fsys.FS, cityRoot string, rigFormulaDirs map[stri
 					continue
 				}
 
-				impDir, err := resolveImportPackRef(imp.Source, imp.Version, cityRoot, cityRoot, opts.RepoCacheNonBlocking)
+				impDir, err := resolveImportPackRef(imp.Source, imp.Version, cityRoot, cityRoot, opts)
 				if err != nil {
 					return fmt.Errorf("rig %q import %q: %w", rig.Name, bindingName, err)
 				}
@@ -597,11 +597,11 @@ func expandCityPacks(cfg *City, fs fsys.FS, cityRoot string, opts LoadOptions) (
 	cache := &packLoadCache{results: make(map[string]*packLoadResult)}
 
 	for _, ref := range topos {
-		topoDir, err := resolvePackRef(ref, cityRoot, cityRoot, opts.RepoCacheNonBlocking)
+		topoDir, err := resolvePackRef(ref, cityRoot, cityRoot, opts)
 		if err != nil {
 			// Pack directory may have been removed upstream (e.g. renamed/deleted
 			// in the remote repo). Skip gracefully so the rest of the city loads.
-			if errors.Is(err, iofs.ErrNotExist) {
+			if !opts.InspectOnly && errors.Is(err, iofs.ErrNotExist) {
 				log.Printf("city pack %q: not found, skipping: %v", ref, err)
 				continue
 			}
@@ -612,7 +612,7 @@ func expandCityPacks(cfg *City, fs fsys.FS, cityRoot string, opts LoadOptions) (
 		// For remote includes, skip gracefully if the subpath was
 		// deleted upstream (the git fetch succeeded but the path no
 		// longer exists in the repo).
-		if isRemoteRef(ref) {
+		if !opts.InspectOnly && isRemoteRef(ref) {
 			if _, sErr := fs.Stat(topoPath); sErr != nil {
 				log.Printf("city pack %q: not found, skipping: %v", ref, sErr)
 				continue
@@ -623,7 +623,7 @@ func expandCityPacks(cfg *City, fs fsys.FS, cityRoot string, opts LoadOptions) (
 		if err != nil {
 			// pack.toml may be missing if the pack was removed upstream after
 			// the repo was fetched. Skip gracefully.
-			if errors.Is(err, iofs.ErrNotExist) {
+			if !opts.InspectOnly && errors.Is(err, iofs.ErrNotExist) {
 				log.Printf("city pack %q: not found, skipping: %v", ref, err)
 				continue
 			}
@@ -724,7 +724,7 @@ func expandCityPacks(cfg *City, fs fsys.FS, cityRoot string, opts LoadOptions) (
 			// Unlike V1 includes (which skip gracefully for missing remote
 			// subpaths), V2 imports are always fatal on missing source.
 			// A typo in [imports.X].source should not be silently ignored.
-			impDir, err := resolveImportPackRef(imp.Source, imp.Version, cityRoot, cityRoot, opts.RepoCacheNonBlocking)
+			impDir, err := resolveImportPackRef(imp.Source, imp.Version, cityRoot, cityRoot, opts)
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("city import %q: %w", bindingName, err)
 			}
@@ -993,10 +993,10 @@ func expandCityPacks(cfg *City, fs fsys.FS, cityRoot string, opts LoadOptions) (
 // declaredVersion is the import's declared version constraint; it gates the
 // no-lock bundled fallback so a declared non-canonical pin never silently
 // composes the binary's embedded content.
-func resolveImportPackRef(ref, declaredVersion, declDir, cityRoot string, nonBlocking bool) (string, error) {
+func resolveImportPackRef(ref, declaredVersion, declDir, cityRoot string, opts LoadOptions) (string, error) {
 	if isGitHubTreeURL(ref) {
 		_, subpath, _ := parseGitHubTreeURL(ref)
-		cacheDir, err := resolveInstalledRemoteImport(ref, declaredVersion, cityRoot, nonBlocking)
+		cacheDir, err := resolveInstalledRemoteImport(ref, declaredVersion, cityRoot, opts)
 		if err != nil {
 			return "", err
 		}
@@ -1007,7 +1007,7 @@ func resolveImportPackRef(ref, declaredVersion, declDir, cityRoot string, nonBlo
 	}
 	if isRemoteInclude(ref) {
 		_, subpath, _ := parseRemoteInclude(ref)
-		cacheDir, err := resolveInstalledRemoteImport(ref, declaredVersion, cityRoot, nonBlocking)
+		cacheDir, err := resolveInstalledRemoteImport(ref, declaredVersion, cityRoot, opts)
 		if err != nil {
 			return "", err
 		}
@@ -1016,7 +1016,7 @@ func resolveImportPackRef(ref, declaredVersion, declDir, cityRoot string, nonBlo
 		}
 		return cacheDir, nil
 	}
-	return resolvePackRef(ref, declDir, cityRoot, nonBlocking)
+	return resolvePackRef(ref, declDir, cityRoot, opts)
 }
 
 // ComputeFormulaLayers builds the FormulaLayers from the resolved formula
@@ -1225,7 +1225,7 @@ func loadPackWithCacheOptions(fs fsys.FS, topoPath, topoDir, cityRoot, rigName s
 	var topoDirs []string
 	var requirements []PackRequirement
 	var globals []ResolvedPackGlobal
-	err := withRepoCacheReadLockForPath(topoDir, opts.RepoCacheNonBlocking, func() error {
+	err := withRepoCacheReadLockForPath(topoDir, opts, func() error {
 		var loadErr error
 		agents, namedSessions, providers, upstreams, services, topoDirs, requirements, globals, loadErr = loadPackWithCacheOptionsLocked(
 			fs, topoPath, topoDir, cityRoot, rigName, seen, cache, opts)
@@ -1307,7 +1307,7 @@ func loadPackWithCacheOptionsLocked(fs fsys.FS, topoPath, topoDir, cityRoot, rig
 	includedUpstreams := make(map[string]UpstreamSpec)
 
 	for _, inc := range tc.Pack.Includes {
-		incTopoDir, err := resolvePackRef(inc, topoDir, cityRoot, opts.RepoCacheNonBlocking)
+		incTopoDir, err := resolvePackRef(inc, topoDir, cityRoot, opts)
 		if err != nil {
 			return nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("include %q: %w", inc, err)
 		}
@@ -1365,7 +1365,7 @@ func loadPackWithCacheOptionsLocked(fs fsys.FS, topoPath, topoDir, cityRoot, rig
 		// remote sources, and a bundled source at its canonical pin
 		// self-heals from the binary's embedded content when the lock is
 		// absent or lacks the entry — matching city- and rig-scope imports.
-		impDir, err := resolveImportPackRef(imp.Source, imp.Version, topoDir, cityRoot, opts.RepoCacheNonBlocking)
+		impDir, err := resolveImportPackRef(imp.Source, imp.Version, topoDir, cityRoot, opts)
 		if err != nil {
 			return nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("import %q: %w", bindingName, err)
 		}
@@ -3140,7 +3140,7 @@ func resolveNamedPacks(cfg *City, cityRoot string) {
 // defines a rig-scoped agent with the given name. Returns false on error
 // (fail-open: caller should add the default polecat).
 func PackDefinesAgent(fs fsys.FS, packRef, cityRoot, agentName string) bool {
-	topoDir, err := resolvePackRef(packRef, cityRoot, cityRoot, false)
+	topoDir, err := resolvePackRef(packRef, cityRoot, cityRoot, LoadOptions{})
 	if err != nil {
 		return false
 	}
@@ -3208,7 +3208,7 @@ func PackSummary(cfg *City, fs fsys.FS, cityRoot string) map[string]string {
 
 // packSummaryOne builds a summary string for a single pack reference.
 func packSummaryOne(fs fsys.FS, ref, cityRoot string) string {
-	topoDir, _ := resolvePackRef(ref, cityRoot, cityRoot, false)
+	topoDir, _ := resolvePackRef(ref, cityRoot, cityRoot, LoadOptions{})
 	topoPath := filepath.Join(topoDir, packFile)
 	data, err := fs.ReadFile(topoPath)
 	if err != nil {

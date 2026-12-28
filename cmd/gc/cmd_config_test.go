@@ -4,10 +4,66 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 
+	"github.com/gastownhall/gascity/internal/citylayout"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
+
+func TestConfigInspectionDoesNotFetchLegacyPack(t *testing.T) {
+	clearGCEnv(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("GC_CITY_PATH", dir)
+	t.Setenv("GC_HOME", t.TempDir())
+	source := strconv.Quote("file://" + filepath.ToSlash(filepath.Join(dir, "absent-pack")))
+	writeCityToml(t, dir, "[workspace]\nname = \"demo\"\n\n[packs.unused]\nsource = "+source+"\n\n[[agent]]\nname = \"viewer\"\n")
+
+	for _, args := range [][]string{
+		{"config", "show", "--validate", "--json"},
+		{"config", "explain"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("run(%v) = %d, stderr=%q stdout=%q", args, code, stderr.String(), stdout.String())
+		}
+		if _, err := os.Stat(filepath.Join(dir, citylayout.CachePacksRoot)); !os.IsNotExist(err) {
+			t.Fatalf("run(%v) changed the legacy pack cache: %v", args, err)
+		}
+	}
+}
+
+func TestConfigInspectionRejectsMissingReferencedPack(t *testing.T) {
+	for _, scope := range []string{"city", "rig"} {
+		t.Run(scope, func(t *testing.T) {
+			clearGCEnv(t)
+			dir := t.TempDir()
+			t.Chdir(dir)
+			t.Setenv("GC_CITY_PATH", dir)
+			t.Setenv("GC_HOME", t.TempDir())
+			source := strconv.Quote("file://" + filepath.ToSlash(filepath.Join(dir, "absent-pack")))
+			manifest := "[workspace]\nname = \"demo\"\n"
+			if scope == "rig" {
+				manifest += "\n[[rigs]]\nname = \"worker\"\npath = \"work\"\n"
+			}
+			manifest += "includes = [\"missing\"]\n\n[packs.missing]\nsource = " + source + "\n"
+			writeCityToml(t, dir, manifest)
+
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{"config", "show", "--validate", "--json"}, &stdout, &stderr); code != 1 {
+				t.Fatalf("config inspection returned %d, want 1; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+			if !bytes.Contains(stderr.Bytes(), []byte(filepath.Join("missing", "pack.toml"))) {
+				t.Fatalf("missing pack is not identified: %q", stderr.String())
+			}
+			if _, err := os.Stat(filepath.Join(dir, citylayout.CachePacksRoot)); !os.IsNotExist(err) {
+				t.Fatalf("inspection changed the legacy pack cache: %v", err)
+			}
+		})
+	}
+}
 
 func TestDoConfigShowMissingRemoteImportSuggestsInstall(t *testing.T) {
 	clearGCEnv(t)
@@ -45,7 +101,14 @@ func TestConfigShowJSON(t *testing.T) {
 	if err := os.MkdirAll(".gc", 0o755); err != nil {
 		t.Fatalf("MkdirAll(.gc): %v", err)
 	}
-	writeCityToml(t, dir, "[workspace]\nname = \"demo\"\n")
+	writeCityToml(t, dir, `[workspace]
+name = "demo"
+
+[[rigs]]
+name = "worker"
+path = "work"
+store_dir = "tracker/.beads"
+`)
 
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"config", "show", "--json"}, &stdout, &stderr)
@@ -64,6 +127,10 @@ func TestConfigShowJSON(t *testing.T) {
 			Workspace struct {
 				Name string
 			}
+			Rigs []struct {
+				Path     string
+				StoreDir string
+			}
 		}
 		Validation struct {
 			OK       bool `json:"ok"`
@@ -76,6 +143,11 @@ func TestConfigShowJSON(t *testing.T) {
 	}
 	if payload.SchemaVersion != "1" || payload.CityPath != dir || payload.Config.Workspace.Name != "demo" || !payload.Validation.OK {
 		t.Fatalf("payload = %+v", payload)
+	}
+	if rigs := payload.Config.Rigs; len(rigs) != 1 ||
+		rigs[0].Path != filepath.Join(dir, "work") ||
+		rigs[0].StoreDir != filepath.Join(dir, "tracker", ".beads") {
+		t.Fatalf("resolved rigs = %+v, want checkout and store resolved from %q", rigs, dir)
 	}
 	if payload.Warnings == nil || payload.Validation.Warnings == nil || payload.Validation.Errors == nil {
 		t.Fatalf("warnings/errors must be JSON arrays, got %+v", payload)
