@@ -35,12 +35,15 @@ func rootCommandOptionsForArgs(args []string) rootCommandOptions {
 // core command is skipped (addDiscoveredCommandsToRoot), so no pack can
 // contribute to any of these trees.
 //
+// config inspects prepared assets. Eager discovery would initialize caches
+// and the Beads shim before that read-only command could check its inputs.
+//
 // ready is the reader every generated work query runs, six times per claim,
 // and once the controller answers it (GET /work/ready) the process's own
 // overhead is most of its cost; discovery was about 0.13 s of it.
 func rootCommandSkipsPackDiscovery(command string) bool {
 	switch command {
-	case "metrics", "bd", "git-credential", "dolt-state", "dolt-config", "bd-store-bridge", "hook", "nudge", "mail", "prime", "ready":
+	case "metrics", "bd", "config", "git-credential", "dolt-state", "dolt-config", "bd-store-bridge", "hook", "nudge", "mail", "prime", "ready":
 		return true
 	default:
 		return false
