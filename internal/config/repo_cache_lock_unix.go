@@ -28,6 +28,9 @@ func withRepoCacheLock(root string, opts repoCacheLockOptions, fn func() error) 
 	}
 	lockPath := root + string(os.PathSeparator) + repoCacheLockName
 	flags := os.O_RDWR | os.O_CREATE
+	if opts.existingOnly {
+		flags = os.O_RDONLY
+	}
 	lockFile, err := os.OpenFile(lockPath, flags, 0o644)
 	if err != nil {
 		return fmt.Errorf("opening repo cache lock file: %w", err)

@@ -16,13 +16,20 @@ var ErrRepoCacheBusy = errors.New("repo cache is busy")
 // repoCacheLockOptions selects which repo-cache lock an acquisition takes and
 // how it behaves under contention.
 type repoCacheLockOptions struct {
-	mode        int
-	createRoot  bool
-	nonBlocking bool
+	mode         int
+	createRoot   bool
+	nonBlocking  bool
+	existingOnly bool
+}
+
+func withExistingRepoCacheReadLock(root string, nonBlocking bool, fn func() error) error {
+	return withRepoCacheLock(root, repoCacheLockOptions{
+		mode: repoCacheLockShared, nonBlocking: nonBlocking, existingOnly: true,
+	}, fn)
 }
 
 // WithRepoCacheReadLock runs fn while holding the shared repo-cache lock if
-// the cache root exists. It does not create cache files or directories.
+// the cache root exists. It may create the lock file in an existing root.
 func WithRepoCacheReadLock(root string, fn func() error) error {
 	return withRepoCacheLock(root, repoCacheLockOptions{mode: repoCacheLockShared}, fn)
 }
@@ -67,12 +74,15 @@ func withRepoCacheWriteLock(root string, nonBlocking bool, fn func() (string, er
 	return result, err
 }
 
-func withRepoCacheReadLockForPath(path string, nonBlocking bool, fn func() error) error {
+func withRepoCacheReadLockForPath(path string, opts LoadOptions, fn func() error) error {
 	root, ok := repoCacheRootForPath(path)
 	if !ok {
 		return fn()
 	}
-	if nonBlocking {
+	if opts.InspectOnly {
+		return withExistingRepoCacheReadLock(root, opts.RepoCacheNonBlocking, fn)
+	}
+	if opts.RepoCacheNonBlocking {
 		return TryWithRepoCacheReadLock(root, fn)
 	}
 	return WithRepoCacheReadLock(root, fn)
