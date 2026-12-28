@@ -35,6 +35,36 @@ func TestConfigInspectionDoesNotFetchLegacyPack(t *testing.T) {
 	}
 }
 
+func TestConfigInspectionRejectsMissingReferencedPack(t *testing.T) {
+	for _, scope := range []string{"city", "rig"} {
+		t.Run(scope, func(t *testing.T) {
+			clearGCEnv(t)
+			dir := t.TempDir()
+			t.Chdir(dir)
+			t.Setenv("GC_CITY_PATH", dir)
+			t.Setenv("GC_HOME", t.TempDir())
+			source := strconv.Quote("file://" + filepath.ToSlash(filepath.Join(dir, "absent-pack")))
+			manifest := "[workspace]\nname = \"demo\"\n"
+			if scope == "rig" {
+				manifest += "\n[[rigs]]\nname = \"worker\"\npath = \"work\"\n"
+			}
+			manifest += "includes = [\"missing\"]\n\n[packs.missing]\nsource = " + source + "\n"
+			writeCityToml(t, dir, manifest)
+
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{"config", "show", "--validate", "--json"}, &stdout, &stderr); code != 1 {
+				t.Fatalf("config inspection returned %d, want 1; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+			if !bytes.Contains(stderr.Bytes(), []byte(filepath.Join("missing", "pack.toml"))) {
+				t.Fatalf("missing pack is not identified: %q", stderr.String())
+			}
+			if _, err := os.Stat(filepath.Join(dir, citylayout.CachePacksRoot)); !os.IsNotExist(err) {
+				t.Fatalf("inspection changed the legacy pack cache: %v", err)
+			}
+		})
+	}
+}
+
 func TestDoConfigShowMissingRemoteImportSuggestsInstall(t *testing.T) {
 	clearGCEnv(t)
 	dir := t.TempDir()
