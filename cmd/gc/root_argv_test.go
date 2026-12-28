@@ -76,6 +76,8 @@ func TestRootCommandOptionsSkipPackDiscoveryForBuiltinCommands(t *testing.T) {
 		{name: "remote URL metrics", args: []string{"--city-url", "https://city.example", "--city-name=remote", "metrics", "status"}, skip: true},
 		{name: "bd", args: []string{"bd", "show", "example-123"}, skip: true},
 		{name: "scoped bd", args: []string{"--city", "/tmp/city", "--rig=tower", "bd", "list"}, skip: true},
+		{name: "scoped config show", args: []string{"--city", "/tmp/city", "config", "show", "--validate", "--json"}, skip: true},
+		{name: "config explain", args: []string{"config", "explain"}, skip: true},
 		{name: "remote context bd", args: []string{"--context=prod", "bd", "ready"}, skip: true},
 		{name: "remote URL bd", args: []string{"--city-url", "https://city.example", "--city-name=remote", "bd", "list"}, skip: true},
 		{name: "credential helper", args: []string{"git-credential", "get"}, skip: true},

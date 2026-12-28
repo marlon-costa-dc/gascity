@@ -106,7 +106,7 @@ config element. Use -f to layer additional config files.`,
 // doConfigShow loads city.toml (with includes) and dumps the resolved
 // config, validates it, or shows provenance.
 func doConfigShow(validate, showProvenance, asJSON bool, stdout, stderr io.Writer) int {
-	cityPath, err := resolveCity()
+	cityPath, err := resolveCityPathOnly()
 	if err != nil {
 		fmt.Fprintf(stderr, "gc config show: %v\n", err) //nolint:errcheck // best-effort stderr
 		return 1
@@ -530,7 +530,7 @@ func collectLegacyGraphAssigneeErrors(
 // doConfigExplain shows the resolved config for agents with provenance
 // annotations showing where each value originated.
 func doConfigExplain(rigFilter, agentFilter string, stdout, stderr io.Writer) int {
-	cityPath, err := resolveCity()
+	cityPath, err := resolveCityPathOnly()
 	if err != nil {
 		fmt.Fprintf(stderr, "gc config explain: %v\n", err) //nolint:errcheck // best-effort stderr
 		return 1
@@ -665,7 +665,7 @@ func explainAgent(w io.Writer, a *config.Agent, prov *config.Provenance) {
 // doConfigExplainProvider explains a single provider's resolved chain.
 // Emits human-readable output by default, or JSON when asJSON is true.
 func doConfigExplainProvider(providerName string, asJSON bool, stdout, stderr io.Writer) int {
-	cityPath, err := resolveCity()
+	cityPath, err := resolveCityPathOnly()
 	if err != nil {
 		fmt.Fprintf(stderr, "gc config explain: %v\n", err) //nolint:errcheck
 		return 1

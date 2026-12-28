@@ -42,7 +42,8 @@ func TestConfigInspectionRejectsMissingReferencedPack(t *testing.T) {
 			dir := t.TempDir()
 			t.Chdir(dir)
 			t.Setenv("GC_CITY_PATH", dir)
-			t.Setenv("GC_HOME", t.TempDir())
+			supervisorHome := filepath.Join(t.TempDir(), "supervisor")
+			t.Setenv("GC_HOME", supervisorHome)
 			source := strconv.Quote("file://" + filepath.ToSlash(filepath.Join(dir, "absent-pack")))
 			manifest := "[workspace]\nname = \"demo\"\n"
 			if scope == "rig" {
@@ -58,8 +59,10 @@ func TestConfigInspectionRejectsMissingReferencedPack(t *testing.T) {
 			if !bytes.Contains(stderr.Bytes(), []byte(filepath.Join("missing", "pack.toml"))) {
 				t.Fatalf("missing pack is not identified: %q", stderr.String())
 			}
-			if _, err := os.Stat(filepath.Join(dir, citylayout.CachePacksRoot)); !os.IsNotExist(err) {
-				t.Fatalf("inspection changed the legacy pack cache: %v", err)
+			for _, path := range []string{filepath.Join(dir, ".gc"), supervisorHome} {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					t.Fatalf("inspection initialized runtime assets at %q: %v", path, err)
+				}
 			}
 		})
 	}
