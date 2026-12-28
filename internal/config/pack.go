@@ -152,7 +152,7 @@ func expandPacks(cfg *City, fs fsys.FS, cityRoot string, rigFormulaDirs map[stri
 			topoPath := filepath.Join(topoDir, packFile)
 
 			// Skip remote packs whose subpath was deleted upstream.
-			if isRemoteRef(ref) {
+			if !opts.InspectOnly && isRemoteRef(ref) {
 				if _, sErr := fs.Stat(topoPath); sErr != nil {
 					log.Printf("rig %q pack %q: not found, skipping: %v", rig.Name, ref, sErr)
 					continue
@@ -601,7 +601,7 @@ func expandCityPacks(cfg *City, fs fsys.FS, cityRoot string, opts LoadOptions) (
 		if err != nil {
 			// Pack directory may have been removed upstream (e.g. renamed/deleted
 			// in the remote repo). Skip gracefully so the rest of the city loads.
-			if errors.Is(err, iofs.ErrNotExist) {
+			if !opts.InspectOnly && errors.Is(err, iofs.ErrNotExist) {
 				log.Printf("city pack %q: not found, skipping: %v", ref, err)
 				continue
 			}
@@ -612,7 +612,7 @@ func expandCityPacks(cfg *City, fs fsys.FS, cityRoot string, opts LoadOptions) (
 		// For remote includes, skip gracefully if the subpath was
 		// deleted upstream (the git fetch succeeded but the path no
 		// longer exists in the repo).
-		if isRemoteRef(ref) {
+		if !opts.InspectOnly && isRemoteRef(ref) {
 			if _, sErr := fs.Stat(topoPath); sErr != nil {
 				log.Printf("city pack %q: not found, skipping: %v", ref, sErr)
 				continue
@@ -623,7 +623,7 @@ func expandCityPacks(cfg *City, fs fsys.FS, cityRoot string, opts LoadOptions) (
 		if err != nil {
 			// pack.toml may be missing if the pack was removed upstream after
 			// the repo was fetched. Skip gracefully.
-			if errors.Is(err, iofs.ErrNotExist) {
+			if !opts.InspectOnly && errors.Is(err, iofs.ErrNotExist) {
 				log.Printf("city pack %q: not found, skipping: %v", ref, err)
 				continue
 			}
