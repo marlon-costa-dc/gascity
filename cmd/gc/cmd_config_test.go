@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 
 	"github.com/gastownhall/gascity/internal/citylayout"
+	"github.com/gastownhall/gascity/internal/supervisor"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -60,6 +63,46 @@ func TestConfigInspectionRejectsMissingReferencedPack(t *testing.T) {
 				t.Fatalf("missing pack is not identified: %q", stderr.String())
 			}
 			for _, path := range []string{filepath.Join(dir, ".gc"), supervisorHome} {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					t.Fatalf("inspection initialized runtime assets at %q: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestConfigInspectionResolvesRegisteredRigWithoutInitializingAssets(t *testing.T) {
+	clearGCEnv(t)
+	city := canonicalTestPath(t.TempDir())
+	rig := canonicalTestPath(t.TempDir())
+	writeRigAnywhereCityToml(t, city, fmt.Sprintf("[workspace]\nname = \"inspection\"\n[[rigs]]\nname = \"worker\"\npath = %q\n", rig))
+	if err := supervisor.NewRegistry(supervisor.RegistryPath()).Register(city, "inspection"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name string
+		cwd  string
+		args []string
+	}{
+		{name: "rig flag", cwd: filepath.Dir(rig), args: []string{"--rig", "worker"}},
+		{name: "rig directory", cwd: rig},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(tt.cwd)
+			args := slices.Clone(tt.args)
+			args = append(args, "config", "show", "--validate", "--json")
+			var stdout, stderr bytes.Buffer
+			if code := run(args, &stdout, &stderr); code != 0 {
+				t.Fatalf("inspection returned %d: %s\n%s", code, stderr.String(), stdout.String())
+			}
+			var payload struct {
+				CityPath string `json:"city_path"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil || payload.CityPath != city {
+				t.Fatalf("inspection selected %q instead of %q: %v", payload.CityPath, city, err)
+			}
+			for _, path := range []string{filepath.Join(city, ".gc", "scripts"), filepath.Join(os.Getenv("GC_HOME"), "cache")} {
 				if _, err := os.Lstat(path); !os.IsNotExist(err) {
 					t.Fatalf("inspection initialized runtime assets at %q: %v", path, err)
 				}

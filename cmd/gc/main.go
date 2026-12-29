@@ -596,6 +596,9 @@ type contextResolutionMode struct {
 	// lock. That last part is why this is not advisory: a command the user
 	// typed must wait for the lock rather than fail on a busy cache.
 	cityOnly bool
+	// inspectOnly resolves registered rigs against prepared assets without
+	// refreshing the builtin cache or opening it for writes.
+	inspectOnly bool
 }
 
 // cityOnlyResolution is the mode for a caller that discards RigName.
@@ -1431,6 +1434,9 @@ func siteBindingHasCandidate(city supervisor.CityEntry, siteBinding *config.Site
 // builtin packs as they already are on disk — the same staleness window shell
 // completion has always accepted.
 func loadRegisteredCityConfig(cityPath string, mode contextResolutionMode) (*config.City, error) {
+	if mode.inspectOnly {
+		return loadPrematerializedCityConfig(fsys.OSFS{}, filepath.Join(cityPath, "city.toml"), configInspectionLoad, io.Discard)
+	}
 	if mode.advisory {
 		return loadCityConfigAdvisory(cityPath)
 	}
