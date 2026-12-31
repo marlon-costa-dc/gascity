@@ -21,6 +21,9 @@ an external endpoint. It finds database names in the city's and each rig's
   whose `.beads/config.yaml` names a Unix socket (`dolt.socket`), and a rig
   that bd binds to a remote host. Compact logs the rig, its endpoint, and
   `— skip`, and the run does not fail.
+- **A rig on bd's embedded store is skipped.** `dolt_mode: embedded` in its
+  `.beads/metadata.json` means that no server holds the database, unless gc
+  has bound the rig to the city's endpoint or to one of its own.
 - **A same-named database on this server is not that rig's store.** It is
   usually the copy left behind when the rig moved. Compact leaves it alone,
   `--only-db` included, and warns, unless another rig on this server uses the
