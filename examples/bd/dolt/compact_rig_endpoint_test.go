@@ -372,11 +372,11 @@ func TestCompactScriptWarnsPinnedRigDatabaseHereMayBeLive(t *testing.T) {
 					unwanted = "gc compacts only"
 				case !onlyDB:
 					want = "compact: db=rigdb WARN: " + copyPath + " on this server is not the store of scope=" + rig +
-						", which is pinned to Dolt endpoint " + endpoint + " — skip; drop or archive the copy if it is stale"
+						", whose Dolt endpoint is " + endpoint + " — skip; drop or archive the copy if it is stale"
 					unwanted = "may still be the live store"
 				default:
 					want = "compact: db=rigdb WARN: requested by name, but it is the database of scope=" + rig +
-						", which is pinned to Dolt endpoint " + endpoint + "; gc compacts only " + runHost + ":" + fmt.Sprint(fixture.port) + " — skip"
+						", whose Dolt endpoint is " + endpoint + "; gc compacts only " + runHost + ":" + fmt.Sprint(fixture.port) + " — skip"
 					unwanted = "may still hold its live store"
 				}
 				if !strings.Contains(out, want) {
@@ -535,6 +535,22 @@ func TestCompactScriptClassifiesRigEndpoints(t *testing.T) {
 			runHost: compactCityDoltHost,
 			metadata: `{"database":"dolt","backend":"dolt","dolt_mode":"server","dolt_database":"rigdb",` +
 				`"dolt_server_host":"` + compactCityDoltHost + `","dolt_server_port":` + portToken + `}`,
+		},
+		{
+			name:         "bd embedded store, which no server holds",
+			metadata:     `{"database":"dolt","backend":"dolt","dolt_mode":"embedded","dolt_database":"rigdb"}`,
+			wantEndpoint: "none (embedded store)",
+		},
+		{
+			name:         "bd embedded store beside a legacy loopback host",
+			metadata:     `{"database":"dolt","backend":"dolt","dolt_mode":"embedded","dolt_database":"rigdb"}`,
+			config:       "issue_prefix: rg\ndolt.host: 127.0.0.1\ndolt.port: 1\n",
+			wantEndpoint: "none (embedded store)",
+		},
+		{
+			name:     "inherited rig keeps a stale embedded mode",
+			config:   compactInheritedConfig("rg"),
+			metadata: `{"database":"dolt","backend":"dolt","dolt_mode":"embedded","dolt_database":"rigdb"}`,
 		},
 		{
 			name: "no endpoint evidence at all",

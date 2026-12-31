@@ -96,6 +96,46 @@ func TestDoltBackupCheck_NoBackup_Warns(t *testing.T) {
 	}
 }
 
+func TestDoltBackupCheck_EmbeddedStore(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, config string
+		registered         bool
+		want               CheckStatus
+	}{
+		{"embedded with a bd destination", "embedded", "", true, StatusOK},
+		{"embedded with no destination", "embedded", "", false, StatusWarning},
+		{"server store with a bd destination elsewhere", "server", "", true, StatusWarning},
+		{"inherited rig keeps a stale embedded mode", "embedded", "gc.endpoint_origin: inherited_city\n", true, StatusWarning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cityPath := t.TempDir()
+			rigPath := filepath.Join(cityPath, "rig")
+			beadsDir := filepath.Join(rigPath, ".beads")
+			if err := os.MkdirAll(beadsDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			metadata := `{"backend":"dolt","database":"dolt","dolt_database":"testdb","dolt_mode":"` + tc.mode + `"}`
+			if err := os.WriteFile(filepath.Join(beadsDir, "metadata.json"), []byte(metadata), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.config != "" {
+				if err := os.WriteFile(filepath.Join(beadsDir, "config.yaml"), []byte(tc.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.registered {
+				if err := os.WriteFile(filepath.Join(beadsDir, "dolt-backup.json"), []byte(`{}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := NewDoltBackupCheck(cityPath, config.Rig{Name: "testrig", Path: rigPath}, "").Run(&CheckContext{CityPath: cityPath})
+			if r.Status != tc.want {
+				t.Fatalf("status = %d, want %d: %s", r.Status, tc.want, r.Message)
+			}
+		})
+	}
+}
+
 func TestDoltBackupCheck_BackupDirExists_OK(t *testing.T) {
 	cityPath := t.TempDir()
 	doltDataDir := filepath.Join(cityPath, ".beads", "dolt")

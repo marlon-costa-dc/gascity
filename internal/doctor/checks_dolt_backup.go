@@ -105,6 +105,15 @@ func (c *DoltBackupCheck) Run(_ *CheckContext) *CheckResult {
 		return r
 	}
 
+	// bd's embedded store is on no server, so neither signal below can appear
+	// for it and the fix hint would target the wrong store. Its registration
+	// is bd's .beads/dolt-backup.json; BdBackupFreshnessCheck judges the syncs.
+	if embeddedBackupRegistered(rigPath) {
+		r.Status = StatusOK
+		r.Message = fmt.Sprintf("rig %q: embedded store with a bd backup destination registered; bd-backup-freshness reports its syncs", c.rig.Name)
+		return r
+	}
+
 	dbName, details := c.resolveDBName(rigPath)
 	r.Details = append(r.Details, details...)
 	backupDir := filepath.Join(c.cityPath, ".dolt-backup", dbName)
@@ -159,6 +168,24 @@ func (c *DoltBackupCheck) normalizedRigPath() string {
 // db name in the suggested command if needed.
 func (c *DoltBackupCheck) resolveDBName(rigPath string) (string, []string) {
 	return resolveDoltDBName(c.rig, rigPath)
+}
+
+// embeddedBackupRegistered reports whether the scope runs on bd's embedded
+// store and bd has a Dolt backup destination registered for it. Once gc has
+// recorded an endpoint origin the store is on a server, and an embedded
+// dolt_mode is stale; compact's scope_pinned_endpoint draws the same line.
+func embeddedBackupRegistered(scopeRoot string) bool {
+	beadsDir := filepath.Join(scopeRoot, ".beads")
+	cfg, _, err := contract.ReadConfigState(fsys.OSFS{}, filepath.Join(beadsDir, "config.yaml"))
+	if err != nil || cfg.EndpointOrigin != "" {
+		return false
+	}
+	mode, _, err := contract.ReadDoltMode(fsys.OSFS{}, filepath.Join(beadsDir, "metadata.json"))
+	if err != nil || !strings.EqualFold(mode, "embedded") {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(beadsDir, "dolt-backup.json"))
+	return err == nil
 }
 
 func normalizedRigPath(cityPath string, rig config.Rig) string {

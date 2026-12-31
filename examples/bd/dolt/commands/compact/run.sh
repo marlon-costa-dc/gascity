@@ -854,8 +854,10 @@ compact_same_dolt_host() {
 #   1. gc's pin, gc.endpoint_origin=explicit in config.yaml: its dolt.socket,
 #      or dolt.host (default 127.0.0.1) and dolt.port. The pin names this
 #      target only when the port matches and the host is the same.
-#   2. No gc.endpoint_origin, so gc never claimed the scope: a legacy
-#      config.yaml dolt.socket or dolt.host, else bd's dolt_server_host
+#   2. No gc.endpoint_origin, so gc never claimed the scope: dolt_mode
+#      embedded in metadata.json, a store no server holds, printed as
+#      "none (embedded store)"; else a legacy config.yaml dolt.socket or
+#      dolt.host, else bd's dolt_server_host
 #      binding in metadata.json. A loopback host follows the city on any port,
 #      since it may be a stale copy of gc's own server. Any other host counts
 #      unless it is the target's host with the target's port or no port.
@@ -872,8 +874,8 @@ compact_same_dolt_host() {
 # loopback legacy host on another port as an explicit pin and honors bd's
 # binding to one, where this lets both follow. It lets a legacy socket that
 # mirrors a city_canonical city's own socket follow the city, where this
-# skips every socket. It also reads dolt_mode and sends a proxied-server
-# scope to the server bd's sidecar names; compact reads neither, so such a
+# skips every socket. It also sends a proxied-server scope (dolt_mode) to the
+# server bd's sidecar names; compact does not read that sidecar, so such a
 # scope follows the city here unless it carries a pin (help.md lists it among
 # the shapes compact does not yet recognize). bindingNamesForeignServer
 # ignores a bd binding's port, where this also skips the target's host on
@@ -892,6 +894,10 @@ scope_pinned_endpoint() {
     explicit|'') ;;
     *) return 0 ;;
   esac
+  if [ -z "$_spe_origin" ] && [ "$(read_runtime_state_string "$1" dolt_mode)" = embedded ]; then
+    printf 'none (embedded store)\n'
+    return 0
+  fi
   _spe_socket=$(beads_config_value "$_spe_cfg" dolt.socket)
   if [ -n "$_spe_socket" ]; then
     printf 'unix:%s\n' "$_spe_socket"
@@ -959,7 +965,7 @@ emit_scope_database_name() {
     printf 'compact: db=%s scope=%s has an unknown Dolt endpoint, which may not be this compaction target %s:%s — skip\n' \
       "$2" "$_esd_scope" "$host" "$GC_DOLT_PORT" >&2
   else
-    printf 'compact: db=%s scope=%s is pinned to Dolt endpoint %s, not this compaction target %s:%s — skip\n' \
+    printf 'compact: db=%s scope=%s has Dolt endpoint %s, not this compaction target %s:%s — skip\n' \
       "$2" "$_esd_scope" "$_esd_endpoint" "$host" "$GC_DOLT_PORT" >&2
   fi
   valid_database_name "$2" || return 0
@@ -1011,10 +1017,10 @@ emit_server_database_name() {
     return 0
   fi
   if [ -n "${2:-}" ]; then
-    printf 'compact: db=%s WARN: %s on this server is not the store of scope=%s, which is pinned to Dolt endpoint %s — skip; drop or archive the copy if it is stale\n' \
+    printf 'compact: db=%s WARN: %s on this server is not the store of scope=%s, whose Dolt endpoint is %s — skip; drop or archive the copy if it is stale\n' \
       "$1" "$2" "$_esn_scope" "$_esn_endpoint" >&2
   else
-    printf 'compact: db=%s WARN: requested by name, but it is the database of scope=%s, which is pinned to Dolt endpoint %s; gc compacts only %s:%s — skip\n' \
+    printf 'compact: db=%s WARN: requested by name, but it is the database of scope=%s, whose Dolt endpoint is %s; gc compacts only %s:%s — skip\n' \
       "$1" "$_esn_scope" "$_esn_endpoint" "$host" "$GC_DOLT_PORT" >&2
   fi
 }
