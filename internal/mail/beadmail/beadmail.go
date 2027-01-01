@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gastownhall/gascity/internal/beadmeta"
 	"github.com/gastownhall/gascity/internal/beads"
@@ -189,7 +190,13 @@ func messageTitle(subject, body string) string {
 	}
 	title := strings.SplitN(body, "\n", 2)[0]
 	if len(title) > 80 {
-		title = title[:77] + "..."
+		// Cut before a character, never inside it: a store that persists
+		// JSON rewrites a stray byte, and the title would not compare again.
+		cut := 77
+		for cut > 0 && !utf8.RuneStart(title[cut]) {
+			cut--
+		}
+		title = title[:cut] + "..."
 	}
 	return title
 }
@@ -241,7 +248,10 @@ func (p *Provider) SendKeyed(from, to, subject, body, key string) (msg mail.Mess
 		if !matchesRecipientRoute(routes, b.Assignee) || b.Title != messageTitle(subject, body) || b.Description != body {
 			return mail.Message{}, false, fmt.Errorf("beadmail send: request key %q already names %s: %w", key, b.ID, mail.ErrRequestKeyConflict)
 		}
-		return beadToMessage(b), true, nil
+		msg = beadToMessage(b)
+		// An archived message is no longer pending for its recipient.
+		msg.Read = msg.Read || b.Status == "closed"
+		return msg, true, nil
 	}
 	msg, err = p.sendWithExtraMetadata(from, to, subject, body, map[string]string{
 		mail.RequestKeyMetadataKey:    key,

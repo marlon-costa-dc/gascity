@@ -28,6 +28,10 @@ stdout 'Suppressed duplicate of [^ ]+ to mayor'
 ! exec gc mail send mayor 'something else' --request-key req-1
 stderr 'request key already used'
 
+# An empty key, as from an unset variable, sends nothing.
+! exec gc mail send mayor 'unkeyed' --request-key ''
+stderr '--request-key needs a value'
+
 # A declared address cannot send as another one.
 ! exec gc mail send mayor 'forged' --from sentinel
 stderr 'does not match this session''s own identity'

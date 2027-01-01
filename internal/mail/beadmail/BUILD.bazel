@@ -37,6 +37,7 @@ go_test(
         "//internal/beads",
         "//internal/beads/beadstest",
         "//internal/coordclass",
+        "//internal/fsys",
         "//internal/mail",
         "//internal/mail/mailtest",
         "//internal/session",

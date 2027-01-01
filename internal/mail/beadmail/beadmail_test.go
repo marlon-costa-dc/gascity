@@ -13,6 +13,7 @@ import (
 
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/beads/beadstest"
+	"github.com/gastownhall/gascity/internal/fsys"
 	"github.com/gastownhall/gascity/internal/mail"
 	"github.com/gastownhall/gascity/internal/session"
 )
@@ -3326,6 +3327,30 @@ func TestSendKeyedRefusesWithoutALock(t *testing.T) {
 	p := newTestProvider(beads.NewMemStore())
 	if _, _, err := p.SendKeyed("controller", "mayor", "hello", "body", "req-1"); err == nil {
 		t.Fatal("SendKeyed without a lock path succeeded; want a refusal")
+	}
+}
+
+// A store that persists JSON rewrites a title cut inside a character, so the
+// retry no longer equals what the first send computed.
+func TestSendKeyedReplaysABodyWhoseTitleCutFallsInsideACharacter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "beads.json")
+	body := strings.Repeat("a", 76) + "é" + strings.Repeat("b", 10)
+	send := func() (mail.Message, bool) {
+		store, err := beads.OpenFileStore(fsys.OSFS{}, path)
+		if err != nil {
+			t.Fatalf("OpenFileStore: %v", err)
+		}
+		m, replayed, err := newKeyedProvider(t, store).SendKeyed("controller", "mayor", "", body, "req-1")
+		if err != nil {
+			t.Fatalf("SendKeyed: %v", err)
+		}
+		return m, replayed
+	}
+
+	first, _ := send()
+	again, replayed := send()
+	if !replayed || again.ID != first.ID {
+		t.Fatalf("retry = %q replayed %v, want %q replayed", again.ID, replayed, first.ID)
 	}
 }
 

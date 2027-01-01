@@ -2955,6 +2955,7 @@ so on stderr, because a duplicate notification beats a dropped one.
 Use --request-key &lt;key&gt; when the caller may retry a send whose answer it lost:
 one sender and key name one message for as long as the store keeps it, archived
 or not, and the same key with another recipient, subject or body is refused.
+A retry with --notify nudges the recipient again while the message is unread.
 Providers without keyed sends refuse the flag.
 
 ```
