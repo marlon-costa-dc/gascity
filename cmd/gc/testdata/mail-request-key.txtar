@@ -1,7 +1,9 @@
-# Mail to a persistent address that has no session, with a retry-safe send.
+# Mail between persistent addresses that have no session, across controller
+# restarts, with a retry-safe send.
 #
-# Each gc command is its own process and nothing is left running between them,
-# so what the mailbox holds is what the store kept.
+# "desk" stands for a session Gas City did not start: its caller declares the
+# address in GC_ALIAS, and that address is the only sender it may claim.
+# "sentinel" is always on, so its session shows that the controller reconciled.
 
 env GC_BEADS=file
 env GC_DOLT=skip
@@ -10,45 +12,102 @@ env GC_SESSION=fake
 exec gc init --file $WORK/city.toml $WORK/town
 cd $WORK/town
 
+exec gc start --controller $WORK/town &first&
+exec sh $WORK/wait-session.sh sentinel
+
 # Send to the named identity while it has no session.
+env GC_ALIAS=desk
 exec gc mail send mayor 'review is ready' --request-key req-1
-stdout 'Sent message to-1 to mayor'
+stdout 'Sent message [^ ]+ to mayor'
 
 # A retry of the same request answers with the same message.
 exec gc mail send mayor 'review is ready' --request-key req-1
-stdout 'Suppressed duplicate of to-1 to mayor'
+stdout 'Suppressed duplicate of [^ ]+ to mayor'
 
 # The same key with other content is refused.
 ! exec gc mail send mayor 'something else' --request-key req-1
 stderr 'request key already used'
 
-# Delivery created no session.
-exec gc session list
-! stdout 'mayor'
-
-# The identity reads it later and replies in the same thread.
-env GC_ALIAS=mayor
-exec gc mail inbox mayor
-stdout 'to-1'
-stdout 'review is ready'
-exec gc mail reply to-1 'reviewed'
+# A declared address cannot send as another one.
+! exec gc mail send mayor 'forged' --from sentinel
+stderr 'does not match this session''s own identity'
 env GC_ALIAS=
 
+# Restart the controller with the message unread.
+exec gc stop $WORK/town
+wait first
+exec gc start --controller $WORK/town &second&
+exec sh $WORK/wait-session.sh sentinel
+
+# Delivery created no session, before or after the restart.
+exec gc session list
+! stdout 'mayor'
+! stdout 'desk'
+
+# The recipient reads it later and replies in the same thread.
+env GC_ALIAS=mayor
 exec gc mail inbox
+stdout 'desk'
+stdout 'review is ready'
+exec sh $WORK/reply-unread.sh 'reviewed'
+env GC_ALIAS=desk
+exec gc mail inbox
+stdout 'mayor'
 stdout 'reviewed'
 
 # Archiving does not free the key.
-exec gc mail archive to-1
-exec gc mail send mayor 'review is ready' --request-key req-1
-stdout 'Suppressed duplicate of to-1 to mayor'
+exec sh $WORK/archive-and-retry.sh mayor 'review is ready' req-1
+stdout 'Suppressed duplicate of [^ ]+ to mayor'
+env GC_ALIAS=
+
+exec gc stop $WORK/town
+wait second
 
 -- city.toml --
 [workspace]
 name = "town"
 
+[daemon]
+patrol_interval = "100ms"
+
 [[agent]]
 name = "mayor"
 start_command = "echo hello"
 
+[[agent]]
+name = "desk"
+start_command = "echo hello"
+
+[[agent]]
+name = "sentinel"
+start_command = "echo hello"
+
 [[named_session]]
 template = "mayor"
+
+[[named_session]]
+template = "desk"
+
+[[named_session]]
+template = "sentinel"
+mode = "always"
+
+-- wait-session.sh --
+for i in $(seq 1 150); do
+  if gc session list 2>/dev/null | grep -q "$1"; then
+    exit 0
+  fi
+  sleep 0.1
+done
+echo "session $1 never appeared" >&2
+exit 1
+
+-- reply-unread.sh --
+id="$(gc mail inbox | awk '/review is ready/ {print $1; exit}')"
+gc mail reply "$id" "$1"
+
+-- archive-and-retry.sh --
+sent="$(gc mail send "$1" "$2" --request-key "$3")"
+id="$(echo "$sent" | awk '{print $4}')"
+GC_ALIAS="$1" gc mail archive "$id" >&2
+gc mail send "$1" "$2" --request-key "$3"
