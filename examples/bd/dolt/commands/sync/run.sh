@@ -57,6 +57,9 @@
 #                     bd's db-proxy-child sql-server, so remote credentials
 #                     (ssh, git, aws) come from the environment of the process
 #                     that started that child, not from the gc dolt sync caller.
+#   GC_DOLT_PUBLISH_GUARD                 executable that reads a non-file://
+#                     remote URL on stdin and exits 0 to allow the push. Without
+#                     it every network push is refused (sync and compact).
 #   GC_DOLT_SYNC_PUSH_TIMEOUT_SECS
 #     (default: 1800) — wall-clock bound for SQL-mode remote push. Increase for
 #                     slow links or large first pushes (a multi-GB first push to
@@ -102,6 +105,7 @@ while [ $# -gt 0 ]; do
       echo "Environment:"
       echo "  GC_DOLT_REMOTE_<DB>              Select which remote to push to when a database has several"
       echo "                                   (also the only way to push to a non-file:// remote)"
+      echo "  GC_DOLT_PUBLISH_GUARD            executable that must allow each non-file:// push (URL on stdin)"
       echo "  GC_DOLT_SYNC_FETCH_TIMEOUT_SECS  pre-push fetch bound (default 60)"
       echo "  GC_DOLT_SYNC_PUSH_TIMEOUT_SECS   push bound (default 1800)"
       exit 0
@@ -367,6 +371,11 @@ classify_count() {
 # any policy rule is applied. Returns 1 (with its own stderr message) only when
 # GC_DOLT_REMOTE_<DB> is set but names a remote that is not among the
 # candidates.
+refuse_publish() {
+  echo "  $1: ERROR: publish to network remote '$2' refused; GC_DOLT_PUBLISH_GUARD must allow it" >&2
+  last_fail_reason="publish refused by the guard"
+}
+
 select_remote() {
   sr_db="$1"
   sr_pairs="$2"
@@ -668,6 +677,11 @@ sync_database_sql() {
     refspec_arg="$local_branch:$remote_branch"
   fi
 
+  if ! publish_allowed "$remote_url"; then
+    refuse_publish "$name" "$remote_name"
+    return 1
+  fi
+
   if [ "$force" = true ]; then
     push_query="CALL DOLT_PUSH('--force', '--set-upstream', '$remote_name', '$refspec_arg')"
   else
@@ -779,6 +793,11 @@ sync_database_cli() {
     refspec_arg="$local_branch"
   else
     refspec_arg="$local_branch:$remote_branch"
+  fi
+
+  if ! publish_allowed "$remote"; then
+    refuse_publish "$name" "$remote_name"
+    return 1
   fi
 
   # Capture the real exit code via `|| cli_rc=$?` on each branch BEFORE the

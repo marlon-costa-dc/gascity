@@ -49,7 +49,8 @@ func filteredEnv(keys ...string) []string {
 			if _, skip := blocked[key]; skip {
 				continue
 			}
-			if strings.HasPrefix(key, "GC_") || strings.HasPrefix(key, "DOLT_") {
+			// TestMain declares the publish guard every pack script needs.
+			if key != "GC_DOLT_PUBLISH_GUARD" && (strings.HasPrefix(key, "GC_") || strings.HasPrefix(key, "DOLT_")) {
 				continue
 			}
 			// A host BASH_ENV/ENV or exported function is sourced by every
@@ -80,7 +81,8 @@ func TestFilteredEnvStripsGCAndDOLTPrefixes(t *testing.T) {
 
 	for _, entry := range got {
 		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(key, "GC_") || strings.HasPrefix(key, "DOLT_") {
+		// The guard TestMain declares is the one GC_* value the helper keeps.
+		if key != "GC_DOLT_PUBLISH_GUARD" && (strings.HasPrefix(key, "GC_") || strings.HasPrefix(key, "DOLT_")) {
 			t.Errorf("filteredEnv leaked %q; GC_*/DOLT_* must be stripped", entry)
 		}
 	}
