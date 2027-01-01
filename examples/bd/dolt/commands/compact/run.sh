@@ -1480,6 +1480,12 @@ push_remote_refspec() {
   else
     refspec_arg="$local_branch:$remote_branch"
   fi
+  remote_url=$(list_remotes "$db" | awk -F'\t' -v want="$remote" '$1 == want {print $2}')
+  if ! publish_allowed "$remote_url"; then
+    printf 'compact: db=%s remote=%s publish refused; GC_DOLT_PUBLISH_GUARD must allow it\n' \
+      "$db" "$remote" >&2
+    return 1
+  fi
   export DOLT_CLI_PASSWORD="${GC_DOLT_PASSWORD:-}"
   run_bounded "$push_timeout" \
     dolt --host "$host" --port "$GC_DOLT_PORT" \

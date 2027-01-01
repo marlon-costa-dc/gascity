@@ -2,6 +2,7 @@ package dolt_test
 
 import (
 	"os"
+	"os/exec"
 	"testing"
 )
 
@@ -10,6 +11,15 @@ func TestMain(m *testing.M) {
 	// for up to 10 minutes. filteredEnv() passes through env vars not in
 	// its blocklist, so this propagates to all subprocess dolt invocations.
 	if err := os.Setenv("DOLT_DISABLE_EVENT_FLUSH", "true"); err != nil {
+		panic(err)
+	}
+	// Pushes to network remotes are refused without a publish guard; the push
+	// tests use stubbed remotes and allow them all. The guard tests unset it.
+	allow, err := exec.LookPath("true")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.Setenv("GC_DOLT_PUBLISH_GUARD", allow); err != nil {
 		panic(err)
 	}
 	os.Exit(m.Run())

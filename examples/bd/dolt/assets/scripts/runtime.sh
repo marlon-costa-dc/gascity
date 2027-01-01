@@ -48,6 +48,20 @@ is_local_dolt_host() {
   esac
 }
 
+# publish_allowed <url> returns 0 (true) when a database may be pushed to URL:
+# a local file:// path always, any other destination only when the executable
+# named by GC_DOLT_PUBLISH_GUARD reads the URL on stdin and exits 0. No guard
+# means no network publish. The URL may carry a credential, so it is never
+# passed in argv.
+publish_allowed() {
+  case "$1" in
+    "") return 1 ;;
+    file://*) return 0 ;;
+  esac
+  [ -n "${GC_DOLT_PUBLISH_GUARD:-}" ] || return 1
+  printf '%s\n' "$1" | "$GC_DOLT_PUBLISH_GUARD" >/dev/null
+}
+
 # beads_config_value <config.yaml> <section.field> prints a two-part dotted
 # bd config key's value in either spelling bd reads: the flat top-level
 # `section.field: v` gc writes, or the nested `section:` / `  field: v` that
