@@ -396,6 +396,12 @@ func TestMain(m *testing.M) {
 	})
 }
 
+// TestMailRequestKeyScript drives delivery to a session-less address, and the
+// retry-safe send, through separate gc processes.
+func TestMailRequestKeyScript(t *testing.T) {
+	testscript.Run(t, newTestscriptParams(t, filepath.Join("testdata", "mail-request-key.txtar")))
+}
+
 func TestTutorial01(t *testing.T) {
 	skipSlowCmdGCTest(t, "runs tutorial testscript scenarios; run make test-cmd-gc-process for full coverage")
 	testscript.Run(t, newTestscriptParams(t))

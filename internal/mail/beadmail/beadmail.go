@@ -54,6 +54,8 @@ type Provider struct {
 	// onConsumed, when set, is told each message a read, mark-read or
 	// archive consumed; see OnConsumed.
 	onConsumed func(id string)
+	// requestLockPath serializes keyed sends; see SendKeyed.
+	requestLockPath string
 }
 
 type sessionInfoCache struct {
@@ -172,19 +174,80 @@ func (p *Provider) sendWithExtraMetadata(from, to, subject, body string, extra m
 	threadID := generateThreadID()
 	labels := []string{"thread:" + threadID}
 
-	title := subject
-	if title == "" && body != "" {
-		title = strings.SplitN(body, "\n", 2)[0]
-		if len(title) > 80 {
-			title = title[:77] + "..."
-		}
-	}
-
-	b, err := p.createMessageBead(title, body, from, to, labels, metadata)
+	b, err := p.createMessageBead(messageTitle(subject, body), body, from, to, labels, metadata)
 	if err != nil {
 		return mail.Message{}, fmt.Errorf("beadmail send: %w", err)
 	}
 	return beadToMessage(b), nil
+}
+
+// messageTitle is the title a message bead carries: the subject, or the body's
+// first line when there is none.
+func messageTitle(subject, body string) string {
+	if subject != "" || body == "" {
+		return subject
+	}
+	title := strings.SplitN(body, "\n", 2)[0]
+	if len(title) > 80 {
+		title = title[:77] + "..."
+	}
+	return title
+}
+
+// SetRequestLockPath names the file whose lock serializes SendKeyed across
+// processes sharing the city. Keyed sends are refused until it is set.
+func (p *Provider) SetRequestLockPath(path string) {
+	p.requestLockPath = path
+}
+
+// SendKeyed implements [mail.KeyedSender]. A retry with the same sender and
+// request key returns the message the first send created, archived or not; the
+// same key with another recipient, subject or body is refused. Unlike
+// SendDeduped, whose horizon ends when the message is archived, the key stays
+// taken for as long as the store keeps the row.
+func (p *Provider) SendKeyed(from, to, subject, body, key string) (msg mail.Message, replayed bool, err error) {
+	key = strings.TrimSpace(key)
+	if key == "" || to == "" {
+		return mail.Message{}, false, fmt.Errorf("beadmail send: request key and recipient are required")
+	}
+	if p.requestLockPath == "" {
+		return mail.Message{}, false, fmt.Errorf("beadmail send: request key %q needs a request lock", key)
+	}
+	sender, _, err := p.resolveSenderRoute(from)
+	if err != nil {
+		return mail.Message{}, false, fmt.Errorf("beadmail send: %w", err)
+	}
+	lock := beads.NewFileFlock(p.requestLockPath)
+	if err := lock.Lock(); err != nil {
+		return mail.Message{}, false, fmt.Errorf("beadmail send: request key %q: %w", key, err)
+	}
+	defer func() { err = errors.Join(err, lock.Unlock()) }()
+
+	existing, err := p.store.List(beads.ListQuery{
+		Type:          messageBeadType,
+		IncludeClosed: true,
+		Metadata:      map[string]string{mail.RequestKeyMetadataKey: key},
+		TierMode:      beads.TierBoth,
+		Live:          true,
+	})
+	if err != nil {
+		return mail.Message{}, false, fmt.Errorf("beadmail send: request key %q probe: %w", key, err)
+	}
+	routes := p.recipientRoutes(to)
+	for _, b := range existing {
+		if b.Metadata[mail.RequestSenderMetadataKey] != sender {
+			continue
+		}
+		if !matchesRecipientRoute(routes, b.Assignee) || b.Title != messageTitle(subject, body) || b.Description != body {
+			return mail.Message{}, false, fmt.Errorf("beadmail send: request key %q already names %s: %w", key, b.ID, mail.ErrRequestKeyConflict)
+		}
+		return beadToMessage(b), true, nil
+	}
+	msg, err = p.sendWithExtraMetadata(from, to, subject, body, map[string]string{
+		mail.RequestKeyMetadataKey:    key,
+		mail.RequestSenderMetadataKey: sender,
+	})
+	return msg, false, err
 }
 
 // SendDeduped implements the optional [mail.DedupSender] capability: it

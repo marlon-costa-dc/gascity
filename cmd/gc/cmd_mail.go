@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/gastownhall/gascity/internal/api"
 	"github.com/gastownhall/gascity/internal/beads"
+	"github.com/gastownhall/gascity/internal/citylayout"
 	"github.com/gastownhall/gascity/internal/config"
 	"github.com/gastownhall/gascity/internal/events"
 	"github.com/gastownhall/gascity/internal/extmsg"
@@ -1872,6 +1874,7 @@ func newMailSendCmd(stdout, stderr io.Writer) *cobra.Command {
 	var message string
 	var jsonOut bool
 	var dedupKey string
+	var requestKey string
 	cmd := &cobra.Command{
 		Use:   "send [<to>] [<body>]",
 		Short: "Send a message to a session alias or human",
@@ -1894,7 +1897,12 @@ Suppression exits 0. Once the recipient archives the message the stream may
 alert again; senders that want a longer re-alert cadence keep their own
 last-sent state. Dedup needs a provider that can query its own message
 history. The built-in provider can; one that cannot sends normally and says
-so on stderr, because a duplicate notification beats a dropped one.`,
+so on stderr, because a duplicate notification beats a dropped one.
+
+Use --request-key <key> when the caller may retry a send whose answer it lost:
+one sender and key name one message for as long as the store keeps it, archived
+or not, and the same key with another recipient, subject or body is refused.
+Providers without keyed sends refuse the flag.`,
 		Example: `  gc mail send mayor "Build is green"
   gc mail send mayor -s "Build is green"
   gc mail send myrig/reviewer -s "Need investigation" -m "Attach logs from the last failed run"
@@ -1905,7 +1913,12 @@ so on stderr, because a duplicate notification beats a dropped one.`,
   gc mail send worker -s "disk warning" --dedup "disk-warn:hq"`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(_ *cobra.Command, args []string) error {
-			code := cmdMailSendJSON(args, notify, all, from, to, subject, message, dedupKey, jsonOut, stdout, stderr)
+			var code int
+			if requestKey == "" {
+				code = cmdMailSendJSON(args, notify, all, from, to, subject, message, dedupKey, jsonOut, stdout, stderr)
+			} else {
+				code = cmdMailSendKeyed(args, notify, all, from, to, subject, message, dedupKey, requestKey, jsonOut, stdout, stderr)
+			}
 			if code != 0 {
 				return errExit
 			}
@@ -1924,6 +1937,9 @@ so on stderr, because a duplicate notification beats a dropped one.`,
 	cmd.Flags().StringVar(&dedupKey, "dedup", "", "suppress the send while a live message with this dedup key is in the same mailbox (provider permitting)")
 	cmd.MarkFlagsMutuallyExclusive("to", "all")
 	cmd.MarkFlagsMutuallyExclusive("dedup", "all")
+	cmd.Flags().StringVar(&requestKey, "request-key", "", "make the send safe to retry: one message per sender and key (provider permitting)")
+	cmd.MarkFlagsMutuallyExclusive("request-key", "dedup")
+	cmd.MarkFlagsMutuallyExclusive("request-key", "all")
 	return cmd
 }
 
@@ -2157,6 +2173,41 @@ func cmdMailSend(args []string, notify bool, all bool, from string, to string, s
 // [mail.DedupSender] capability so a repeating notifier keeps at most one live
 // copy; an empty dedupKey sends unconditionally.
 func cmdMailSendJSON(args []string, notify bool, all bool, from string, to string, subject string, message string, dedupKey string, jsonOut bool, stdout, stderr io.Writer) int {
+	return cmdMailSendKeyed(args, notify, all, from, to, subject, message, dedupKey, "", jsonOut, stdout, stderr)
+}
+
+// keyedMailSend sends through [mail.KeyedSender] and presents a replay as a
+// suppressed send, so a retry records no second event and nudges no one.
+type keyedMailSend struct {
+	mail.Provider
+	keyed mail.KeyedSender
+}
+
+func (k keyedMailSend) SendDeduped(from, to, subject, body, key string) (mail.Message, bool, error) {
+	return k.keyed.SendKeyed(from, to, subject, body, key)
+}
+
+// withRequestLock arms mp's keyed send with the city's request lock. A provider
+// without keyed sends is refused: a retry on it would create a second message.
+func withRequestLock(mp mail.Provider, cityPath string) (mail.Provider, error) {
+	keyed, ok := mp.(interface {
+		mail.KeyedSender
+		SetRequestLockPath(path string)
+	})
+	if !ok {
+		return nil, errors.New("mail provider does not support --request-key")
+	}
+	dir := citylayout.RuntimeDataDir(cityPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("creating runtime directory: %w", err)
+	}
+	keyed.SetRequestLockPath(filepath.Join(dir, "mail-request.lock"))
+	return keyedMailSend{Provider: mp, keyed: keyed}, nil
+}
+
+// cmdMailSendKeyed is cmdMailSendJSON with the caller's request key. A non-empty
+// requestKey makes the send safe to retry; see [mail.KeyedSender].
+func cmdMailSendKeyed(args []string, notify bool, all bool, from string, to string, subject string, message string, dedupKey string, requestKey string, jsonOut bool, stdout, stderr io.Writer) int {
 	mp, code := openCityMailProvider(stderr, "gc mail send")
 	if mp == nil {
 		return code
@@ -2289,6 +2340,15 @@ func cmdMailSendJSON(args []string, notify bool, all bool, from string, to strin
 	if all {
 		rec := openCityRecorder(stderr)
 		return doMailSendAllJSON(mp, rec, validRecipients, sender, args, nf, jsonOut, stdout, stderr)
+	}
+
+	if requestKey != "" {
+		keyed, err := withRequestLock(mp, cityPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "gc mail send: %v\n", err) //nolint:errcheck // best-effort stderr
+			return 1
+		}
+		mp, dedupKey = keyed, requestKey
 	}
 
 	rec := openCityRecorder(stderr)

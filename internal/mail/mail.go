@@ -17,6 +17,9 @@ var ErrAlreadyArchived = errors.New("already archived")
 // ErrNotFound is returned when a message ID does not exist.
 var ErrNotFound = errors.New("message not found")
 
+// ErrRequestKeyConflict reports a request key reused for another message.
+var ErrRequestKeyConflict = errors.New("request key already used for another message")
+
 const (
 	// AutoHandoffLabel marks mail created by gc handoff --auto for provider
 	// context-cycle delivery.
@@ -44,6 +47,11 @@ const (
 	// sent through [DedupSender.SendDeduped]. Repeating notifiers (patrol
 	// orders, maintenance loops) use it to suppress duplicate alerts.
 	DedupKeyMetadataKey = "mail.dedup_key"
+	// RequestKeyMetadataKey stores the caller's key on messages sent through
+	// [KeyedSender.SendKeyed].
+	RequestKeyMetadataKey = "mail.request_key"
+	// RequestSenderMetadataKey stores the sender that key belongs to.
+	RequestSenderMetadataKey = "mail.request_sender"
 )
 
 // Message represents a mail message between agents or humans.
@@ -115,6 +123,15 @@ type DedupSender interface {
 	// otherwise the newly created message, stamped with key under
 	// [DedupKeyMetadataKey].
 	SendDeduped(from, to, subject, body, key string) (msg Message, suppressed bool, err error)
+}
+
+// KeyedSender is an optional [Provider] capability: a send that a caller can
+// retry safely after losing the answer.
+type KeyedSender interface {
+	// SendKeyed creates at most one message per sender and request key. A
+	// retry returns that message with replayed=true; the same key with other
+	// content is refused with [ErrRequestKeyConflict].
+	SendKeyed(from, to, subject, body, key string) (msg Message, replayed bool, err error)
 }
 
 // Provider is the internal interface for mail backends and the canonical
