@@ -950,8 +950,12 @@ case "$query" in
       backup_remote_filters_non_file_and_authoritative)
         print_remote_rows backup "file:///data/backup/beads" mirror "https://mirror.test/beads" origin "https://example.test/beads"
         ;;
+      explicit_backup_remote)
+        print_remote_rows backup "file:///data/backup/beads"
+        ;;
       *)
-        print_remote_rows
+        # A configured remote always has a URL; the publish gate reads it.
+        print_remote_rows origin "https://example.test/beads"
         ;;
     esac
     exit 0
