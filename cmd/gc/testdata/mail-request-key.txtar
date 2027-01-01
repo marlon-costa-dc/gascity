@@ -1,0 +1,54 @@
+# Mail to a persistent address that has no session, with a retry-safe send.
+#
+# Each gc command is its own process and nothing is left running between them,
+# so what the mailbox holds is what the store kept.
+
+env GC_BEADS=file
+env GC_DOLT=skip
+env GC_SESSION=fake
+
+exec gc init --file $WORK/city.toml $WORK/town
+cd $WORK/town
+
+# Send to the named identity while it has no session.
+exec gc mail send mayor 'review is ready' --request-key req-1
+stdout 'Sent message to-1 to mayor'
+
+# A retry of the same request answers with the same message.
+exec gc mail send mayor 'review is ready' --request-key req-1
+stdout 'Suppressed duplicate of to-1 to mayor'
+
+# The same key with other content is refused.
+! exec gc mail send mayor 'something else' --request-key req-1
+stderr 'request key already used'
+
+# Delivery created no session.
+exec gc session list
+! stdout 'mayor'
+
+# The identity reads it later and replies in the same thread.
+env GC_ALIAS=mayor
+exec gc mail inbox mayor
+stdout 'to-1'
+stdout 'review is ready'
+exec gc mail reply to-1 'reviewed'
+env GC_ALIAS=
+
+exec gc mail inbox
+stdout 'reviewed'
+
+# Archiving does not free the key.
+exec gc mail archive to-1
+exec gc mail send mayor 'review is ready' --request-key req-1
+stdout 'Suppressed duplicate of to-1 to mayor'
+
+-- city.toml --
+[workspace]
+name = "town"
+
+[[agent]]
+name = "mayor"
+start_command = "echo hello"
+
+[[named_session]]
+template = "mayor"

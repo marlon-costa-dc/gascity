@@ -2952,6 +2952,11 @@ last-sent state. Dedup needs a provider that can query its own message
 history. The built-in provider can; one that cannot sends normally and says
 so on stderr, because a duplicate notification beats a dropped one.
 
+Use --request-key &lt;key&gt; when the caller may retry a send whose answer it lost:
+one sender and key name one message for as long as the store keeps it, archived
+or not, and the same key with another recipient, subject or body is refused.
+Providers without keyed sends refuse the flag.
+
 ```
 gc mail send [<to>] [<body>] [flags]
 ```
@@ -2977,6 +2982,7 @@ gc mail send worker -s "disk warning" --dedup "disk-warn:hq"
 | `--json` | bool |  | emit JSONL result |
 | `-m`, `--message` | string |  | message body text |
 | `--notify` | bool |  | request a recipient turn (including a managed wake if not running), even with earlier unread mail |
+| `--request-key` | string |  | make the send safe to retry: one message per sender and key (provider permitting) |
 | `-s`, `--subject` | string |  | message subject line |
 | `--to` | string |  | recipient address (alternative to positional argument) |
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -3242,6 +3243,90 @@ func mustCreateSessionBead(t *testing.T, store beads.Store, metadata map[string]
 		t.Fatalf("Create session bead: %v", err)
 	}
 	return b
+}
+
+// --- SendKeyed (mail.KeyedSender capability) ---
+
+func newKeyedProvider(t *testing.T, store beads.Store) *Provider {
+	t.Helper()
+	p := newTestProvider(store)
+	p.SetRequestLockPath(filepath.Join(t.TempDir(), "mail-request.lock"))
+	return p
+}
+
+func TestSendKeyedReplaysTheSameMessageAfterArchive(t *testing.T) {
+	p := newKeyedProvider(t, beads.NewMemStore())
+
+	first, replayed, err := p.SendKeyed("controller", "mayor", "hello", "body", "req-1")
+	if err != nil || replayed {
+		t.Fatalf("first SendKeyed = replayed %v, err %v", replayed, err)
+	}
+	if err := p.Archive(first.ID); err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+
+	again, replayed, err := p.SendKeyed("controller", "mayor", "hello", "body", "req-1")
+	if err != nil || !replayed || again.ID != first.ID {
+		t.Fatalf("SendKeyed after archive = %q replayed %v err %v, want %q replayed", again.ID, replayed, err, first.ID)
+	}
+}
+
+func TestSendKeyedRefusesTheSameKeyWithOtherContent(t *testing.T) {
+	p := newKeyedProvider(t, beads.NewMemStore())
+	if _, _, err := p.SendKeyed("controller", "mayor", "hello", "body", "req-1"); err != nil {
+		t.Fatalf("SendKeyed: %v", err)
+	}
+
+	for name, send := range map[string][3]string{
+		"body":      {"mayor", "hello", "changed"},
+		"subject":   {"mayor", "changed", "body"},
+		"recipient": {"deacon", "hello", "body"},
+	} {
+		_, _, err := p.SendKeyed("controller", send[0], send[1], send[2], "req-1")
+		if !errors.Is(err, mail.ErrRequestKeyConflict) {
+			t.Errorf("changed %s: err = %v, want ErrRequestKeyConflict", name, err)
+		}
+	}
+
+	other, replayed, err := p.SendKeyed("witness", "mayor", "hello", "body", "req-1")
+	if err != nil || replayed || other.ID == "" {
+		t.Fatalf("another sender with the same key = replayed %v, err %v; want its own message", replayed, err)
+	}
+}
+
+func TestSendKeyedConcurrentRetriesCreateOneMessage(t *testing.T) {
+	p := newKeyedProvider(t, beads.NewMemStore())
+
+	ids := make(chan string, 8)
+	var wg sync.WaitGroup
+	for range cap(ids) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m, _, err := p.SendKeyed("controller", "mayor", "hello", "body", "req-1")
+			if err != nil {
+				t.Errorf("SendKeyed: %v", err)
+			}
+			ids <- m.ID
+		}()
+	}
+	wg.Wait()
+	close(ids)
+
+	seen := map[string]bool{}
+	for id := range ids {
+		seen[id] = true
+	}
+	if len(seen) != 1 {
+		t.Fatalf("concurrent retries produced ids %v, want one", seen)
+	}
+}
+
+func TestSendKeyedRefusesWithoutALock(t *testing.T) {
+	p := newTestProvider(beads.NewMemStore())
+	if _, _, err := p.SendKeyed("controller", "mayor", "hello", "body", "req-1"); err == nil {
+		t.Fatal("SendKeyed without a lock path succeeded; want a refusal")
+	}
 }
 
 // --- SendDeduped (mail.DedupSender capability) ---
