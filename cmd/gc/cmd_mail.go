@@ -1902,6 +1902,7 @@ so on stderr, because a duplicate notification beats a dropped one.
 Use --request-key <key> when the caller may retry a send whose answer it lost:
 one sender and key name one message for as long as the store keeps it, archived
 or not, and the same key with another recipient, subject or body is refused.
+A retry with --notify nudges the recipient again while the message is unread.
 Providers without keyed sends refuse the flag.`,
 		Example: `  gc mail send mayor "Build is green"
   gc mail send mayor -s "Build is green"
@@ -1912,8 +1913,12 @@ Providers without keyed sends refuse the flag.`,
   gc mail send --all "Status update: tests passing"
   gc mail send worker -s "disk warning" --dedup "disk-warn:hq"`,
 		Args: cobra.ArbitraryArgs,
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			var code int
+			if cmd.Flags().Changed("request-key") && strings.TrimSpace(requestKey) == "" {
+				fmt.Fprintln(stderr, "gc mail send: --request-key needs a value") //nolint:errcheck // best-effort stderr
+				return errExit
+			}
 			if requestKey == "" {
 				code = cmdMailSendJSON(args, notify, all, from, to, subject, message, dedupKey, jsonOut, stdout, stderr)
 			} else {
@@ -2409,13 +2414,24 @@ func doMailSendJSON(mp mail.Provider, rec events.Recorder, validRecipients map[s
 		return 1
 	}
 	if suppressed {
-		// Nothing was created: no mail.sent event, no nudge — the point of
-		// dedup is that the recipient was already notified by m.
+		// Nothing was created: no mail.sent event and, for dedup, no nudge —
+		// the recipient was already notified by m. A keyed retry is the
+		// exception: its first send may have died before notifying, so an
+		// unread m is nudged again.
+		keyName := "dedup key"
+		if _, keyed := mp.(keyedMailSend); keyed {
+			keyName = "request key"
+			if nudgeFn != nil && to != "human" && !m.Read {
+				if _, err := nudgeFn(to, m.ID); err != nil {
+					fmt.Fprintf(stderr, "gc mail send: nudge failed: %v\n", err) //nolint:errcheck // best-effort stderr
+				}
+			}
+		}
 		if jsonOut {
 			summary := summarizeMailMessage(m)
 			return writeCLIJSONLineOrExit(stdout, stderr, "gc mail send", mailActionResult{SchemaVersion: "1", OK: true, Command: "mail.send", Action: "send", ID: m.ID, Message: &summary, AlreadyDone: true, Count: intRef(0)})
 		}
-		fmt.Fprintf(stdout, "Suppressed duplicate of %s to %s (dedup key %q)\n", m.ID, to, dedupKey) //nolint:errcheck // best-effort stdout
+		fmt.Fprintf(stdout, "Suppressed duplicate of %s to %s (%s %q)\n", m.ID, to, keyName, dedupKey) //nolint:errcheck // best-effort stdout
 		return 0
 	}
 	rec.Record(events.Event{

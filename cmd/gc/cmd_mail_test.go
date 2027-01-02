@@ -4146,6 +4146,46 @@ func TestMailSendAcceptsNudgeAlias(t *testing.T) {
 	}
 }
 
+// A sender that died between storing and notifying retries the request: the
+// recipient is nudged again while the message is unread, and left alone once it
+// is read or archived.
+func TestMailSendKeyedRetryNudgesWhileUnread(t *testing.T) {
+	mp := newTestBeadMail(beads.NewMemStore())
+	keyed, err := withRequestLock(mp, t.TempDir())
+	if err != nil {
+		t.Fatalf("withRequestLock: %v", err)
+	}
+	var nudged []string
+	nf := func(_, id string) (string, error) {
+		nudged = append(nudged, id)
+		if len(nudged) > 1 {
+			// A failed re-nudge leaves the retry successful.
+			return "", errors.New("session not found")
+		}
+		return "op-1", nil
+	}
+	send := func() {
+		var stdout, stderr bytes.Buffer
+		code := doMailSendJSON(keyed, events.Discard, map[string]bool{"mayor": true}, "human", []string{"mayor", "wake up"}, nf, "req-1", false, &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("send = %d; stderr: %s", code, stderr.String())
+		}
+	}
+
+	send()
+	send()
+	if len(nudged) != 2 || nudged[0] != nudged[1] {
+		t.Fatalf("nudged = %v, want the same message twice while unread", nudged)
+	}
+	if err := mp.Archive(nudged[0]); err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+	send()
+	if len(nudged) != 2 {
+		t.Fatalf("nudged = %v, want no nudge for an archived message", nudged)
+	}
+}
+
 // --- gc mail send --all ---
 
 func TestMailSendAll(t *testing.T) {
