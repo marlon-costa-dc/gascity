@@ -241,9 +241,11 @@ func (p *Provider) ReplyKeyed(id, from, subject, body, key string) (msg mail.Mes
 			msg, err = p.replyWithExtraMetadata(id, from, subject, body, keyed)
 			return err
 		}
-		original, err := p.getMessageBead("reply", id)
+		// A replay reads the original only for its title: archiving it after
+		// answering must not hide the answer already given.
+		original, err := p.store.Get(id)
 		if err != nil {
-			return err
+			return beadmailError("reply", err)
 		}
 		if extractLabel(existing.Labels, "reply-to:") != id ||
 			existing.Title != deriveReplyTitle(subject, original.Title, body) || existing.Description != body {
