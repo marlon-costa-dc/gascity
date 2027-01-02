@@ -1633,6 +1633,10 @@ func buildIntegrationEnv(gcHome, runtimeDir string, useDolt bool) []string {
 	env = filterEnv(env, "BEADS_DOLT_PASSWORD")
 	env = filterEnv(env, "GC_SUPERVISOR_ENV")
 	env = filterEnv(env, "GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL")
+	// A host that delegates its supervisor to systemd must not redirect the
+	// isolated supervisor's lifecycle to that unit.
+	env = filterEnv(env, "GC_SUPERVISOR_SYSTEMD_UNIT")
+	env = filterEnv(env, "GC_SUPERVISOR_SYSTEMD_SCOPE")
 	env = filterEnv(env, "GC_SUPERVISOR_LOG_TEE")
 	env = filterEnv(env, "DOLT_HOST")
 	env = filterEnv(env, "DOLT_PORT")

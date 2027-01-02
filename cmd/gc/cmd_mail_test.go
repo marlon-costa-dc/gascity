@@ -4164,25 +4164,54 @@ func TestMailSendKeyedRetryNudgesWhileUnread(t *testing.T) {
 		}
 		return "op-1", nil
 	}
-	send := func() {
+	send := func(jsonOut bool) string {
 		var stdout, stderr bytes.Buffer
-		code := doMailSendJSON(keyed, events.Discard, map[string]bool{"mayor": true}, "human", []string{"mayor", "wake up"}, nf, "req-1", false, &stdout, &stderr)
+		code := doMailSendJSON(keyed, events.Discard, map[string]bool{"mayor": true}, "human", []string{"mayor", "wake up"}, nf, "req-1", jsonOut, &stdout, &stderr)
 		if code != 0 {
 			t.Fatalf("send = %d; stderr: %s", code, stderr.String())
 		}
+		return stdout.String()
 	}
 
-	send()
-	send()
+	send(false)
+	send(false)
 	if len(nudged) != 2 || nudged[0] != nudged[1] {
 		t.Fatalf("nudged = %v, want the same message twice while unread", nudged)
+	}
+	if err := mp.MarkRead(nudged[0]); err != nil {
+		t.Fatalf("MarkRead: %v", err)
+	}
+	if out := send(true); strings.Contains(out, "notified") || len(nudged) != 2 {
+		t.Fatalf("nudged = %v, output %s, want no nudge for a read message", nudged, out)
 	}
 	if err := mp.Archive(nudged[0]); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
-	send()
+	send(false)
 	if len(nudged) != 2 {
 		t.Fatalf("nudged = %v, want no nudge for an archived message", nudged)
+	}
+}
+
+// A JSON caller learns that its retry notified again, as for a first send.
+func TestMailSendKeyedRetryReportsTheNudge(t *testing.T) {
+	keyed, err := withRequestLock(newTestBeadMail(beads.NewMemStore()), t.TempDir())
+	if err != nil {
+		t.Fatalf("withRequestLock: %v", err)
+	}
+	nf := func(_, _ string) (string, error) { return "op-1", nil }
+	for _, attempt := range []string{"first", "retry"} {
+		var stdout, stderr bytes.Buffer
+		if code := doMailSendJSON(keyed, events.Discard, map[string]bool{"mayor": true}, "human", []string{"mayor", "wake up"}, nf, "req-1", true, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s send = %d; stderr: %s", attempt, code, stderr.String())
+		}
+		var got mailActionResult
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("%s send: %v\n%s", attempt, err, stdout.String())
+		}
+		if !got.Notified || len(got.NotifyOpIDs) != 1 || got.AlreadyDone != (attempt == "retry") {
+			t.Fatalf("%s send = %s", attempt, stdout.String())
+		}
 	}
 }
 

@@ -1902,7 +1902,8 @@ so on stderr, because a duplicate notification beats a dropped one.
 Use --request-key <key> when the caller may retry a send whose answer it lost:
 one sender and key name one message for as long as the store keeps it, archived
 or not, and the same key with another recipient, subject or body is refused.
-A retry with --notify nudges the recipient again while the message is unread.
+A retry with --notify nudges a recipient other than human again while the message
+is unread.
 Providers without keyed sends refuse the flag.`,
 		Example: `  gc mail send mayor "Build is green"
   gc mail send mayor -s "Build is green"
@@ -2413,25 +2414,41 @@ func doMailSendJSON(mp mail.Provider, rec events.Recorder, validRecipients map[s
 		fmt.Fprintf(stderr, "gc mail send: %v\n", err) //nolint:errcheck // best-effort stderr
 		return 1
 	}
+	// Nudge recipient if requested and recipient is not human.
+	nudge := func() (bool, []string) {
+		if nudgeFn == nil || to == "human" {
+			return false, nil
+		}
+		opID, err := nudgeFn(to, m.ID)
+		if err != nil {
+			fmt.Fprintf(stderr, "gc mail send: nudge failed: %v\n", err) //nolint:errcheck // best-effort stderr
+			return false, nil
+		}
+		return true, appendNotifyOp(nil, opID)
+	}
 	if suppressed {
 		// Nothing was created: no mail.sent event and, for dedup, no nudge —
 		// the recipient was already notified by m. A keyed retry is the
 		// exception: its first send may have died before notifying, so an
 		// unread m is nudged again.
+		_, keyed := mp.(keyedMailSend)
 		keyName := "dedup key"
-		if _, keyed := mp.(keyedMailSend); keyed {
+		if keyed {
 			keyName = "request key"
-			if nudgeFn != nil && to != "human" && !m.Read {
-				if _, err := nudgeFn(to, m.ID); err != nil {
-					fmt.Fprintf(stderr, "gc mail send: nudge failed: %v\n", err) //nolint:errcheck // best-effort stderr
-				}
-			}
+		}
+		// As for a new message, the text answer precedes the nudge.
+		if !jsonOut {
+			fmt.Fprintf(stdout, "Suppressed duplicate of %s to %s (%s %q)\n", m.ID, to, keyName, dedupKey) //nolint:errcheck // best-effort stdout
+		}
+		var notified bool
+		var notifyOps []string
+		if keyed && !m.Read {
+			notified, notifyOps = nudge()
 		}
 		if jsonOut {
 			summary := summarizeMailMessage(m)
-			return writeCLIJSONLineOrExit(stdout, stderr, "gc mail send", mailActionResult{SchemaVersion: "1", OK: true, Command: "mail.send", Action: "send", ID: m.ID, Message: &summary, AlreadyDone: true, Count: intRef(0)})
+			return writeCLIJSONLineOrExit(stdout, stderr, "gc mail send", mailActionResult{SchemaVersion: "1", OK: true, Command: "mail.send", Action: "send", ID: m.ID, Message: &summary, AlreadyDone: true, Count: intRef(0), Notified: notified, NotifyOpIDs: notifyOps})
 		}
-		fmt.Fprintf(stdout, "Suppressed duplicate of %s to %s (%s %q)\n", m.ID, to, keyName, dedupKey) //nolint:errcheck // best-effort stdout
 		return 0
 	}
 	rec.Record(events.Event{
@@ -2446,17 +2463,7 @@ func doMailSendJSON(mp mail.Provider, rec events.Recorder, validRecipients map[s
 		fmt.Fprintf(stdout, "Sent message %s to %s\n", m.ID, to) //nolint:errcheck // best-effort stdout
 	}
 
-	// Nudge recipient if requested and recipient is not human.
-	notified := false
-	var notifyOps []string
-	if nudgeFn != nil && to != "human" {
-		if opID, err := nudgeFn(to, m.ID); err != nil {
-			fmt.Fprintf(stderr, "gc mail send: nudge failed: %v\n", err) //nolint:errcheck // best-effort stderr
-		} else {
-			notified = true
-			notifyOps = appendNotifyOp(notifyOps, opID)
-		}
-	}
+	notified, notifyOps := nudge()
 	if jsonOut {
 		summary := summarizeMailMessage(m)
 		return writeCLIJSONLineOrExit(stdout, stderr, "gc mail send", mailActionResult{SchemaVersion: "1", OK: true, Command: "mail.send", Action: "send", ID: m.ID, Message: &summary, Messages: []mailMessageSummary{summary}, Count: intRef(1), Notified: notified, NotifyOpIDs: notifyOps})

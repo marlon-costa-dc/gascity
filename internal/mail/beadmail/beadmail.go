@@ -1097,11 +1097,7 @@ func deriveReplyTitle(subject, originalTitle, body string) string {
 		}
 		return "Re: " + originalTitle
 	}
-	snippet := strings.SplitN(body, "\n", 2)[0]
-	if len(snippet) > 80 {
-		snippet = snippet[:77] + "..."
-	}
-	if snippet != "" {
+	if snippet := messageTitle("", body); snippet != "" {
 		return snippet
 	}
 	return "(reply)"
