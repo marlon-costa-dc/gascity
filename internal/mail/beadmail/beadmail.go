@@ -243,9 +243,9 @@ func (p *Provider) ReplyKeyed(id, from, subject, body, key string) (msg mail.Mes
 		}
 		// A replay reads the original only for its title: archiving it after
 		// answering must not hide the answer already given.
-		original, err := p.store.Get(id)
+		original, err := p.getMessageBeadOrRemoved("reply", id)
 		if err != nil {
-			return beadmailError("reply", err)
+			return err
 		}
 		if extractLabel(existing.Labels, "reply-to:") != id ||
 			existing.Title != deriveReplyTitle(subject, original.Title, body) || existing.Description != body {
@@ -595,15 +595,25 @@ func (p *Provider) InboxRecipients(recipients []string) ([]mail.Message, error) 
 // Get checked b.Type != messageBeadType but Read/MarkRead/MarkUnread did not,
 // letting a task/session/other bead be loaded and mutated as mail.
 func (p *Provider) getMessageBead(operation, id string) (beads.Bead, error) {
+	b, err := p.getMessageBeadOrRemoved(operation, id)
+	if err != nil {
+		return beads.Bead{}, err
+	}
+	if isRemovedMessageBead(b) {
+		return beads.Bead{}, beadmailError(operation, beads.ErrNotFound)
+	}
+	return b, nil
+}
+
+// getMessageBeadOrRemoved enforces the message-type boundary alone: a removed
+// message is returned as stored.
+func (p *Provider) getMessageBeadOrRemoved(operation, id string) (beads.Bead, error) {
 	b, err := p.store.Get(id)
 	if err != nil {
 		return beads.Bead{}, beadmailError(operation, err)
 	}
 	if b.Type != messageBeadType {
 		return beads.Bead{}, fmt.Errorf("beadmail %s: bead %s is type %q, not message", operation, id, b.Type)
-	}
-	if isRemovedMessageBead(b) {
-		return beads.Bead{}, beadmailError(operation, beads.ErrNotFound)
 	}
 	return b, nil
 }
