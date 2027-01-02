@@ -132,6 +132,11 @@ type KeyedSender interface {
 	// retry returns that message with replayed=true; the same key with other
 	// content is refused with [ErrRequestKeyConflict].
 	SendKeyed(from, to, subject, body, key string) (msg Message, replayed bool, err error)
+	// ReplyKeyed is [Provider.Reply] under the same guarantee.
+	ReplyKeyed(id, from, subject, body, key string) (msg Message, replayed bool, err error)
+	// FindKeyed returns the message from created with key, archived or not,
+	// or [ErrNotFound]. It changes nothing.
+	FindKeyed(from, key string) (Message, error)
 }
 
 // Provider is the internal interface for mail backends and the canonical

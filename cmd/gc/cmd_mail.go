@@ -1875,6 +1875,7 @@ func newMailSendCmd(stdout, stderr io.Writer) *cobra.Command {
 	var jsonOut bool
 	var dedupKey string
 	var requestKey string
+	var fromStdin bool
 	cmd := &cobra.Command{
 		Use:   "send [<to>] [<body>]",
 		Short: "Send a message to a session alias or human",
@@ -1920,10 +1921,14 @@ Providers without keyed sends refuse the flag.`,
 				fmt.Fprintln(stderr, "gc mail send: --request-key needs a value") //nolint:errcheck // best-effort stderr
 				return errExit
 			}
+			body, ok := mailBody(cmd, message, fromStdin, "gc mail send", stderr)
+			if !ok {
+				return errExit
+			}
 			if requestKey == "" {
-				code = cmdMailSendJSON(args, notify, all, from, to, subject, message, dedupKey, jsonOut, stdout, stderr)
+				code = cmdMailSendJSON(args, notify, all, from, to, subject, body, dedupKey, jsonOut, stdout, stderr)
 			} else {
-				code = cmdMailSendKeyed(args, notify, all, from, to, subject, message, dedupKey, requestKey, jsonOut, stdout, stderr)
+				code = cmdMailSendKeyed(args, notify, all, from, to, subject, body, dedupKey, requestKey, jsonOut, stdout, stderr)
 			}
 			if code != 0 {
 				return errExit
@@ -1946,7 +1951,25 @@ Providers without keyed sends refuse the flag.`,
 	cmd.Flags().StringVar(&requestKey, "request-key", "", "make the send safe to retry: one message per sender and key (provider permitting)")
 	cmd.MarkFlagsMutuallyExclusive("request-key", "dedup")
 	cmd.MarkFlagsMutuallyExclusive("request-key", "all")
+	cmd.Flags().BoolVar(&fromStdin, "stdin", false, "read the body from standard input, keeping it out of the process list")
+	cmd.MarkFlagsMutuallyExclusive("stdin", "message")
 	return cmd
+}
+
+// mailBody is message, or standard input when --stdin asks for it.
+func mailBody(cmd *cobra.Command, message string, fromStdin bool, name string, stderr io.Writer) (string, bool) {
+	if !fromStdin {
+		return message, true
+	}
+	data, err := io.ReadAll(cmd.InOrStdin())
+	if err == nil && strings.TrimSpace(string(data)) == "" {
+		err = errors.New("--stdin needs a body on standard input")
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", name, err) //nolint:errcheck // best-effort stderr
+		return "", false
+	}
+	return string(data), true
 }
 
 func newMailInboxCmd(stdout, stderr io.Writer) *cobra.Command {
@@ -1993,22 +2016,37 @@ The message stays in the store — use "gc mail archive" to remove it.`,
 
 func newMailPeekCmd(stdout, stderr io.Writer) *cobra.Command {
 	var jsonOut bool
+	var requestKey string
 	cmd := &cobra.Command{
-		Use:   "peek <id>",
+		Use:   "peek [<id>]",
 		Short: "Show a message without marking it as read",
 		Long: `Display a message without marking it as read.
 
 Same output as "gc mail read" but does not change the message's read status.
-The message will continue to appear in inbox results.`,
+The message will continue to appear in inbox results.
+
+Use --request-key <key> instead of an ID to find the message you sent or
+replied with under that key, archived or not, before retrying.`,
 		Args: cobra.ArbitraryArgs,
-		RunE: func(_ *cobra.Command, args []string) error {
-			if cmdMailPeekWithJSON(args, jsonOut, stdout, stderr) != 0 {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var code int
+			switch {
+			case !cmd.Flags().Changed("request-key"):
+				code = cmdMailPeekWithJSON(args, jsonOut, stdout, stderr)
+			case strings.TrimSpace(requestKey) == "" || len(args) > 0:
+				fmt.Fprintln(stderr, "gc mail peek: --request-key needs a value and no message ID") //nolint:errcheck // best-effort stderr
+				return errExit
+			default:
+				code = cmdMailPeekKeyed(requestKey, jsonOut, stdout, stderr)
+			}
+			if code != 0 {
 				return errExit
 			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit JSON result")
+	cmd.Flags().StringVar(&requestKey, "request-key", "", "find your own message by its request key (provider permitting)")
 	return cmd
 }
 
@@ -2017,6 +2055,8 @@ func newMailReplyCmd(stdout, stderr io.Writer) *cobra.Command {
 	var message string
 	var notify bool
 	var jsonOut bool
+	var requestKey string
+	var fromStdin bool
 	cmd := &cobra.Command{
 		Use:   "reply <id> [-s subject] [-m body]",
 		Short: "Reply to a message",
@@ -2026,14 +2066,25 @@ Inherits the thread ID from the original message for conversation tracking.
 Use --notify to request a recipient turn after replying. In a managed city,
 it can request a wake for a non-running recipient.
 Unread mail alone does not request a wake.
-Use -s/--subject for the reply subject and -m/--message for the reply body.`,
+Use -s/--subject for the reply subject and -m/--message for the reply body.
+
+Use --request-key <key> when the caller may retry a reply whose answer it
+lost: it names one message the same way "gc mail send --request-key" does.`,
 		Args: cobra.ArbitraryArgs,
-		RunE: func(_ *cobra.Command, args []string) error {
-			code := 0
-			if jsonOut {
-				code = cmdMailReplyJSON(args, subject, message, notify, true, stdout, stderr)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("request-key") && strings.TrimSpace(requestKey) == "" {
+				fmt.Fprintln(stderr, "gc mail reply: --request-key needs a value") //nolint:errcheck // best-effort stderr
+				return errExit
+			}
+			body, ok := mailBody(cmd, message, fromStdin, "gc mail reply", stderr)
+			if !ok {
+				return errExit
+			}
+			var code int
+			if requestKey == "" && !jsonOut {
+				code = cmdMailReply(args, subject, body, notify, stdout, stderr)
 			} else {
-				code = cmdMailReply(args, subject, message, notify, stdout, stderr)
+				code = cmdMailReplyKeyed(args, subject, body, notify, requestKey, jsonOut, stdout, stderr)
 			}
 			if code != 0 {
 				return errExit
@@ -2047,6 +2098,9 @@ Use -s/--subject for the reply subject and -m/--message for the reply body.`,
 	cmd.Flags().BoolVar(&notify, "nudge", false, "alias for --notify")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit JSONL result")
 	_ = cmd.Flags().MarkHidden("nudge")
+	cmd.Flags().StringVar(&requestKey, "request-key", "", "make the reply safe to retry: one message per sender and key (provider permitting)")
+	cmd.Flags().BoolVar(&fromStdin, "stdin", false, "read the body from standard input, keeping it out of the process list")
+	cmd.MarkFlagsMutuallyExclusive("stdin", "message")
 	return cmd
 }
 
@@ -2197,6 +2251,21 @@ func (k keyedMailSend) SendDeduped(from, to, subject, body, key string) (mail.Me
 // withRequestLock arms mp's keyed send with the city's request lock. A provider
 // without keyed sends is refused: a retry on it would create a second message.
 func withRequestLock(mp mail.Provider, cityPath string) (mail.Provider, error) {
+	keyed, err := armRequestLock(mp, cityPath)
+	if err != nil {
+		return nil, err
+	}
+	return keyedMailSend{Provider: mp, keyed: keyed}, nil
+}
+
+// keyedMailReply makes doMailReplyJSON reply under a request key.
+type keyedMailReply struct {
+	mail.Provider
+	keyed mail.KeyedSender
+	key   string
+}
+
+func armRequestLock(mp mail.Provider, cityPath string) (mail.KeyedSender, error) {
 	keyed, ok := mp.(interface {
 		mail.KeyedSender
 		SetRequestLockPath(path string)
@@ -2209,7 +2278,45 @@ func withRequestLock(mp mail.Provider, cityPath string) (mail.Provider, error) {
 		return nil, fmt.Errorf("creating runtime directory: %w", err)
 	}
 	keyed.SetRequestLockPath(filepath.Join(dir, "mail-request.lock"))
-	return keyedMailSend{Provider: mp, keyed: keyed}, nil
+	return keyed, nil
+}
+
+// cmdMailPeekKeyed shows the message the caller created with requestKey,
+// without changing it, so a lost answer can be reconciled before a retry.
+func cmdMailPeekKeyed(requestKey string, jsonOut bool, stdout, stderr io.Writer) int {
+	mp, code := openCityMailProvider(stderr, "gc mail peek")
+	if mp == nil {
+		return code
+	}
+	keyed, ok := mp.(mail.KeyedSender)
+	if !ok {
+		fmt.Fprintln(stderr, "gc mail peek: mail provider does not support --request-key") //nolint:errcheck // best-effort stderr
+		return 1
+	}
+	sender := defaultMailIdentity()
+	if sender != "human" && !isStorelessMailProvider() {
+		store, storeCode := openCityStore(stderr, "gc mail peek")
+		if store == nil {
+			return storeCode
+		}
+		cityPath, err := resolveCity()
+		if err != nil {
+			fmt.Fprintf(stderr, "gc mail peek: %v\n", err) //nolint:errcheck // best-effort stderr
+			return 1
+		}
+		cfg, _ := loadCityConfig(cityPath, stderr)
+		resolved, ok := resolveDefaultMailSenderForCommand(cityPath, cfg, cliSessionStore(store, cfg, cityPath), stderr, "gc mail peek")
+		if !ok {
+			return 1
+		}
+		sender = resolved
+	}
+	m, err := keyed.FindKeyed(sender, requestKey)
+	if err != nil {
+		fmt.Fprintf(stderr, "gc mail peek: %v\n", err) //nolint:errcheck // best-effort stderr
+		return 1
+	}
+	return writePeekedMessage(m, jsonOut, stdout, stderr)
 }
 
 // cmdMailSendKeyed is cmdMailSendJSON with the caller's request key. A non-empty
@@ -2753,6 +2860,10 @@ func doMailPeekWithJSON(mp mail.Provider, args []string, jsonOut bool, stdout, s
 		return 1
 	}
 
+	return writePeekedMessage(m, jsonOut, stdout, stderr)
+}
+
+func writePeekedMessage(m mail.Message, jsonOut bool, stdout, stderr io.Writer) int {
 	if jsonOut {
 		if err := writeCLIJSONLine(stdout, mailMessageJSONResult{
 			SchemaVersion: "1",
@@ -2770,10 +2881,12 @@ func doMailPeekWithJSON(mp mail.Provider, args []string, jsonOut bool, stdout, s
 
 // cmdMailReply replies to a message.
 func cmdMailReply(args []string, subject, message string, notify bool, stdout, stderr io.Writer) int {
-	return cmdMailReplyJSON(args, subject, message, notify, false, stdout, stderr)
+	return cmdMailReplyKeyed(args, subject, message, notify, "", false, stdout, stderr)
 }
 
-func cmdMailReplyJSON(args []string, subject, message string, notify bool, jsonOut bool, stdout, stderr io.Writer) int {
+// cmdMailReplyKeyed is cmdMailReply with the caller's request key and output
+// format. A non-empty requestKey makes the reply safe to retry.
+func cmdMailReplyKeyed(args []string, subject, message string, notify bool, requestKey string, jsonOut bool, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
 		fmt.Fprintln(stderr, "gc mail reply: missing message ID") //nolint:errcheck // best-effort stderr
 		return 1
@@ -2842,6 +2955,20 @@ func cmdMailReplyJSON(args []string, subject, message string, notify bool, jsonO
 		fmt.Fprintf(stderr, "gc mail reply: --notify requested but no city store available; nudge skipped: %v\n", notifySetupErr) //nolint:errcheck // best-effort stderr
 	}
 
+	if requestKey != "" {
+		dir, err := resolveCity()
+		if err != nil {
+			fmt.Fprintf(stderr, "gc mail reply: %v\n", err) //nolint:errcheck // best-effort stderr
+			return 1
+		}
+		keyed, err := armRequestLock(mp, dir)
+		if err != nil {
+			fmt.Fprintf(stderr, "gc mail reply: %v\n", err) //nolint:errcheck // best-effort stderr
+			return 1
+		}
+		mp = keyedMailReply{Provider: mp, keyed: keyed, key: requestKey}
+	}
+
 	return doMailReplyJSON(mp, rec, args[0], sender, subject, body, nf, jsonOut, stdout, stderr)
 }
 
@@ -2851,26 +2978,40 @@ func doMailReply(mp mail.Provider, rec events.Recorder, id, sender, subject, bod
 }
 
 func doMailReplyJSON(mp mail.Provider, rec events.Recorder, id, sender, subject, body string, nudgeFn nudgeFunc, jsonOut bool, stdout, stderr io.Writer) int {
-	reply, err := mp.Reply(id, sender, subject, body)
+	var reply mail.Message
+	var replayed bool
+	var err error
+	if k, ok := mp.(keyedMailReply); ok {
+		reply, replayed, err = k.keyed.ReplyKeyed(id, sender, subject, body, k.key)
+	} else {
+		reply, err = mp.Reply(id, sender, subject, body)
+	}
 	telemetry.RecordMailOp(context.Background(), "reply", err)
 	if err != nil {
 		fmt.Fprintf(stderr, "gc mail reply: %v\n", err) //nolint:errcheck // best-effort stderr
 		return 1
 	}
-	rec.Record(events.Event{
-		Type:    events.MailReplied,
-		Actor:   reply.From,
-		Subject: reply.ID,
-		Message: reply.To,
-		Payload: mailEventPayload(&reply),
-	})
-	if !jsonOut {
+	// A replay records no second event and nudges only while unread.
+	if !replayed {
+		rec.Record(events.Event{
+			Type:    events.MailReplied,
+			Actor:   reply.From,
+			Subject: reply.ID,
+			Message: reply.To,
+			Payload: mailEventPayload(&reply),
+		})
+	}
+	switch {
+	case jsonOut:
+	case replayed:
+		fmt.Fprintf(stdout, "Suppressed duplicate: message %s already replies to %s\n", reply.ID, id) //nolint:errcheck // best-effort stdout
+	default:
 		fmt.Fprintf(stdout, "Replied to %s — sent message %s to %s\n", id, reply.ID, reply.To) //nolint:errcheck // best-effort stdout
 	}
 
 	notified := false
 	var notifyOps []string
-	if nudgeFn != nil && reply.To != "human" {
+	if nudgeFn != nil && reply.To != "human" && (!replayed || !reply.Read) {
 		if opID, err := nudgeFn(reply.To, reply.ID); err != nil {
 			fmt.Fprintf(stderr, "gc mail reply: nudge failed: %v\n", err) //nolint:errcheck // best-effort stderr
 		} else {
