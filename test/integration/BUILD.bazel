@@ -86,6 +86,7 @@ go_test(
         "huma_binary_test.go",
         "integration_test.go",
         "k8s_kind_smoke_test.go",
+        "mail_supervisor_restart_test.go",
         "mail_test.go",
         "prompt_query_federation_test.go",
         "provider_credential_isolation_test.go",

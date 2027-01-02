@@ -3354,6 +3354,15 @@ func TestSendKeyedReplaysABodyWhoseTitleCutFallsInsideACharacter(t *testing.T) {
 	}
 }
 
+// A reply with no subject and no original title takes its title from the body,
+// cut before a character like a sent message's.
+func TestDeriveReplyTitleKeepsCharactersWhole(t *testing.T) {
+	title := deriveReplyTitle("", "", strings.Repeat("a", 76)+"é"+strings.Repeat("b", 10))
+	if want := strings.Repeat("a", 76) + "..."; title != want {
+		t.Fatalf("title = %q, want %q", title, want)
+	}
+}
+
 // --- SendDeduped (mail.DedupSender capability) ---
 
 func TestSendDedupedSuppressesWhileLiveCopyExists(t *testing.T) {
