@@ -2885,13 +2885,17 @@ Display a message without marking it as read.
 Same output as "gc mail read" but does not change the message's read status.
 The message will continue to appear in inbox results.
 
+Use --request-key &lt;key&gt; instead of an ID to find the message you sent or
+replied with under that key, archived or not, before retrying.
+
 ```
-gc mail peek <id> [flags]
+gc mail peek [<id>] [flags]
 ```
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--json` | bool |  | emit JSON result |
+| `--request-key` | string |  | find your own message by its request key (provider permitting) |
 
 ## gc mail read
 
@@ -2918,6 +2922,9 @@ it can request a wake for a non-running recipient.
 Unread mail alone does not request a wake.
 Use -s/--subject for the reply subject and -m/--message for the reply body.
 
+Use --request-key &lt;key&gt; when the caller may retry a reply whose answer it
+lost: it names one message the same way "gc mail send --request-key" does.
+
 ```
 gc mail reply <id> [-s subject] [-m body] [flags]
 ```
@@ -2927,6 +2934,8 @@ gc mail reply <id> [-s subject] [-m body] [flags]
 | `--json` | bool |  | emit JSONL result |
 | `-m`, `--message` | string |  | reply body text |
 | `--notify` | bool |  | request a recipient turn (including a managed wake if not running), even with earlier unread mail |
+| `--request-key` | string |  | make the reply safe to retry: one message per sender and key (provider permitting) |
+| `--stdin` | bool |  | read the body from standard input, keeping it out of the process list |
 | `-s`, `--subject` | string |  | reply subject line |
 
 ## gc mail send
@@ -2985,6 +2994,7 @@ gc mail send worker -s "disk warning" --dedup "disk-warn:hq"
 | `-m`, `--message` | string |  | message body text |
 | `--notify` | bool |  | request a recipient turn (including a managed wake if not running), even with earlier unread mail |
 | `--request-key` | string |  | make the send safe to retry: one message per sender and key (provider permitting) |
+| `--stdin` | bool |  | read the body from standard input, keeping it out of the process list |
 | `-s`, `--subject` | string |  | message subject line |
 | `--to` | string |  | recipient address (alternative to positional argument) |
 

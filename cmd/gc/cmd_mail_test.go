@@ -4219,6 +4219,45 @@ func TestMailSendKeyedRetryReportsTheNudge(t *testing.T) {
 	}
 }
 
+func TestMailReplyKeyedRetryCreatesOneReply(t *testing.T) {
+	store := beads.NewMemStore()
+	mp := newTestBeadMail(store)
+	original, err := mp.Send("human", "mayor", "", "ping")
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	keyed, err := armRequestLock(mp, t.TempDir())
+	if err != nil {
+		t.Fatalf("armRequestLock: %v", err)
+	}
+	var ids []string
+	for _, attempt := range []string{"first", "retry"} {
+		var stdout, stderr bytes.Buffer
+		reply := keyedMailReply{Provider: mp, keyed: keyed, key: "ack-1"}
+		if code := doMailReplyJSON(reply, events.Discard, original.ID, "mayor", "", "pong", nil, true, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s reply = %d; stderr: %s", attempt, code, stderr.String())
+		}
+		var got mailActionResult
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("%s reply: %v\n%s", attempt, err, stdout.String())
+		}
+		ids = append(ids, got.ID)
+	}
+	if ids[0] != ids[1] {
+		t.Fatalf("retry created a second reply: %v", ids)
+	}
+	found, err := keyed.FindKeyed("mayor", "ack-1")
+	if err != nil || found.ID != ids[0] {
+		t.Fatalf("FindKeyed = %q, %v; want %q", found.ID, err, ids[0])
+	}
+	if _, _, err := keyed.ReplyKeyed(original.ID, "mayor", "", "other", "ack-1"); !errors.Is(err, mail.ErrRequestKeyConflict) {
+		t.Fatalf("ReplyKeyed with other body = %v, want a conflict", err)
+	}
+	if _, err := keyed.FindKeyed("human", "ack-1"); !errors.Is(err, mail.ErrNotFound) {
+		t.Fatalf("FindKeyed by another sender = %v, want not found", err)
+	}
+}
+
 // --- gc mail send --all ---
 
 func TestMailSendAll(t *testing.T) {

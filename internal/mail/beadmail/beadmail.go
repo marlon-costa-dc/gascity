@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -213,24 +214,98 @@ func (p *Provider) SetRequestLockPath(path string) {
 // SendDeduped, whose horizon ends when the message is archived, the key stays
 // taken for as long as the store keeps the row.
 func (p *Provider) SendKeyed(from, to, subject, body, key string) (msg mail.Message, replayed bool, err error) {
+	if to == "" {
+		return mail.Message{}, false, fmt.Errorf("beadmail send: recipient is required")
+	}
+	err = p.underRequestKey("send", from, key, func(existing *beads.Bead, keyed map[string]string) error {
+		if existing == nil {
+			msg, err = p.sendWithExtraMetadata(from, to, subject, body, keyed)
+			return err
+		}
+		if extractLabel(existing.Labels, "reply-to:") != "" ||
+			!matchesRecipientRoute(p.recipientRoutes(to), existing.Assignee) ||
+			existing.Title != messageTitle(subject, body) || existing.Description != body {
+			return requestKeyConflict("send", key, existing.ID)
+		}
+		msg, replayed = replayedMessage(*existing), true
+		return nil
+	})
+	return msg, replayed, err
+}
+
+// ReplyKeyed implements [mail.KeyedSender]: Reply under the same sender and
+// request key guarantee as SendKeyed.
+func (p *Provider) ReplyKeyed(id, from, subject, body, key string) (msg mail.Message, replayed bool, err error) {
+	err = p.underRequestKey("reply", from, key, func(existing *beads.Bead, keyed map[string]string) error {
+		if existing == nil {
+			msg, err = p.replyWithExtraMetadata(id, from, subject, body, keyed)
+			return err
+		}
+		original, err := p.getMessageBead("reply", id)
+		if err != nil {
+			return err
+		}
+		if extractLabel(existing.Labels, "reply-to:") != id ||
+			existing.Title != deriveReplyTitle(subject, original.Title, body) || existing.Description != body {
+			return requestKeyConflict("reply", key, existing.ID)
+		}
+		msg, replayed = replayedMessage(*existing), true
+		return nil
+	})
+	return msg, replayed, err
+}
+
+// FindKeyed implements [mail.KeyedSender]. It changes nothing.
+func (p *Provider) FindKeyed(from, key string) (mail.Message, error) {
 	key = strings.TrimSpace(key)
-	if key == "" || to == "" {
-		return mail.Message{}, false, fmt.Errorf("beadmail send: request key and recipient are required")
+	sender, _, err := p.resolveSenderRoute(from)
+	if err != nil {
+		return mail.Message{}, fmt.Errorf("beadmail find: %w", err)
+	}
+	existing, err := p.keyedBead(sender, key)
+	if err != nil {
+		return mail.Message{}, fmt.Errorf("beadmail find: %w", err)
+	}
+	if existing == nil {
+		return mail.Message{}, fmt.Errorf("beadmail find: request key %q: %w", key, mail.ErrNotFound)
+	}
+	return replayedMessage(*existing), nil
+}
+
+// underRequestKey holds the request lock while apply reads or creates the one
+// message from's key names. existing is that message, or nil; keyed is the
+// metadata a new message must carry.
+func (p *Provider) underRequestKey(op, from, key string, apply func(existing *beads.Bead, keyed map[string]string) error) (err error) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return fmt.Errorf("beadmail %s: request key is required", op)
 	}
 	if p.requestLockPath == "" {
-		return mail.Message{}, false, fmt.Errorf("beadmail send: request key %q needs a request lock", key)
+		return fmt.Errorf("beadmail %s: request key %q needs a request lock", op, key)
 	}
 	sender, _, err := p.resolveSenderRoute(from)
 	if err != nil {
-		return mail.Message{}, false, fmt.Errorf("beadmail send: %w", err)
+		return fmt.Errorf("beadmail %s: %w", op, err)
 	}
 	lock := beads.NewFileFlock(p.requestLockPath)
 	if err := lock.Lock(); err != nil {
-		return mail.Message{}, false, fmt.Errorf("beadmail send: request key %q: %w", key, err)
+		return fmt.Errorf("beadmail %s: request key %q: %w", op, key, err)
 	}
 	defer func() { err = errors.Join(err, lock.Unlock()) }()
 
-	existing, err := p.store.List(beads.ListQuery{
+	existing, err := p.keyedBead(sender, key)
+	if err != nil {
+		return fmt.Errorf("beadmail %s: %w", op, err)
+	}
+	return apply(existing, map[string]string{
+		mail.RequestKeyMetadataKey:    key,
+		mail.RequestSenderMetadataKey: sender,
+	})
+}
+
+// keyedBead returns the message sender created with key, archived or not, or nil.
+func (p *Provider) keyedBead(sender, key string) (*beads.Bead, error) {
+	found, err := p.store.List(beads.ListQuery{
 		Type:          messageBeadType,
 		IncludeClosed: true,
 		Metadata:      map[string]string{mail.RequestKeyMetadataKey: key},
@@ -238,26 +313,26 @@ func (p *Provider) SendKeyed(from, to, subject, body, key string) (msg mail.Mess
 		Live:          true,
 	})
 	if err != nil {
-		return mail.Message{}, false, fmt.Errorf("beadmail send: request key %q probe: %w", key, err)
+		return nil, fmt.Errorf("request key %q probe: %w", key, err)
 	}
-	routes := p.recipientRoutes(to)
-	for _, b := range existing {
-		if b.Metadata[mail.RequestSenderMetadataKey] != sender {
-			continue
+	for _, b := range found {
+		if b.Metadata[mail.RequestSenderMetadataKey] == sender {
+			return &b, nil
 		}
-		if !matchesRecipientRoute(routes, b.Assignee) || b.Title != messageTitle(subject, body) || b.Description != body {
-			return mail.Message{}, false, fmt.Errorf("beadmail send: request key %q already names %s: %w", key, b.ID, mail.ErrRequestKeyConflict)
-		}
-		msg = beadToMessage(b)
-		// An archived message is no longer pending for its recipient.
-		msg.Read = msg.Read || b.Status == "closed"
-		return msg, true, nil
 	}
-	msg, err = p.sendWithExtraMetadata(from, to, subject, body, map[string]string{
-		mail.RequestKeyMetadataKey:    key,
-		mail.RequestSenderMetadataKey: sender,
-	})
-	return msg, false, err
+	return nil, nil
+}
+
+// replayedMessage presents a keyed message; an archived one is no longer
+// pending for its recipient.
+func replayedMessage(b beads.Bead) mail.Message {
+	msg := beadToMessage(b)
+	msg.Read = msg.Read || b.Status == "closed"
+	return msg
+}
+
+func requestKeyConflict(op, key, id string) error {
+	return fmt.Errorf("beadmail %s: request key %q already names %s: %w", op, key, id, mail.ErrRequestKeyConflict)
 }
 
 // SendDeduped implements the optional [mail.DedupSender] capability: it
@@ -943,6 +1018,10 @@ func (p *Provider) CheckAutoHandoffs(recipients []string) ([]mail.Message, error
 // party on the thread is the original's recipient, and the reply goes there.
 // A reply is never addressed to its own sender.
 func (p *Provider) Reply(id, from, subject, body string) (mail.Message, error) {
+	return p.replyWithExtraMetadata(id, from, subject, body, nil)
+}
+
+func (p *Provider) replyWithExtraMetadata(id, from, subject, body string, extra map[string]string) (mail.Message, error) {
 	original, err := p.getMessageBead("reply", id)
 	if err != nil {
 		return mail.Message{}, err
@@ -964,6 +1043,7 @@ func (p *Provider) Reply(id, from, subject, body string) (mail.Message, error) {
 	if toDisplay != "" {
 		metadata[toDisplayMetadataKey] = toDisplay
 	}
+	maps.Copy(metadata, extra)
 
 	threadID := extractLabel(original.Labels, "thread:")
 	if threadID == "" {

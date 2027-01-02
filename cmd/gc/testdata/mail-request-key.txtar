@@ -24,6 +24,11 @@ stdout 'Sent message [^ ]+ to mayor'
 exec gc mail send mayor 'review is ready' --request-key req-1
 stdout 'Suppressed duplicate of [^ ]+ to mayor'
 
+# The body can arrive on standard input.
+stdin $WORK/body.txt
+exec gc mail send mayor --stdin --request-key req-2
+stdout 'Sent message [^ ]+ to mayor'
+
 # The same key with other content is refused.
 ! exec gc mail send mayor 'something else' --request-key req-1
 stderr 'request key already used'
@@ -54,7 +59,14 @@ exec gc mail inbox
 stdout 'desk'
 stdout 'review is ready'
 exec sh $WORK/reply-unread.sh 'reviewed'
+stdout 'Replied to [^ ]+'
+stdout 'Suppressed duplicate: message [^ ]+ already replies to'
+exec gc mail peek --request-key ack-1
+stdout 'reviewed'
 env GC_ALIAS=desk
+# Another caller's key is not visible.
+! exec gc mail peek --request-key ack-1
+stderr 'message not found'
 exec gc mail inbox
 stdout 'mayor'
 stdout 'reviewed'
@@ -62,11 +74,28 @@ stdout 'reviewed'
 # Archiving does not free the key.
 exec sh $WORK/archive-and-retry.sh mayor 'review is ready' req-1
 stdout 'Suppressed duplicate of [^ ]+ to mayor'
+# The sender finds the archived message by its key.
+exec gc mail peek --request-key req-1
+stdout 'review is ready'
+
+# The JSON answers a coordinating client parses.
+exec gc mail send mayor 'review is ready' --request-key req-1 --json
+stdout '"ok":true.*"id":'
+exec gc mail peek --request-key req-1 --json
+stdout '"message":\{"id":.*"from":"desk","to":"mayor"'
+env GC_ALIAS=mayor
+exec gc mail inbox mayor --json
+stdout '"messages":\['
+exec sh $WORK/answer-json.sh
+stdout '"message":\{"id":'
+stdout '"ok":true.*"id":'
 env GC_ALIAS=
 
 exec gc stop $WORK/town
 wait second
 
+-- body.txt --
+body from standard input
 -- city.toml --
 [workspace]
 name = "town"
@@ -108,7 +137,15 @@ exit 1
 
 -- reply-unread.sh --
 id="$(gc mail inbox | awk '/review is ready/ {print $1; exit}')"
-gc mail reply "$id" "$1"
+gc mail reply "$id" "$1" --request-key ack-1
+gc mail reply "$id" "$1" --request-key ack-1
+! gc mail reply "$id" other --request-key ack-1 2>/dev/null
+
+-- answer-json.sh --
+id="$(gc mail inbox mayor | awk '/standard input/ {print $1; exit}')"
+gc mail read "$id" --json
+echo acknowledged | gc mail reply "$id" --request-key "ack:$id" --stdin --json
+echo acknowledged | gc mail reply "$id" --request-key "ack:$id" --stdin --json
 
 -- archive-and-retry.sh --
 sent="$(gc mail send "$1" "$2" --request-key "$3")"
