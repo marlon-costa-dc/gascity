@@ -4184,6 +4184,10 @@ func TestMailSendKeyedRetryNudgesWhileUnread(t *testing.T) {
 	if out := send(true); strings.Contains(out, "notified") || len(nudged) != 2 {
 		t.Fatalf("nudged = %v, output %s, want no nudge for a read message", nudged, out)
 	}
+	// Unread again, so that only the archive can suppress the nudge.
+	if err := mp.MarkUnread(nudged[0]); err != nil {
+		t.Fatalf("MarkUnread: %v", err)
+	}
 	if err := mp.Archive(nudged[0]); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}

@@ -2183,7 +2183,8 @@ func cmdMailSendJSON(args []string, notify bool, all bool, from string, to strin
 }
 
 // keyedMailSend sends through [mail.KeyedSender] and presents a replay as a
-// suppressed send, so a retry records no second event and nudges no one.
+// suppressed send, so a retry records no second event. It nudges again only
+// while the message is unread.
 type keyedMailSend struct {
 	mail.Provider
 	keyed mail.KeyedSender
