@@ -2564,7 +2564,7 @@ func doMailSendJSON(mp mail.Provider, rec events.Recorder, validRecipients map[s
 		}
 		if jsonOut {
 			summary := summarizeMailMessage(m)
-			return writeCLIJSONLineOrExit(stdout, stderr, "gc mail send", mailActionResult{SchemaVersion: "1", OK: true, Command: "mail.send", Action: "send", ID: m.ID, Message: &summary, AlreadyDone: true, Count: intRef(0), Notified: notified, NotifyOpIDs: notifyOps})
+			return writeCLIJSONLineOrExit(stdout, stderr, "gc mail send", mailActionResult{SchemaVersion: "1", OK: true, Command: "mail.send", Action: "send", ID: m.ID, Message: &summary, Messages: []mailMessageSummary{summary}, AlreadyDone: true, Count: intRef(0), Notified: notified, NotifyOpIDs: notifyOps})
 		}
 		return 0
 	}

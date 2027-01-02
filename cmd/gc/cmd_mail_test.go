@@ -4216,6 +4216,7 @@ func TestMailSendKeyedRetryReportsTheNudge(t *testing.T) {
 		if !got.Notified || len(got.NotifyOpIDs) != 1 || got.AlreadyDone != (attempt == "retry") {
 			t.Fatalf("%s send = %s", attempt, stdout.String())
 		}
+		contentOpValidate(t, "schemas/mail/send/result.schema.json", stdout.String())
 	}
 }
 
@@ -4255,6 +4256,7 @@ func TestMailReplyKeyedRetryCreatesOneReply(t *testing.T) {
 		if got.AlreadyDone != (attempt != "first") {
 			t.Fatalf("%s reply = %s, want already_done only on a retry", attempt, stdout.String())
 		}
+		contentOpValidate(t, "schemas/mail/reply/result.schema.json", stdout.String())
 		ids = append(ids, got.ID)
 	}
 	if ids[0] != ids[1] || ids[0] != ids[2] {
