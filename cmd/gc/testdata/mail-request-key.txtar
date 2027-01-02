@@ -89,6 +89,7 @@ stdout '"messages":\['
 exec sh $WORK/answer-json.sh
 stdout '"message":\{"id":'
 stdout '"ok":true.*"id":'
+stdout '"already_done":true'
 env GC_ALIAS=
 
 exec gc stop $WORK/town
