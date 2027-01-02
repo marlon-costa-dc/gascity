@@ -26,6 +26,7 @@
     "message": { "$ref": "#/$defs/message" },
     "messages": { "type": "array", "items": { "$ref": "#/$defs/message" } },
     "count": { "type": "integer", "minimum": 0 },
+    "already_done": { "type": "boolean" },
     "notified": { "type": "boolean" },
     "notify_op_ids": { "type": "array", "items": { "type": "string", "minLength": 1 } }
   },

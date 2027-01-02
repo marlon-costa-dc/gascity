@@ -3272,6 +3272,49 @@ func TestSendKeyedReplaysTheSameMessageAfterArchive(t *testing.T) {
 	}
 }
 
+func TestReplyKeyedReplaysAfterTheOriginalIsArchived(t *testing.T) {
+	p := newKeyedProvider(t, beads.NewMemStore())
+
+	original, _, err := p.SendKeyed("controller", "mayor", "hello", "body", "req-1")
+	if err != nil {
+		t.Fatalf("SendKeyed: %v", err)
+	}
+	first, _, err := p.ReplyKeyed(original.ID, "mayor", "", "done", "ans-1")
+	if err != nil {
+		t.Fatalf("first ReplyKeyed: %v", err)
+	}
+	if err := p.Archive(original.ID); err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+
+	again, replayed, err := p.ReplyKeyed(original.ID, "mayor", "", "done", "ans-1")
+	if err != nil || !replayed || again.ID != first.ID {
+		t.Fatalf("ReplyKeyed after archive = %q replayed %v err %v, want %q replayed", again.ID, replayed, err, first.ID)
+	}
+}
+
+func TestReplyKeyedRefusesToReplayOntoANonMessage(t *testing.T) {
+	store := beads.NewMemStore()
+	p := newKeyedProvider(t, store)
+
+	original, _, err := p.SendKeyed("controller", "mayor", "hello", "body", "req-1")
+	if err != nil {
+		t.Fatalf("SendKeyed: %v", err)
+	}
+	if _, _, err := p.ReplyKeyed(original.ID, "mayor", "", "done", "ans-1"); err != nil {
+		t.Fatalf("first ReplyKeyed: %v", err)
+	}
+	task := "task"
+	if err := store.Update(original.ID, beads.UpdateOpts{Type: &task}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	again, replayed, err := p.ReplyKeyed(original.ID, "mayor", "", "done", "ans-1")
+	if err == nil || !strings.Contains(err.Error(), "not message") {
+		t.Fatalf("ReplyKeyed onto a task = %q replayed %v err %v, want a type refusal", again.ID, replayed, err)
+	}
+}
+
 func TestSendKeyedRefusesTheSameKeyWithOtherContent(t *testing.T) {
 	p := newKeyedProvider(t, beads.NewMemStore())
 	if _, _, err := p.SendKeyed("controller", "mayor", "hello", "body", "req-1"); err != nil {

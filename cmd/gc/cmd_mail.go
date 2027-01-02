@@ -1921,7 +1921,11 @@ Providers without keyed sends refuse the flag.`,
 				fmt.Fprintln(stderr, "gc mail send: --request-key needs a value") //nolint:errcheck // best-effort stderr
 				return errExit
 			}
-			body, ok := mailBody(cmd, message, fromStdin, "gc mail send", stderr)
+			positional := len(args)
+			if to == "" && !all {
+				positional--
+			}
+			body, ok := mailBody(cmd, message, fromStdin, positional, "gc mail send", stderr)
 			if !ok {
 				return errExit
 			}
@@ -1956,10 +1960,15 @@ Providers without keyed sends refuse the flag.`,
 	return cmd
 }
 
-// mailBody is message, or standard input when --stdin asks for it.
-func mailBody(cmd *cobra.Command, message string, fromStdin bool, name string, stderr io.Writer) (string, bool) {
+// mailBody is message, or standard input when --stdin asks for it. positional
+// is how many body arguments were also given; none may be dropped silently.
+func mailBody(cmd *cobra.Command, message string, fromStdin bool, positional int, name string, stderr io.Writer) (string, bool) {
 	if !fromStdin {
 		return message, true
+	}
+	if positional > 0 {
+		fmt.Fprintf(stderr, "%s: --stdin cannot be combined with a positional body\n", name) //nolint:errcheck // best-effort stderr
+		return "", false
 	}
 	data, err := io.ReadAll(cmd.InOrStdin())
 	if err == nil && strings.TrimSpace(string(data)) == "" {
@@ -2076,7 +2085,7 @@ lost: it names one message the same way "gc mail send --request-key" does.`,
 				fmt.Fprintln(stderr, "gc mail reply: --request-key needs a value") //nolint:errcheck // best-effort stderr
 				return errExit
 			}
-			body, ok := mailBody(cmd, message, fromStdin, "gc mail reply", stderr)
+			body, ok := mailBody(cmd, message, fromStdin, len(args)-1, "gc mail reply", stderr)
 			if !ok {
 				return errExit
 			}
@@ -2555,7 +2564,7 @@ func doMailSendJSON(mp mail.Provider, rec events.Recorder, validRecipients map[s
 		}
 		if jsonOut {
 			summary := summarizeMailMessage(m)
-			return writeCLIJSONLineOrExit(stdout, stderr, "gc mail send", mailActionResult{SchemaVersion: "1", OK: true, Command: "mail.send", Action: "send", ID: m.ID, Message: &summary, AlreadyDone: true, Count: intRef(0), Notified: notified, NotifyOpIDs: notifyOps})
+			return writeCLIJSONLineOrExit(stdout, stderr, "gc mail send", mailActionResult{SchemaVersion: "1", OK: true, Command: "mail.send", Action: "send", ID: m.ID, Message: &summary, Messages: []mailMessageSummary{summary}, AlreadyDone: true, Count: intRef(0), Notified: notified, NotifyOpIDs: notifyOps})
 		}
 		return 0
 	}
@@ -3021,7 +3030,7 @@ func doMailReplyJSON(mp mail.Provider, rec events.Recorder, id, sender, subject,
 	}
 	if jsonOut {
 		summary := summarizeMailMessage(reply)
-		return writeCLIJSONLineOrExit(stdout, stderr, "gc mail reply", mailActionResult{SchemaVersion: "1", OK: true, Command: "mail.reply", Action: "reply", ID: reply.ID, Message: &summary, Messages: []mailMessageSummary{summary}, Count: intRef(1), Notified: notified, NotifyOpIDs: notifyOps})
+		return writeCLIJSONLineOrExit(stdout, stderr, "gc mail reply", mailActionResult{SchemaVersion: "1", OK: true, Command: "mail.reply", Action: "reply", ID: reply.ID, Message: &summary, Messages: []mailMessageSummary{summary}, Count: intRef(1), AlreadyDone: replayed, Notified: notified, NotifyOpIDs: notifyOps})
 	}
 	return 0
 }

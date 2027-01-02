@@ -89,6 +89,15 @@ stdout '"messages":\['
 exec sh $WORK/answer-json.sh
 stdout '"message":\{"id":'
 stdout '"ok":true.*"id":'
+stdout '"already_done":true'
+! exec gc mail send desk extra --stdin
+stderr 'cannot be combined with a positional body'
+! exec gc mail send --to desk extra --stdin
+stderr 'cannot be combined with a positional body'
+! exec gc mail send --all extra --stdin
+stderr 'cannot be combined with a positional body'
+! exec gc mail reply any-id extra --stdin
+stderr 'cannot be combined with a positional body'
 env GC_ALIAS=
 
 exec gc stop $WORK/town

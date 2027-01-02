@@ -4184,16 +4184,143 @@ func TestMailSendKeyedRetryNudgesWhileUnread(t *testing.T) {
 	if out := send(true); strings.Contains(out, "notified") || len(nudged) != 2 {
 		t.Fatalf("nudged = %v, output %s, want no nudge for a read message", nudged, out)
 	}
-	// Unread again, so that only the archive can suppress the nudge.
-	if err := mp.MarkUnread(nudged[0]); err != nil {
-		t.Fatalf("MarkUnread: %v", err)
-	}
+	// Archive marks the message read as well as closing it, so this does not
+	// pin the closed-status guard; TestMailSendKeyedRetrySkipsClosedUnread does.
 	if err := mp.Archive(nudged[0]); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
 	send(false)
 	if len(nudged) != 2 {
 		t.Fatalf("nudged = %v, want no nudge for an archived message", nudged)
+	}
+}
+
+// A message closed without being read (a retention sweep) is no longer pending,
+// so a keyed retry leaves its recipient alone.
+func TestMailSendKeyedRetrySkipsClosedUnread(t *testing.T) {
+	store := beads.NewMemStore()
+	mp := newTestBeadMail(store)
+	keyed, err := withRequestLock(mp, t.TempDir())
+	if err != nil {
+		t.Fatalf("withRequestLock: %v", err)
+	}
+	var nudged []string
+	nf := func(_, id string) (string, error) {
+		nudged = append(nudged, id)
+		if len(nudged) > 1 {
+			return "", errors.New("session not found")
+		}
+		return "op-1", nil
+	}
+	send := func() {
+		var stdout, stderr bytes.Buffer
+		if code := doMailSendJSON(keyed, events.Discard, map[string]bool{"mayor": true}, "human", []string{"mayor", "wake up"}, nf, "req-1", false, &stdout, &stderr); code != 0 {
+			t.Fatalf("send = %d; stderr: %s", code, stderr.String())
+		}
+	}
+
+	send()
+	if len(nudged) != 1 {
+		t.Fatalf("nudged = %v, want one nudge for the first send", nudged)
+	}
+	if err := store.Close(nudged[0]); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if b, err := store.Get(nudged[0]); err != nil || b.Metadata["mail.read"] == "true" || slices.Contains(b.Labels, "read") {
+		t.Fatalf("closed message = labels %v metadata %v, %v; want it still unread", b.Labels, b.Metadata, err)
+	}
+	send()
+	if len(nudged) != 1 {
+		t.Fatalf("nudged = %v, want no nudge for a closed message", nudged)
+	}
+	found, err := mp.FindKeyed("human", "req-1")
+	if err != nil || !found.Read {
+		t.Fatalf("FindKeyed = read %t, %v; want a closed message presented as read", found.Read, err)
+	}
+}
+
+// --dedup suppression means the recipient was already notified, so the
+// duplicate never nudges, even while the message is unread.
+func TestMailSendDedupSuppressionDoesNotNotify(t *testing.T) {
+	mp := newTestBeadMail(beads.NewMemStore())
+	nudges := 0
+	nf := func(_, _ string) (string, error) {
+		nudges++
+		return "op-1", nil
+	}
+	var second string
+	for _, attempt := range []string{"first", "duplicate"} {
+		var stdout, stderr bytes.Buffer
+		if code := doMailSendJSON(mp, events.Discard, map[string]bool{"mayor": true}, "human", []string{"mayor", "wake up"}, nf, "alert-1", true, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s send = %d; stderr: %s", attempt, code, stderr.String())
+		}
+		second = stdout.String()
+	}
+	if nudges != 1 {
+		t.Fatalf("nudges = %d, want 1", nudges)
+	}
+	if !strings.Contains(second, `"already_done":true`) || strings.Contains(second, "notified") {
+		t.Fatalf("duplicate send = %s, want already_done without notified", second)
+	}
+}
+
+// As for a first send, a replayed send prints its answer before the nudge.
+func TestMailSendKeyedRetryReportsSuppressionBeforeNudging(t *testing.T) {
+	keyed, err := withRequestLock(newTestBeadMail(beads.NewMemStore()), t.TempDir())
+	if err != nil {
+		t.Fatalf("withRequestLock: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	var stdoutAtNudge []string
+	nf := func(_, _ string) (string, error) {
+		stdoutAtNudge = append(stdoutAtNudge, stdout.String())
+		return "", nil
+	}
+	for _, attempt := range []string{"first", "retry"} {
+		stdout.Reset()
+		if code := doMailSendJSON(keyed, events.Discard, map[string]bool{"mayor": true}, "human", []string{"mayor", "wake up"}, nf, "req-1", false, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s send = %d; stderr: %s", attempt, code, stderr.String())
+		}
+	}
+	if len(stdoutAtNudge) != 2 {
+		t.Fatalf("nudges = %d, want 2", len(stdoutAtNudge))
+	}
+	if want := "Suppressed duplicate of gc-1 to mayor"; !strings.Contains(stdoutAtNudge[1], want) {
+		t.Errorf("stdout when the retry nudged = %q, want %q already printed", stdoutAtNudge[1], want)
+	}
+}
+
+// A reply, first or replayed, prints its answer before the nudge.
+func TestMailReplyReportsBeforeNudging(t *testing.T) {
+	mp := newTestBeadMail(beads.NewMemStore())
+	original, err := mp.Send("desk", "mayor", "", "ping")
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	keyed, err := armRequestLock(mp, t.TempDir())
+	if err != nil {
+		t.Fatalf("armRequestLock: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	var stdoutAtNudge []string
+	nf := func(_, _ string) (string, error) {
+		stdoutAtNudge = append(stdoutAtNudge, stdout.String())
+		return "", nil
+	}
+	for _, attempt := range []string{"first", "retry"} {
+		stdout.Reset()
+		reply := keyedMailReply{Provider: mp, keyed: keyed, key: "ack-1"}
+		if code := doMailReplyJSON(reply, events.Discard, original.ID, "mayor", "", "pong", nf, false, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s reply = %d; stderr: %s", attempt, code, stderr.String())
+		}
+	}
+	if len(stdoutAtNudge) != 2 {
+		t.Fatalf("nudges = %d, want 2", len(stdoutAtNudge))
+	}
+	for i, want := range []string{"Replied to " + original.ID, "already replies to " + original.ID} {
+		if !strings.Contains(stdoutAtNudge[i], want) {
+			t.Errorf("stdout at nudge %d = %q, want %q already printed", i+1, stdoutAtNudge[i], want)
+		}
 	}
 }
 
@@ -4216,13 +4343,14 @@ func TestMailSendKeyedRetryReportsTheNudge(t *testing.T) {
 		if !got.Notified || len(got.NotifyOpIDs) != 1 || got.AlreadyDone != (attempt == "retry") {
 			t.Fatalf("%s send = %s", attempt, stdout.String())
 		}
+		contentOpValidate(t, "schemas/mail/send/result.schema.json", stdout.String())
 	}
 }
 
 func TestMailReplyKeyedRetryCreatesOneReply(t *testing.T) {
 	store := beads.NewMemStore()
 	mp := newTestBeadMail(store)
-	original, err := mp.Send("human", "mayor", "", "ping")
+	original, err := mp.Send("desk", "mayor", "", "ping")
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
@@ -4230,21 +4358,43 @@ func TestMailReplyKeyedRetryCreatesOneReply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("armRequestLock: %v", err)
 	}
+	rec := events.NewFake()
+	var nudged []string
+	nf := func(_, id string) (string, error) {
+		nudged = append(nudged, id)
+		return "op-1", nil
+	}
 	var ids []string
-	for _, attempt := range []string{"first", "retry"} {
+	for _, attempt := range []string{"first", "retry", "retry after read"} {
+		if attempt == "retry after read" {
+			if err := mp.MarkRead(ids[0]); err != nil {
+				t.Fatalf("MarkRead: %v", err)
+			}
+		}
 		var stdout, stderr bytes.Buffer
 		reply := keyedMailReply{Provider: mp, keyed: keyed, key: "ack-1"}
-		if code := doMailReplyJSON(reply, events.Discard, original.ID, "mayor", "", "pong", nil, true, &stdout, &stderr); code != 0 {
+		if code := doMailReplyJSON(reply, rec, original.ID, "mayor", "", "pong", nf, true, &stdout, &stderr); code != 0 {
 			t.Fatalf("%s reply = %d; stderr: %s", attempt, code, stderr.String())
 		}
 		var got mailActionResult
 		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 			t.Fatalf("%s reply: %v\n%s", attempt, err, stdout.String())
 		}
+		if got.AlreadyDone != (attempt != "first") {
+			t.Fatalf("%s reply = %s, want already_done only on a retry", attempt, stdout.String())
+		}
+		contentOpValidate(t, "schemas/mail/reply/result.schema.json", stdout.String())
 		ids = append(ids, got.ID)
 	}
-	if ids[0] != ids[1] {
+	if ids[0] != ids[1] || ids[0] != ids[2] {
 		t.Fatalf("retry created a second reply: %v", ids)
+	}
+	if len(rec.Events) != 1 {
+		t.Fatalf("events = %v, want one for the first reply", rec.Events)
+	}
+	// As for a send, a retry nudges again only while the reply is unread.
+	if len(nudged) != 2 || nudged[0] != ids[0] || nudged[1] != ids[0] {
+		t.Fatalf("nudged = %v, want %q twice", nudged, ids[0])
 	}
 	found, err := keyed.FindKeyed("mayor", "ack-1")
 	if err != nil || found.ID != ids[0] {
