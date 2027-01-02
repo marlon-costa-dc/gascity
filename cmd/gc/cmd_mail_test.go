@@ -4222,7 +4222,7 @@ func TestMailSendKeyedRetryReportsTheNudge(t *testing.T) {
 func TestMailReplyKeyedRetryCreatesOneReply(t *testing.T) {
 	store := beads.NewMemStore()
 	mp := newTestBeadMail(store)
-	original, err := mp.Send("human", "mayor", "", "ping")
+	original, err := mp.Send("desk", "mayor", "", "ping")
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
@@ -4230,21 +4230,42 @@ func TestMailReplyKeyedRetryCreatesOneReply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("armRequestLock: %v", err)
 	}
+	rec := events.NewFake()
+	var nudged []string
+	nf := func(_, id string) (string, error) {
+		nudged = append(nudged, id)
+		return "op-1", nil
+	}
 	var ids []string
-	for _, attempt := range []string{"first", "retry"} {
+	for _, attempt := range []string{"first", "retry", "retry after read"} {
+		if attempt == "retry after read" {
+			if err := mp.MarkRead(ids[0]); err != nil {
+				t.Fatalf("MarkRead: %v", err)
+			}
+		}
 		var stdout, stderr bytes.Buffer
 		reply := keyedMailReply{Provider: mp, keyed: keyed, key: "ack-1"}
-		if code := doMailReplyJSON(reply, events.Discard, original.ID, "mayor", "", "pong", nil, true, &stdout, &stderr); code != 0 {
+		if code := doMailReplyJSON(reply, rec, original.ID, "mayor", "", "pong", nf, true, &stdout, &stderr); code != 0 {
 			t.Fatalf("%s reply = %d; stderr: %s", attempt, code, stderr.String())
 		}
 		var got mailActionResult
 		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 			t.Fatalf("%s reply: %v\n%s", attempt, err, stdout.String())
 		}
+		if got.AlreadyDone != (attempt != "first") {
+			t.Fatalf("%s reply = %s, want already_done only on a retry", attempt, stdout.String())
+		}
 		ids = append(ids, got.ID)
 	}
-	if ids[0] != ids[1] {
+	if ids[0] != ids[1] || ids[0] != ids[2] {
 		t.Fatalf("retry created a second reply: %v", ids)
+	}
+	if len(rec.Events) != 1 {
+		t.Fatalf("events = %v, want one for the first reply", rec.Events)
+	}
+	// As for a send, a retry nudges again only while the reply is unread.
+	if len(nudged) != 2 || nudged[0] != ids[0] || nudged[1] != ids[0] {
+		t.Fatalf("nudged = %v, want %q twice", nudged, ids[0])
 	}
 	found, err := keyed.FindKeyed("mayor", "ack-1")
 	if err != nil || found.ID != ids[0] {
